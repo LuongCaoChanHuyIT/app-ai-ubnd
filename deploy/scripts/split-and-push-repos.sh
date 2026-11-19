@@ -159,9 +159,9 @@ trap cleanup EXIT
 
 stage_repositories "${TMP_WORK}"
 
+HAS_WORKFLOW_SCOPE=1
 if [[ "${UBND_FORCE_NO_WORKFLOW_SCOPE:-0}" == "1" ]] || ! gh auth status 2>&1 | grep -qE "'workflow'|workflow"; then
-  relocate_workflows_for_missing_scope "${TMP_WORK}"
-  echo "[split-repos] Lưu ý: Token gh hiện chưa có quyền 'workflow' nên lưu mẫu CI tại deploy/github-actions/ci-deploy.yml (chạy 'gh auth refresh -h github.com -s workflow' rồi đồng bộ lại để bật trực tiếp .github/workflows/)."
+  HAS_WORKFLOW_SCOPE=0
 fi
 
 GIT_USER_NAME="$(git -C "${REPO_ROOT}" config user.name || echo "UBND AI Builder")"
@@ -192,12 +192,29 @@ publish_standalone_repo() {
     git config user.email "${GIT_USER_EMAIL}"
     git remote add target "${remote_url}"
 
+    local has_remote_head=0
     if git ls-remote --exit-code --heads target "${TARGET_BRANCH}" >/dev/null 2>&1; then
       git fetch -q --depth=1 target "${TARGET_BRANCH}"
       git reset -q --mixed FETCH_HEAD
+      has_remote_head=1
     fi
 
     git add -A
+    if [[ "${HAS_WORKFLOW_SCOPE}" -eq 0 ]] && ! git diff --cached --quiet -- .github/workflows; then
+      if [[ -d ".github/workflows" ]]; then
+        mkdir -p "deploy/github-actions"
+        cp -a .github/workflows/. deploy/github-actions/
+      fi
+      if [[ "${has_remote_head}" -eq 1 ]] && git cat-file -e FETCH_HEAD:.github/workflows 2>/dev/null; then
+        git checkout FETCH_HEAD -- .github/workflows
+      else
+        git rm -rf --cached -q --ignore-unmatch .github/workflows
+        rm -rf .github
+      fi
+      git add -A
+      echo "-> [Lưu ý] Giữ nguyên .github/workflows trên ${full_slug} (token gh thiếu quyền 'workflow'; bản nháp mới lưu tại deploy/github-actions/)."
+    fi
+
     if git diff --cached --quiet; then
       echo "-> ${full_slug}:${TARGET_BRANCH} đã ở trạng thái mới nhất (không có thay đổi)."
     else

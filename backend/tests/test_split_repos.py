@@ -239,6 +239,13 @@ class SplitReposTests(unittest.TestCase):
                 (fe_root / "deploy" / "github-actions" / "ci-deploy.yml").is_file()
             )
 
+    def test_split_script_preserves_unchanged_remote_workflows_when_lacking_scope(self) -> None:
+        script_src = (
+            REPO_ROOT / "deploy" / "scripts" / "split-and-push-repos.sh"
+        ).read_text(encoding="utf-8")
+        self.assertIn("git diff --cached --quiet -- .github/workflows", script_src)
+        self.assertIn("git checkout FETCH_HEAD -- .github/workflows", script_src)
+
 
 if __name__ == "__main__":
     unittest.main()
