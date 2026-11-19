@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""End-to-end live verification CLI for Render Backend + Vercel Frontend."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import socket
+import sys
+import time
+import urllib.error
+import urllib.request
+from typing import Mapping
+
+
+class VerificationError(RuntimeError):
+    """Raised when any live deployment assertion fails."""
+
+
+TRANSIENT_HTTP_CODES = {502, 503, 504}
+
+
+def _request_with_retry(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: Mapping[str, str] | None = None,
+    timeout_sec: float = 20.0,
+    max_attempts: int = 4,
+    retry_delay_sec: float = 2.0,
+) -> tuple[int, dict[str, str], str]:
+    req_headers = {
+        "User-Agent": "ubnd-ai-live-verifier/1.0",
+        "Accept": "*/*",
+    }
+    if headers:
+        req_headers.update(headers)
+
+    attempts = max(1, int(max_attempts))
+    last_err: Exception | None = None
+
+    for attempt in range(1, attempts + 1):
+        req = urllib.request.Request(url, method=method, headers=req_headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                status = int(resp.status)
+                resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+                body = resp.read().decode("utf-8", errors="replace")
+                return status, resp_headers, body
+        except urllib.error.HTTPError as exc:
+            try:
+                body_preview = exc.read().decode("utf-8", errors="replace")[:240]
+            finally:
+                exc.close()
+            if exc.code in TRANSIENT_HTTP_CODES and attempt < attempts:
+                last_err = exc
+                time.sleep(retry_delay_sec)
+                continue
+            raise VerificationError(
+                f"HTTP {exc.code} from {method} {url}: {body_preview}"
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, socket.timeout) as exc:
+            last_err = exc
+            if attempt < attempts:
+                time.sleep(retry_delay_sec)
+                continue
+            raise VerificationError(
+                f"Network/timeout error on {method} {url} after {attempts} attempt(s): {exc}"
+            ) from exc
+
+    raise VerificationError(f"Request failed for {method} {url}: {last_err}")
+
+
+def verify_deployment(
+    backend_url: str,
+    frontend_url: str,
+    *,
+    timeout_sec: float = 20.0,
+    max_attempts: int = 4,
+    retry_delay_sec: float = 2.0,
+) -> dict[str, object]:
+    be = backend_url.strip().rstrip("/")
+    fe = frontend_url.strip().rstrip("/")
+    if not be or not fe:
+        raise VerificationError("Both backend_url and frontend_url must be non-empty")
+
+    common_opts = {
+        "timeout_sec": timeout_sec,
+        "max_attempts": max_attempts,
+        "retry_delay_sec": retry_delay_sec,
+    }
+
+    # 1. Backend /api/health
+    status, _, body = _request_with_retry(f"{be}/api/health", **common_opts)
+    if status != 200:
+        raise VerificationError(f"Backend health returned HTTP {status}")
+    try:
+        health_json = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise VerificationError(f"Backend /api/health returned invalid JSON: {body[:160]}") from exc
+    if health_json.get("status") != "ok" or health_json.get("service") != "ubnd-ai-backend":
+        raise VerificationError(f"Unexpected backend /api/health payload: {health_json}")
+
+    # 2. Backend seeded M04 legal documents
+    status, _, docs_body = _request_with_retry(
+        f"{be}/api/m04/documents?department_id=VP",
+        **common_opts,
+    )
+    if status != 200:
+        raise VerificationError(f"Backend M04 documents returned HTTP {status}")
+    try:
+        docs_json = json.loads(docs_body)
+    except json.JSONDecodeError as exc:
+        raise VerificationError("Backend M04 documents returned invalid JSON") from exc
+    docs = docs_json.get("documents")
+    if not isinstance(docs, list) or len(docs) < 8:
+        raise VerificationError(
+            f"Expected >= 8 seeded VP documents from backend, got: {type(docs).__name__}"
+        )
+
+    # 3. Backend CORS preflight for Frontend origin
+    status, cors_headers, _ = _request_with_retry(
+        f"{be}/api/health",
+        method="OPTIONS",
+        headers={
+            "Origin": fe,
+            "Access-Control-Request-Method": "POST",
+        },
+        **common_opts,
+    )
+    allow_origin = cors_headers.get("access-control-allow-origin", "")
+    if status not in (200, 204) or allow_origin not in (fe, "*"):
+        raise VerificationError(
+            f"CORS preflight mismatch for Origin {fe}: status={status}, "
+            f"access-control-allow-origin={allow_origin!r}"
+        )
+
+    # 4. Frontend SSR homepage Civic UI markers
+    status, _, home_html = _request_with_retry(f"{fe}/", **common_opts)
+    if status != 200:
+        raise VerificationError(f"Frontend / returned HTTP {status}")
+    required_ui_markers = ("#0C1E35", "Be+Vietnam+Pro", "Trợ lý AI Hành chính")
+    missing_markers = [m for m in required_ui_markers if m.lower() not in home_html.lower()]
+    if missing_markers:
+        raise VerificationError(
+            f"Frontend / missing Civic UI markers: {missing_markers}"
+        )
+
+    # 5. Frontend /hello-check SSR -> Render Backend roundtrip
+    status, _, hello_html = _request_with_retry(f"{fe}/hello-check", **common_opts)
+    if status != 200 or "Đã kết nối FastAPI" not in hello_html:
+        raise VerificationError(
+            "Frontend /hello-check did not confirm 'Đã kết nối FastAPI' SSR roundtrip"
+        )
+
+    # 6. Frontend /api/health SSR proxy fallback
+    status, _, proxy_body = _request_with_retry(f"{fe}/api/health", **common_opts)
+    if status != 200:
+        raise VerificationError(f"Frontend /api/health proxy returned HTTP {status}")
+    try:
+        proxy_json = json.loads(proxy_body)
+    except json.JSONDecodeError as exc:
+        raise VerificationError("Frontend /api/health proxy returned invalid JSON") from exc
+    if proxy_json.get("status") != "ok":
+        raise VerificationError(f"Unexpected frontend /api/health payload: {proxy_json}")
+
+    return {
+        "backend_url": be,
+        "frontend_url": fe,
+        "backend_health": "PASS",
+        "backend_m04_docs": "PASS",
+        "backend_m04_doc_count": len(docs),
+        "backend_cors": "PASS",
+        "frontend_ssr_civic_ui": "PASS",
+        "frontend_hello_roundtrip": "PASS",
+        "frontend_api_proxy": "PASS",
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Verify live Render Backend + Vercel Frontend end-to-end."
+    )
+    parser.add_argument(
+        "--backend-url",
+        default="https://ubnd-ai-backend.onrender.com",
+        help="Base URL of the deployed FastAPI Backend",
+    )
+    parser.add_argument(
+        "--frontend-url",
+        default="https://ubnd-ai-frontend.vercel.app",
+        help="Base URL of the deployed React Router SSR Frontend",
+    )
+    parser.add_argument("--timeout", type=float, default=25.0)
+    parser.add_argument("--max-attempts", type=int, default=4)
+    parser.add_argument("--retry-delay", type=float, default=3.0)
+    args = parser.parse_args(argv)
+
+    try:
+        summary = verify_deployment(
+            args.backend_url,
+            args.frontend_url,
+            timeout_sec=args.timeout,
+            max_attempts=args.max_attempts,
+            retry_delay_sec=args.retry_delay,
+        )
+    except VerificationError as exc:
+        print(f"[FAIL] {exc}", file=sys.stderr)
+        return 1
+
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
