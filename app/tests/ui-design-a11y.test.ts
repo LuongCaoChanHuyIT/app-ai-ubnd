@@ -81,3 +81,80 @@ test("WorkspaceShell & home.tsx satisfy skip-link, aria-label, aria-current, des
   assert.match(homeSrc, /tabular-nums/);
   assert.doesNotMatch(homeSrc, /\.\.\./);
 });
+
+test("M01-M07 routes use ModuleHeader, ND30 paper sheet, MetricStrip, safe ViewTransition reveals, and WCAG/WIG rules", () => {
+  const routeFiles = [
+    "m01-assistant.tsx",
+    "m02-extended.tsx",
+    "m03-drafting.tsx",
+    "m04-official-docs.tsx",
+    "m05-doc-session.tsx",
+    "m06-tasks.tsx",
+    "m07-admin.tsx",
+  ];
+
+  const sources: Record<string, string> = {};
+  for (const file of routeFiles) {
+    const src = fs.readFileSync(path.join(APP_DIR, "app/routes", file), "utf-8");
+    sources[file] = src;
+
+    assert.doesNotMatch(
+      src,
+      /\btransition-all\b/,
+      `${file} must not use transition-all`,
+    );
+    assert.doesNotMatch(
+      src,
+      /"[^"\n]*\.\.\.[^"\n]*"/,
+      `${file} must use typographic ellipsis (…) instead of ASCII ... in string literals`,
+    );
+    assert.match(
+      src,
+      /ModuleHeader/,
+      `${file} must compose ModuleHeader for consistent civic hierarchy`,
+    );
+  }
+
+  assert.match(sources["m01-assistant.tsx"], /htmlFor="m01-prompt-input"/);
+  assert.match(sources["m01-assistant.tsx"], /aria-live="polite"/);
+
+  assert.match(sources["m03-drafting.tsx"], /DocumentPaperSheet/);
+  assert.match(sources["m03-drafting.tsx"], /tabular-nums/);
+
+  assert.match(sources["m04-official-docs.tsx"], /tabular-nums/);
+  assert.match(sources["m04-official-docs.tsx"], /font-serif/);
+
+  assert.match(sources["m05-doc-session.tsx"], /tabular-nums/);
+  assert.match(sources["m05-doc-session.tsx"], /aria-live="polite"/);
+
+  assert.match(sources["m06-tasks.tsx"], /MetricStrip/);
+  assert.match(sources["m06-tasks.tsx"], /tabular-nums/);
+
+  const m07SpellCheckMatches =
+    sources["m07-admin.tsx"].match(/spellCheck=\{false\}/g) ?? [];
+  assert.ok(
+    m07SpellCheckMatches.length >= 5,
+    "m07-admin.tsx must set spellCheck={false} on email, URL, model, API key, and tenant admin inputs",
+  );
+  assert.match(sources["m07-admin.tsx"], /aria-live="polite"/);
+  assert.match(sources["m07-admin.tsx"], /tabular-nums/);
+
+  for (const vtRoute of [
+    "m01-assistant.tsx",
+    "m02-extended.tsx",
+    "m03-drafting.tsx",
+    "m05-doc-session.tsx",
+  ]) {
+    const src = sources[vtRoute];
+    const vtTags = src.match(/<ViewTransition\b[^>]*>/g) ?? [];
+    assert.ok(vtTags.length >= 1, `${vtRoute} must use <ViewTransition>`);
+    assert.match(src, /\bstartTransition\b/, `${vtRoute} must trigger reveals via startTransition`);
+    for (const tag of vtTags) {
+      assert.match(
+        tag,
+        /default="none"/,
+        `${vtRoute} <ViewTransition> tag must include default="none": ${tag}`,
+      );
+    }
+  }
+});
