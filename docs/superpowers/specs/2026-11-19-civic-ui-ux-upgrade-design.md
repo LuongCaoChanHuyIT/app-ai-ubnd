@@ -46,3 +46,4 @@
 - **Goals:** Nâng cấp đồng bộ `app.css`, `root.tsx`, `WorkspaceShell`, `/hello-check` và toàn bộ 7 phân hệ `M01`–`M07`; giữ nguyên 100% logic nghiệp vụ, API contracts và các test hiện hữu; bổ sung bộ test kiểm định chuẩn Web Interface Guidelines & Accessibility; cập nhật lên repo và bản Production Vercel.
 - **Non-Goals:** Không thay đổi schema cơ sở dữ liệu hay API Backend.
 - **Anti-Goals:** Không dùng `transition: all`, không dùng `outline-none` thiếu `focus-visible:ring`, không thêm thư viện nặng làm chậm LCP, không vi phạm `prefers-reduced-motion`.
+

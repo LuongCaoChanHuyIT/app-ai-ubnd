@@ -225,3 +225,4 @@ Use the `browser` subagent to:
    - Verify accessibility tree (`h1` hierarchy, skip-link, zero unnamed icon buttons, zero console errors).
    - Generate a sample ND30 draft in M03 and verify the archival A4 `DocumentPaperSheet` renders Quốc hiệu – Tiêu ngữ in `Noto Serif`.
    - Capture screenshots for review.
+
