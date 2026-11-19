@@ -123,8 +123,23 @@ stage_repositories() {
     "${REPO_ROOT}/app/" "${fe_out}/"
 }
 
+relocate_workflows_for_missing_scope() {
+  local base_dir="$1"
+  local repo_dir
+  for repo_dir in "${base_dir}/${BACKEND_REPO}" "${base_dir}/${FRONTEND_REPO}"; do
+    if [[ -d "${repo_dir}/.github/workflows" ]]; then
+      mkdir -p "${repo_dir}/deploy/github-actions"
+      cp -a "${repo_dir}/.github/workflows/." "${repo_dir}/deploy/github-actions/"
+      rm -rf "${repo_dir}/.github"
+    fi
+  done
+}
+
 if [[ -n "${EXPORT_DIR}" ]]; then
   stage_repositories "${EXPORT_DIR}"
+  if [[ "${UBND_FORCE_NO_WORKFLOW_SCOPE:-0}" == "1" ]]; then
+    relocate_workflows_for_missing_scope "${EXPORT_DIR}"
+  fi
   echo "[split-repos] Đã xuất sạch 2 repo độc lập vào: ${EXPORT_DIR}"
   exit 0
 fi
@@ -143,6 +158,11 @@ cleanup() {
 trap cleanup EXIT
 
 stage_repositories "${TMP_WORK}"
+
+if [[ "${UBND_FORCE_NO_WORKFLOW_SCOPE:-0}" == "1" ]] || ! gh auth status 2>&1 | grep -qE "'workflow'|workflow"; then
+  relocate_workflows_for_missing_scope "${TMP_WORK}"
+  echo "[split-repos] Lưu ý: Token gh hiện chưa có quyền 'workflow' nên lưu mẫu CI tại deploy/github-actions/ci-deploy.yml (chạy 'gh auth refresh -h github.com -s workflow' rồi đồng bộ lại để bật trực tiếp .github/workflows/)."
+fi
 
 GIT_USER_NAME="$(git -C "${REPO_ROOT}" config user.name || echo "UBND AI Builder")"
 GIT_USER_EMAIL="$(git -C "${REPO_ROOT}" config user.email || echo "tsh.co@tshorg.vn")"

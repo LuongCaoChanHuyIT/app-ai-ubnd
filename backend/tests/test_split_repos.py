@@ -216,6 +216,29 @@ class SplitReposTests(unittest.TestCase):
             fe_env_local.unlink(missing_ok=True)
             be_env_local.unlink(missing_ok=True)
 
+    def test_export_relocates_workflows_when_oauth_token_lacks_workflow_scope(self) -> None:
+        script_path = REPO_ROOT / "deploy" / "scripts" / "split-and-push-repos.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "exported_no_wf_scope"
+            res = subprocess.run(
+                ["bash", str(script_path), "--export-only", str(out_dir)],
+                env={**os.environ, "UBND_FORCE_NO_WORKFLOW_SCOPE": "1"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            be_root = out_dir / "ubnd-ai-backend"
+            fe_root = out_dir / "ubnd-ai-frontend"
+            self.assertFalse((be_root / ".github" / "workflows").exists())
+            self.assertFalse((fe_root / ".github" / "workflows").exists())
+            self.assertTrue(
+                (be_root / "deploy" / "github-actions" / "ci-deploy.yml").is_file()
+            )
+            self.assertTrue(
+                (fe_root / "deploy" / "github-actions" / "ci-deploy.yml").is_file()
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
