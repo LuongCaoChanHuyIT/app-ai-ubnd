@@ -44,7 +44,9 @@ docker run -d \
   ubnd-ai-backend
 ```
 
-## Kiểm thử
+## Kiểm thử & CI/CD tự động (`.github/workflows/ci-deploy.yml`)
+
+Mỗi lần push hoặc mở Pull Request vào `main`, GitHub Actions tự động chạy toàn bộ kiểm thử Python (`unittest`) và kiểm tra build Docker image. Render tự động deploy khi `main` có commit mới (hoặc có thể cấu hình thêm secret tùy chọn `RENDER_DEPLOY_HOOK_URL`).
 
 ```bash
 .venv/bin/python -m unittest discover -s backend/tests -v

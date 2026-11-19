@@ -101,6 +101,18 @@ class SplitReposTests(unittest.TestCase):
                 self.assertIn("healthCheckPath: /api/health", be_render)
                 self.assertTrue((be_root / "backend" / "main.py").is_file())
                 self.assertTrue((be_root / "deploy" / "scripts" / "backup-sqlite.sh").is_file())
+                self.assertTrue(
+                    (be_root / "deploy" / "scripts" / "verify-live-deployment.py").is_file()
+                )
+                self.assertFalse(
+                    (be_root / "deploy" / "scripts" / "split-and-push-repos.sh").exists()
+                )
+                be_ci_path = be_root / ".github" / "workflows" / "ci-deploy.yml"
+                self.assertTrue(be_ci_path.is_file())
+                be_ci = be_ci_path.read_text(encoding="utf-8")
+                self.assertIn("unittest discover -s backend/tests", be_ci)
+                self.assertIn("docker build", be_ci)
+                self.assertIn('if [ -n "$RENDER_DEPLOY_HOOK_URL" ]', be_ci)
                 self.assertFalse((be_root / "app").exists())
                 self.assertEqual(list(be_root.rglob("*.db")), [])
 
@@ -131,6 +143,18 @@ class SplitReposTests(unittest.TestCase):
                 self.assertTrue((fe_root / "api" / "ssr.js").is_file())
                 self.assertTrue((fe_root / "app" / "routes" / "api-proxy.ts").is_file())
                 self.assertTrue((fe_root / "app" / "lib" / "api.ts").is_file())
+                fe_ci_path = fe_root / ".github" / "workflows" / "ci-deploy.yml"
+                self.assertTrue(fe_ci_path.is_file())
+                fe_ci = fe_ci_path.read_text(encoding="utf-8")
+                self.assertIn("npm ci", fe_ci)
+                self.assertIn("npm test", fe_ci)
+                self.assertIn("npm run typecheck", fe_ci)
+                self.assertIn("npm run build", fe_ci)
+                self.assertIn("api/ssr.js", fe_ci)
+                self.assertIn("VERCEL_TOKEN:", fe_ci)
+                self.assertNotIn("--token", fe_ci)
+                self.assertIn("deploy --prebuilt --prod", fe_ci)
+                self.assertIn('if [ -n "$VERCEL_TOKEN" ]', fe_ci)
                 fe_docker = (fe_root / "Dockerfile").read_text(encoding="utf-8")
                 self.assertIn("ARG VITE_API_BASE_URL", fe_docker)
                 self.assertFalse((fe_root / "node_modules").exists())

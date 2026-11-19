@@ -105,6 +105,9 @@ stage_repositories() {
   cp "${REPO_ROOT}/deploy/standalone-backend/.env.example" "${be_out}/.env.example"
   cp "${REPO_ROOT}/deploy/standalone-backend/render.yaml" "${be_out}/render.yaml"
   cp "${REPO_ROOT}/deploy/standalone-backend/README.md" "${be_out}/README.md"
+  mkdir -p "${be_out}/.github"
+  rsync -a --delete \
+    "${REPO_ROOT}/deploy/standalone-backend/.github/" "${be_out}/.github/"
 
   # 2. Stage standalone Frontend tree (app/* directly at repo root)
   rsync -a --delete \
@@ -152,8 +155,12 @@ publish_standalone_repo() {
   local full_slug="${GITHUB_OWNER}/${repo_name}"
   local remote_url="https://github.com/${full_slug}.git"
 
-  echo "=== Đồng bộ ${full_slug} (${VISIBILITY}, nhánh ${TARGET_BRANCH}) ==="
-  if ! gh repo view "${full_slug}" >/dev/null 2>&1; then
+  if gh repo view "${full_slug}" >/dev/null 2>&1; then
+    local existing_vis
+    existing_vis="$(gh repo view "${full_slug}" --json visibility -q .visibility 2>/dev/null || echo "${VISIBILITY}")"
+    echo "=== Đồng bộ ${full_slug} (${existing_vis}, nhánh ${TARGET_BRANCH}) ==="
+  else
+    echo "=== Đồng bộ ${full_slug} (${VISIBILITY}, nhánh ${TARGET_BRANCH}) ==="
     echo "-> Đang tạo repository mới ${full_slug}..."
     gh repo create "${full_slug}" "${VISIBILITY}" --description "${repo_desc}"
   fi
