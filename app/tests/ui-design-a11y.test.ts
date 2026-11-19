@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseNd30PreviewSections } from "../app/lib/nd30-paper-helpers.ts";
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -27,4 +28,56 @@ test("root.tsx loads Be Vietnam Pro + Noto Serif with display=swap, sets theme-c
   assert.match(rootSrc, /name="theme-color"\s+content="#0C1E35"/);
   assert.doesNotMatch(rootSrc, /Oops!|An unexpected error occurred\./);
   assert.match(rootSrc, /Quay về trang làm việc chính/);
+});
+
+test("parseNd30PreviewSections splits two-column ND30 headers cleanly and preserves freeform fallback text", () => {
+  const sample = [
+    "ỦY BAN NHÂN DÂN                 CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM",
+    "PHƯỜNG HÒA XUÂN                 Độc lập - Tự do - Hạnh phúc",
+    "Số: .../QĐ-UBND                 Hòa Xuân, ngày 18 tháng 11 năm 2026",
+    "",
+    "QUYẾT ĐỊNH",
+    "Về việc thành lập Tổ công tác chuyển đổi số",
+    "",
+    "Điều 1. Thành lập Tổ công tác.",
+  ].join("\n");
+
+  const parsed = parseNd30PreviewSections(sample);
+  assert.equal(parsed.hasStructuredHeader, true);
+  assert.deepEqual(parsed.agencyLines, ["ỦY BAN NHÂN DÂN", "PHƯỜNG HÒA XUÂN"]);
+  assert.deepEqual(parsed.mottoLines, [
+    "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM",
+    "Độc lập - Tự do - Hạnh phúc",
+  ]);
+  assert.equal(parsed.symbolLine, "Số: .../QĐ-UBND");
+  assert.equal(parsed.datePlaceLine, "Hòa Xuân, ngày 18 tháng 11 năm 2026");
+  assert.ok(parsed.bodyLines.some((l) => l.includes("QUYẾT ĐỊNH")));
+  assert.ok(parsed.bodyLines.some((l) => l.includes("Điều 1.")));
+
+  const freeform = parseNd30PreviewSections("Nội dung ghi chú nhanh không có tiêu ngữ.");
+  assert.equal(freeform.hasStructuredHeader, false);
+  assert.deepEqual(freeform.bodyLines, ["Nội dung ghi chú nhanh không có tiêu ngữ."]);
+
+  const empty = parseNd30PreviewSections("");
+  assert.equal(empty.hasStructuredHeader, false);
+  assert.deepEqual(empty.bodyLines, []);
+});
+
+test("WorkspaceShell & home.tsx satisfy skip-link, aria-label, aria-current, desktop-only named VT, and tabular-nums", () => {
+  const shellSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/components/layout/workspace-shell.tsx"),
+    "utf-8",
+  );
+  assert.match(shellSrc, /href="#main-workspace"/);
+  assert.match(shellSrc, /id="main-workspace"/);
+  assert.match(shellSrc, /aria-label="Mở trình đơn điều hướng"/);
+  assert.match(shellSrc, /aria-current=\{active \? "page" : undefined\}/);
+  assert.match(shellSrc, /viewTransition/);
+  assert.match(shellSrc, /variant === "desktop"/);
+  assert.match(shellSrc, /CivicCrest/);
+
+  const homeSrc = fs.readFileSync(path.join(APP_DIR, "app/routes/home.tsx"), "utf-8");
+  assert.match(homeSrc, /CivicCrest/);
+  assert.match(homeSrc, /tabular-nums/);
+  assert.doesNotMatch(homeSrc, /\.\.\./);
 });
