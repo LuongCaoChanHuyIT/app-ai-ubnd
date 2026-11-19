@@ -94,6 +94,11 @@ class SplitReposTests(unittest.TestCase):
                 self.assertIn("${PORT:-8000}", be_docker)
 
                 self.assertTrue((be_root / ".env.example").is_file())
+                self.assertTrue((be_root / "render.yaml").is_file())
+                be_render = (be_root / "render.yaml").read_text(encoding="utf-8")
+                self.assertIn("plan: free", be_render)
+                self.assertIn("runtime: docker", be_render)
+                self.assertIn("healthCheckPath: /api/health", be_render)
                 self.assertTrue((be_root / "backend" / "main.py").is_file())
                 self.assertTrue((be_root / "deploy" / "scripts" / "backup-sqlite.sh").is_file())
                 self.assertFalse((be_root / "app").exists())
@@ -121,6 +126,10 @@ class SplitReposTests(unittest.TestCase):
                 # Frontend standalone assertions
                 self.assertTrue((fe_root / "package.json").is_file())
                 self.assertTrue((fe_root / ".env.example").is_file())
+                self.assertTrue((fe_root / "render.yaml").is_file())
+                self.assertTrue((fe_root / "vercel.json").is_file())
+                self.assertTrue((fe_root / "api" / "ssr.js").is_file())
+                self.assertTrue((fe_root / "app" / "routes" / "api-proxy.ts").is_file())
                 self.assertTrue((fe_root / "app" / "lib" / "api.ts").is_file())
                 fe_docker = (fe_root / "Dockerfile").read_text(encoding="utf-8")
                 self.assertIn("ARG VITE_API_BASE_URL", fe_docker)

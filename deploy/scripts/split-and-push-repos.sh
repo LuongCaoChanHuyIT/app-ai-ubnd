@@ -103,6 +103,7 @@ stage_repositories() {
   cp "${REPO_ROOT}/deploy/standalone-backend/.dockerignore" "${be_out}/.dockerignore"
   cp "${REPO_ROOT}/deploy/standalone-backend/.gitignore" "${be_out}/.gitignore"
   cp "${REPO_ROOT}/deploy/standalone-backend/.env.example" "${be_out}/.env.example"
+  cp "${REPO_ROOT}/deploy/standalone-backend/render.yaml" "${be_out}/render.yaml"
   cp "${REPO_ROOT}/deploy/standalone-backend/README.md" "${be_out}/README.md"
 
   # 2. Stage standalone Frontend tree (app/* directly at repo root)
