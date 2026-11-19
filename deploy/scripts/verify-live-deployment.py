@@ -75,6 +75,8 @@ def verify_deployment(
     backend_url: str,
     frontend_url: str,
     *,
+    actor_email: str = "tsh.co@tshorg.vn",
+    tenant_slug: str = "default",
     timeout_sec: float = 20.0,
     max_attempts: int = 4,
     retry_delay_sec: float = 2.0,
@@ -101,9 +103,13 @@ def verify_deployment(
     if health_json.get("status") != "ok" or health_json.get("service") != "ubnd-ai-backend":
         raise VerificationError(f"Unexpected backend /api/health payload: {health_json}")
 
-    # 2. Backend seeded M04 legal documents
+    # 2. Backend seeded M04 legal documents (Zero-Trust RBAC authenticated)
     status, _, docs_body = _request_with_retry(
         f"{be}/api/m04/documents?department_id=VP",
+        headers={
+            "X-Actor-Email": actor_email,
+            "X-Tenant-Slug": tenant_slug,
+        },
         **common_opts,
     )
     if status != 200:
