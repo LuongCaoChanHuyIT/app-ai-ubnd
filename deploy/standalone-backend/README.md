@@ -2,10 +2,18 @@
 
 Dịch vụ Backend API phục vụ 7 phân hệ nghiệp vụ UBND cấp xã, phường xây dựng trên **Python 3.12+**, **FastAPI**, **Uvicorn** và **SQLite3**.
 
-## Yêu cầu kiến trúc bắt buộc khi Deploy
+## Deploy miễn phí trên Render.com (`plan: free`)
 
-1. **Chạy đúng 1 worker (`--workers 1`):** Hệ thống lưu phiên xử lý tài liệu tạm thời trong RAM (`EphemeralSessionStore`) kết hợp SQLite, nên bắt buộc giữ `--workers 1`.
-2. **Gắn ổ đĩa bền vững (Persistent Volume):** Gắn volume lưu trữ bền vững vào `/var/lib/ubnd-ai` (chứa `ubnd_ai.db` và `tenants/*.db`) để bảo toàn dữ liệu khi redeploy container.
+Repo đã tích hợp sẵn [`render.yaml`](./render.yaml) và [`Dockerfile`](./Dockerfile):
+1. Vào **Render Dashboard → New → Web Service** (hoặc **New → Blueprint**), chọn repo `LuongCaoChanHuyIT/ubnd-ai-backend` (nhánh `main`).
+2. Chọn **Runtime: Docker**, gói **Free**.
+3. Khai báo biến môi trường:
+   - `UBND_ENV=production`
+   - `UBND_DB_PATH=/var/lib/ubnd-ai/ubnd_ai.db`
+   - `UBND_ALLOWED_ORIGINS=https://<domain-frontend-vercel>.vercel.app`
+   - `UBND_ALLOW_ORIGIN_REGEX=^https://ubnd-ai-frontend(-[a-z0-9-]+)?\.vercel\.app$`
+
+> **Lưu ý trên gói Free của Render:** Container ngủ sau 15 phút không hoạt động; khi thức dậy hàm `init_db()` sẽ tự động khởi tạo lại 36 văn bản pháp luật chuẩn, 4 phòng ban, tài khoản RBAC mẫu và dữ liệu điều hành để sẵn sàng demo ngay.
 
 ## Cài đặt & Chạy trực tiếp bằng Python
 
@@ -15,14 +23,13 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 
 cp .env.example .env
-# Chạy được cả `uvicorn main:app` lẫn `uvicorn backend.main:app`:
 UBND_ENV=production \
 UBND_DB_PATH=/var/lib/ubnd-ai/ubnd_ai.db \
-UBND_ALLOWED_ORIGINS=https://tenmien-frontend.vn \
+UBND_ALLOWED_ORIGINS=https://ubnd-ai-frontend.vercel.app \
 .venv/bin/uvicorn backend.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers
 ```
 
-## Deploy bằng Docker
+## Deploy bằng Docker trên VPS / Server riêng
 
 ```bash
 docker build -t ubnd-ai-backend .
@@ -33,14 +40,8 @@ docker run -d \
   -v ubnd_ai_data:/var/lib/ubnd-ai \
   -e UBND_ENV=production \
   -e UBND_DB_PATH=/var/lib/ubnd-ai/ubnd_ai.db \
-  -e UBND_ALLOWED_ORIGINS=https://tenmien-frontend.vn \
+  -e UBND_ALLOWED_ORIGINS=https://ubnd-ai-frontend.vercel.app \
   ubnd-ai-backend
-```
-
-## Sao lưu SQLite trực tuyến (Online Backup)
-
-```bash
-UBND_DATA_DIR=/var/lib/ubnd-ai UBND_BACKUP_DIR=/var/backups/ubnd-ai bash deploy/scripts/backup-sqlite.sh
 ```
 
 ## Kiểm thử
@@ -48,4 +49,3 @@ UBND_DATA_DIR=/var/lib/ubnd-ai UBND_BACKUP_DIR=/var/backups/ubnd-ai bash deploy/
 ```bash
 .venv/bin/python -m unittest discover -s backend/tests -v
 ```
-

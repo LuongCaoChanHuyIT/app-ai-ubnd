@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: ubnd-ai-backend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: UBND_ENV
+        value: production
+      - key: UBND_DB_PATH
+        value: /var/lib/ubnd-ai/ubnd_ai.db
+      - key: UBND_ALLOWED_ORIGINS
+        value: https://ubnd-ai-frontend.vercel.app
+      - key: UBND_ALLOW_ORIGIN_REGEX
+        value: ^https://ubnd-ai-frontend(-[a-z0-9-]+)?\.vercel\.app$

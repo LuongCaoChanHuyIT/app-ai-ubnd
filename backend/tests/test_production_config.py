@@ -85,6 +85,43 @@ class ProductionConfigTests(unittest.TestCase):
             )
             self.assertEqual(valid_cf.status_code, 200)
 
+    def test_allowed_origins_strips_trailing_slashes_and_supports_vercel_origin_regex(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "UBND_ENV": "production",
+                "UBND_ALLOWED_ORIGINS": "https://ubnd-ai-frontend.vercel.app///, https://custom.ubnd.vn/ ",
+                "UBND_ALLOW_ORIGIN_REGEX": r"^https://ubnd-ai-frontend(-[a-z0-9-]+)?\.vercel\.app$",
+                "UBND_DB_PATH": str(self.db_path),
+            },
+        ):
+            prod_app = create_app()
+            client = TestClient(prod_app)
+
+            res_exact = client.options(
+                "/api/health",
+                headers={
+                    "Origin": "https://ubnd-ai-frontend.vercel.app",
+                    "Access-Control-Request-Method": "POST",
+                },
+            )
+            self.assertEqual(
+                res_exact.headers.get("access-control-allow-origin"),
+                "https://ubnd-ai-frontend.vercel.app",
+            )
+
+            res_preview = client.options(
+                "/api/health",
+                headers={
+                    "Origin": "https://ubnd-ai-frontend-congtytnhhdaututh79-s-projects.vercel.app",
+                    "Access-Control-Request-Method": "POST",
+                },
+            )
+            self.assertEqual(
+                res_preview.headers.get("access-control-allow-origin"),
+                "https://ubnd-ai-frontend-congtytnhhdaututh79-s-projects.vercel.app",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

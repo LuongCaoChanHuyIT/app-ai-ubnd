@@ -29,8 +29,13 @@ def _resolve_allowed_origins() -> list[str]:
     raw = os.environ.get("UBND_ALLOWED_ORIGINS", "").strip()
     if not raw:
         return list(DEFAULT_DEV_ORIGINS)
-    parsed = [item.strip() for item in raw.split(",") if item.strip()]
+    parsed = [item.strip().rstrip("/") for item in raw.split(",") if item.strip().rstrip("/")]
     return parsed or list(DEFAULT_DEV_ORIGINS)
+
+
+def _resolve_allow_origin_regex() -> str | None:
+    raw = os.environ.get("UBND_ALLOW_ORIGIN_REGEX", "").strip()
+    return raw or None
 
 
 def create_app() -> FastAPI:
@@ -47,6 +52,7 @@ def create_app() -> FastAPI:
     application.add_middleware(
         CORSMiddleware,
         allow_origins=_resolve_allowed_origins(),
+        allow_origin_regex=_resolve_allow_origin_regex(),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
