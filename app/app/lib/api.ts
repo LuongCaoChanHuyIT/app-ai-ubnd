@@ -1,7 +1,10 @@
 import {
+  clearAuthSession,
   getActiveActorEmail,
+  getActiveAuthToken,
   getActiveTenantSlug,
   parseServerCookies,
+  setAuthSession,
 } from "./session.ts";
 
 export interface HelloPayload {
@@ -45,12 +48,16 @@ export interface TenantSummary {
 }
 
 export interface DemoAccount {
+  id?: number;
   email: string;
   full_name: string;
   position: string;
   role: "owner" | "officer";
   department_id: DepartmentId;
   private_repo_access: boolean;
+  can_manage_docs?: boolean;
+  can_approve_doc_requests?: boolean;
+  can_manage_tasks?: boolean;
 }
 
 export interface BootstrapPayload {
@@ -61,10 +68,27 @@ export interface BootstrapPayload {
   demo_accounts: DemoAccount[];
 }
 
+export interface AuthAccountsPayload {
+  commune_name: string;
+  active_tenant_slug: string;
+  available_tenants: TenantSummary[];
+  demo_accounts: RbacUser[];
+}
+
+export interface AuthLoginResponse {
+  token: string;
+  tenant_slug: string;
+  commune_name: string;
+  user: RbacUser;
+}
+
 export interface CitationItem {
+  id?: number | null;
   doc_number: string;
   title: string;
   tier: DocTier | string;
+  source_url?: string;
+  has_attachment?: boolean;
 }
 
 export interface SessionFileItem {
@@ -75,6 +99,8 @@ export interface SessionFileItem {
   extracted_text: string;
   parse_note: string;
   uploaded_at: string;
+  mime_type?: string;
+  has_raw?: boolean;
 }
 
 export interface SessionMessageItem {
@@ -143,6 +169,11 @@ export interface OfficialDoc {
   status: string;
   summary: string;
   content: string;
+  source_url?: string;
+  attachment_filename?: string;
+  attachment_mime?: string;
+  attachment_size?: number;
+  has_attachment?: boolean;
   created_at: string;
 }
 
@@ -205,6 +236,9 @@ export interface RbacUser {
   role: "owner" | "officer";
   department_id: DepartmentId;
   private_repo_access: boolean;
+  can_manage_docs?: boolean;
+  can_approve_doc_requests?: boolean;
+  can_manage_tasks?: boolean;
   active: boolean;
   created_at: string;
 }
@@ -293,13 +327,17 @@ export function normalizeDepartmentId(raw: string | null | undefined): Departmen
 }
 
 export function extractServerAuthHeaders(request: Request): Record<string, string> {
-  const { actorEmail, tenantSlug } = parseServerCookies(
+  const { actorEmail, tenantSlug, authToken } = parseServerCookies(
     request.headers.get("cookie"),
   );
-  return {
+  const out: Record<string, string> = {
     "X-Actor-Email": actorEmail,
     "X-Tenant-Slug": tenantSlug,
   };
+  if (authToken) {
+    out.Authorization = `Bearer ${authToken}`;
+  }
+  return out;
 }
 
 export function formatHttpErrorMessage(
@@ -368,6 +406,13 @@ export async function apiRequest<T>(
     headers["X-Tenant-Slug"] = getActiveTenantSlug();
   }
 
+  if (typeof window !== "undefined" && !headers.Authorization) {
+    const activeToken = getActiveAuthToken();
+    if (activeToken) {
+      headers.Authorization = `Bearer ${activeToken}`;
+    }
+  }
+
   if (options?.body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
@@ -416,14 +461,22 @@ export async function uploadSessionFile(
     tenantSlug ??
     (typeof window !== "undefined" ? getActiveTenantSlug() : "default");
 
+  const reqHeaders: Record<string, string> = {
+    "X-Actor-Email": resolvedActor,
+    "X-Tenant-Slug": resolvedTenant,
+  };
+  if (typeof window !== "undefined") {
+    const activeToken = getActiveAuthToken();
+    if (activeToken) {
+      reqHeaders.Authorization = `Bearer ${activeToken}`;
+    }
+  }
+
   const response = await fetch(
     `${resolvedBase}/api/m05/sessions/${encodeURIComponent(sessionId)}/upload?department_id=${encodeURIComponent(departmentId)}`,
     {
       method: "POST",
-      headers: {
-        "X-Actor-Email": resolvedActor,
-        "X-Tenant-Slug": resolvedTenant,
-      },
+      headers: reqHeaders,
       body: form,
     },
   );
@@ -463,6 +516,127 @@ export async function wipeSessionState(
     `/api/sessions/${encodeURIComponent(sessionId)}?department_id=${encodeURIComponent(departmentId)}&module_code=${encodeURIComponent(moduleCode)}`,
     { method: "DELETE" },
   );
+}
+
+export async function loginWithPassword(params: {
+  email: string;
+  password: string;
+  tenantSlug?: string;
+  baseUrl?: string;
+}): Promise<AuthLoginResponse> {
+  const res = await apiRequest<AuthLoginResponse>("/api/auth/login", {
+    method: "POST",
+    baseUrl: params.baseUrl,
+    tenantSlug: params.tenantSlug ?? "default",
+    body: {
+      email: params.email.trim().toLowerCase(),
+      password: params.password,
+      tenant_slug: params.tenantSlug ?? "default",
+    },
+  });
+  setAuthSession({
+    token: res.token,
+    actorEmail: res.user.email,
+    tenantSlug: res.tenant_slug,
+  });
+  return res;
+}
+
+export async function logoutSession(baseUrl?: string): Promise<void> {
+  try {
+    await apiRequest<{ logged_out: boolean }>("/api/auth/logout", {
+      method: "POST",
+      baseUrl,
+    });
+  } catch {
+    // Always clear client token even if network fails
+  } finally {
+    clearAuthSession();
+  }
+}
+
+export async function uploadOfficialDocAttachment(
+  docId: number,
+  file: File,
+  baseUrl?: string,
+): Promise<OfficialDoc> {
+  const form = new FormData();
+  form.append("file", file);
+  const resolvedBase = (baseUrl ?? resolveClientApiBase())
+    .trim()
+    .replace(/\/+$/, "");
+  const headers: Record<string, string> = {
+    "X-Actor-Email":
+      typeof window !== "undefined" ? getActiveActorEmail() : "tsh.co@tshorg.vn",
+    "X-Tenant-Slug":
+      typeof window !== "undefined" ? getActiveTenantSlug() : "default",
+  };
+  if (typeof window !== "undefined") {
+    const tok = getActiveAuthToken();
+    if (tok) headers.Authorization = `Bearer ${tok}`;
+  }
+  const response = await fetch(
+    `${resolvedBase}/api/m04/documents/${encodeURIComponent(String(docId))}/attachment`,
+    {
+      method: "POST",
+      headers,
+      body: form,
+    },
+  );
+  if (!response.ok) {
+    let rawDetail: unknown;
+    try {
+      const errJson = (await response.json()) as { detail?: unknown };
+      rawDetail = errJson?.detail;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(
+      response.status,
+      formatHttpErrorMessage(response.status, rawDetail),
+    );
+  }
+  return (await response.json()) as OfficialDoc;
+}
+
+export async function fetchBinaryBlob(
+  path: string,
+  options?: { baseUrl?: string },
+): Promise<{ blob: Blob; contentType: string }> {
+  const resolvedBase = (options?.baseUrl ?? resolveClientApiBase())
+    .trim()
+    .replace(/\/+$/, "");
+  const headers: Record<string, string> = {
+    "X-Actor-Email":
+      typeof window !== "undefined" ? getActiveActorEmail() : "tsh.co@tshorg.vn",
+    "X-Tenant-Slug":
+      typeof window !== "undefined" ? getActiveTenantSlug() : "default",
+  };
+  if (typeof window !== "undefined") {
+    const tok = getActiveAuthToken();
+    if (tok) headers.Authorization = `Bearer ${tok}`;
+  }
+  const response = await fetch(`${resolvedBase}${path}`, {
+    method: "GET",
+    headers,
+  });
+  if (!response.ok) {
+    let rawDetail: unknown;
+    try {
+      const errJson = (await response.json()) as { detail?: unknown };
+      rawDetail = errJson?.detail;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(
+      response.status,
+      formatHttpErrorMessage(response.status, rawDetail),
+    );
+  }
+  const contentType =
+    response.headers.get("content-type") ?? "application/octet-stream";
+  const blob = await response.blob();
+  return { blob, contentType };
 }
 
 export async function fetchBackendHello(options?: {

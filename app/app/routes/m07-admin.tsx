@@ -20,6 +20,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
@@ -44,6 +45,15 @@ import {
   normalizeAdminTab,
   type AdminTabId,
 } from "~/lib/m06-m07-helpers";
+import { matchesVietnameseQuery } from "~/lib/vietnamese-search";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
 import { ModuleHeader } from "~/components/workspace/module-surface";
 import { cn } from "~/lib/utils";
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -171,7 +181,15 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
   const [newName, setNewName] = useState("");
   const [newPosition, setNewPosition] = useState("Công chức chuyên môn");
   const [newUserDept, setNewUserDept] = useState<DepartmentId>(deptId);
+  const [newUserPassword, setNewUserPassword] = useState("");
   const [newPrivateAccess, setNewPrivateAccess] = useState(true);
+  const [newManageDocs, setNewManageDocs] = useState(false);
+  const [newApproveDocs, setNewApproveDocs] = useState(false);
+  const [newManageTasks, setNewManageTasks] = useState(true);
+  const [userSearch, setUserSearch] = useState("");
+  const [logSearch, setLogSearch] = useState("");
+  const [pwdDialogUser, setPwdDialogUser] = useState<RbacUser | null>(null);
+  const [resetPasswordVal, setResetPasswordVal] = useState("");
 
   // Instruction editor state
   const [instDeptId, setInstDeptId] = useState<DepartmentId>(deptId);
@@ -268,10 +286,15 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
           role: "officer",
           department_id: newUserDept,
           private_repo_access: newPrivateAccess,
+          can_manage_docs: newManageDocs,
+          can_approve_doc_requests: newApproveDocs,
+          can_manage_tasks: newManageTasks,
+          password: newUserPassword.trim(),
         },
       });
       setNewEmail("");
       setNewName("");
+      setNewUserPassword("");
       setBanner({
         tone: "ok",
         text: "Đã phân quyền tài khoản cán bộ mới thành công.",
@@ -287,27 +310,43 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
     }
   }
 
-  async function handleTogglePrivateRepo(userId: number, nextAccess: boolean) {
+  async function handlePatchUserPermission(
+    userId: number,
+    patchBody: Record<string, unknown>,
+    successMsg: string,
+  ) {
     setBusy(true);
     setBanner(null);
     try {
       await apiRequest(`/api/m07/users/${userId}`, {
         method: "PATCH",
-        body: { private_repo_access: nextAccess },
+        body: patchBody,
       });
       setBanner({
         tone: "ok",
-        text: `Đã cập nhật quyền Kho dữ liệu riêng thành '${nextAccess ? "Được phép" : "Giới hạn"}'.`,
+        text: successMsg,
       });
       revalidator.revalidate();
     } catch (err) {
       setBanner({
         tone: "err",
-        text: err instanceof Error ? err.message : "Không thể cập nhật quyền Kho riêng",
+        text: err instanceof Error ? err.message : "Không thể cập nhật phân quyền",
       });
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleResetUserPassword(ev: React.FormEvent) {
+    ev.preventDefault();
+    if (!pwdDialogUser || resetPasswordVal.trim().length < 6) return;
+    await handlePatchUserPermission(
+      pwdDialogUser.id,
+      { new_password: resetPasswordVal.trim() },
+      `Đã đặt lại mật khẩu cho tài khoản ${pwdDialogUser.email}.`,
+    );
+    setPwdDialogUser(null);
+    setResetPasswordVal("");
   }
 
   async function handleDeleteUser(userId: number) {
@@ -618,15 +657,67 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="flex items-center justify-between rounded-lg border border-slate-200 p-2.5 text-xs gap-2">
-                  <span id="m07-private-repo-label">
-                    Quyền khai thác Kho dữ liệu riêng
-                  </span>
-                  <Switch
-                    aria-labelledby="m07-private-repo-label"
-                    checked={newPrivateAccess}
-                    onCheckedChange={setNewPrivateAccess}
+                <div className="space-y-1">
+                  <label
+                    htmlFor="m07-user-password"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Mật khẩu khởi tạo (để trống dùng mật khẩu mẫu)
+                  </label>
+                  <Input
+                    id="m07-user-password"
+                    type="password"
+                    value={newUserPassword}
+                    onChange={(e) => setNewUserPassword(e.target.value)}
+                    placeholder="Tối thiểu 6 ký tự…"
+                    spellCheck={false}
+                    autoComplete="new-password"
                   />
+                </div>
+                <div className="space-y-2 rounded-lg border border-slate-200 p-2.5 text-xs">
+                  <p className="font-semibold text-slate-800">
+                    Phân quyền chức năng chi tiết
+                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <span id="m07-manage-docs-label">
+                      Quản lý Kho văn bản chính thức
+                    </span>
+                    <Switch
+                      aria-labelledby="m07-manage-docs-label"
+                      checked={newManageDocs}
+                      onCheckedChange={setNewManageDocs}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span id="m07-approve-docs-label">
+                      Phê duyệt đề nghị cập nhật VB
+                    </span>
+                    <Switch
+                      aria-labelledby="m07-approve-docs-label"
+                      checked={newApproveDocs}
+                      onCheckedChange={setNewApproveDocs}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span id="m07-manage-tasks-label">
+                      Giao việc & đôn đốc nhiệm vụ
+                    </span>
+                    <Switch
+                      aria-labelledby="m07-manage-tasks-label"
+                      checked={newManageTasks}
+                      onCheckedChange={setNewManageTasks}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span id="m07-private-repo-label">
+                      Khai thác Kho dữ liệu riêng phòng
+                    </span>
+                    <Switch
+                      aria-labelledby="m07-private-repo-label"
+                      checked={newPrivateAccess}
+                      onCheckedChange={setNewPrivateAccess}
+                    />
+                  </div>
                 </div>
                 <Button
                   type="submit"
@@ -641,10 +732,28 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
           </Card>
 
           <Card className="lg:col-span-8 border-slate-200 shadow-2xs">
-            <CardHeader>
-              <CardTitle className="text-base tabular-nums">
-                Danh sách tài khoản & Phạm vi phân quyền ({loaderData.users.length})
-              </CardTitle>
+            <CardHeader className="flex flex-row items-center justify-between gap-2 flex-wrap">
+              <div>
+                <CardTitle className="text-base tabular-nums">
+                  Danh sách tài khoản & Ma trận phân quyền ({loaderData.users.length})
+                </CardTitle>
+                <CardDescription className="text-xs mt-0.5">
+                  Bấm trực tiếp lên từng nhãn chức năng để bật/tắt quyền riêng cho công chức.
+                </CardDescription>
+              </div>
+              <div className="relative w-full sm:w-60">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400"
+                />
+                <Input
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Tìm cán bộ (không dấu)…"
+                  aria-label="Tìm kiếm tài khoản cán bộ có dấu hoặc không dấu"
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
             </CardHeader>
             <CardContent>
               <div className="rounded-lg border border-slate-200 overflow-x-auto">
@@ -652,82 +761,230 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
                   <TableHeader>
                     <TableRow className="bg-slate-50">
                       <TableHead>Email & Họ tên</TableHead>
-                      <TableHead className="w-[95px]">Phòng</TableHead>
-                      <TableHead className="w-[100px]">Kho riêng</TableHead>
-                      <TableHead className="w-[105px]">Vai trò</TableHead>
-                      <TableHead className="w-[80px] text-right">Thao tác</TableHead>
+                      <TableHead className="w-[75px]">Phòng</TableHead>
+                      <TableHead>Quyền chức năng (Bấm để bật/tắt)</TableHead>
+                      <TableHead className="w-[95px]">Trạng thái</TableHead>
+                      <TableHead className="w-[115px] text-right">Thao tác</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {loaderData.users.map((u) => (
-                      <TableRow key={u.id}>
-                        <TableCell className="text-xs whitespace-normal min-w-[200px]">
-                          <p className="font-semibold text-slate-900">{u.email}</p>
-                          <p className="text-slate-600">
-                            {u.full_name} · {u.position}
-                          </p>
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap">
-                          <Badge variant="secondary" className="text-xs">
-                            {u.department_id}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-xs whitespace-nowrap">
-                          {u.role === "owner" ? (
-                            <span className="font-medium text-emerald-700">Toàn quyền</span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                void handleTogglePrivateRepo(u.id, !u.private_repo_access)
-                              }
-                              title="Bấm để bật/tắt quyền truy cập Kho dữ liệu riêng của phòng"
-                              className={cn(
-                                "inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors",
-                                u.private_repo_access
-                                  ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                                  : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100",
+                    {loaderData.users
+                      .filter((u) =>
+                        matchesVietnameseQuery(
+                          `${u.email} ${u.full_name} ${u.position} ${u.department_id}`,
+                          userSearch,
+                        ),
+                      )
+                      .map((u) => {
+                        const isSelfRow =
+                          u.email.toLowerCase() ===
+                          (outlet?.currentUser?.email ?? "").toLowerCase();
+                        return (
+                          <TableRow key={u.id}>
+                            <TableCell className="text-xs whitespace-normal min-w-[185px] align-top">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <p className="font-semibold text-slate-900" translate="no">
+                                  {u.email}
+                                </p>
+                                <Badge
+                                  className={
+                                    u.role === "owner"
+                                      ? "bg-[#0C1E35] text-white text-[10px]"
+                                      : "bg-slate-200 text-slate-800 text-[10px]"
+                                  }
+                                >
+                                  {u.role === "owner" ? "Chủ sở hữu" : "Cán bộ"}
+                                </Badge>
+                              </div>
+                              <p className="text-slate-600 mt-0.5">
+                                {u.full_name} · {u.position}
+                              </p>
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap align-top">
+                              <Badge variant="secondary" className="text-xs">
+                                {u.department_id}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-xs whitespace-normal min-w-[235px] align-top">
+                              {u.role === "owner" ? (
+                                <span className="font-medium text-emerald-700">
+                                  Toàn quyền hệ thống (Owner)
+                                </span>
+                              ) : (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {(
+                                    [
+                                      {
+                                        key: "can_manage_docs",
+                                        label: "Kho VB chính thức",
+                                        on: Boolean(u.can_manage_docs),
+                                      },
+                                      {
+                                        key: "can_approve_doc_requests",
+                                        label: "Duyệt đề nghị VB",
+                                        on: Boolean(u.can_approve_doc_requests),
+                                      },
+                                      {
+                                        key: "can_manage_tasks",
+                                        label: "Giao việc",
+                                        on: u.can_manage_tasks !== false,
+                                      },
+                                      {
+                                        key: "private_repo_access",
+                                        label: "Kho riêng",
+                                        on: Boolean(u.private_repo_access),
+                                      },
+                                    ] as const
+                                  ).map((perm) => (
+                                    <button
+                                      key={perm.key}
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void handlePatchUserPermission(
+                                          u.id,
+                                          { [perm.key]: !perm.on },
+                                          `Đã ${!perm.on ? "cấp" : "thu hồi"} quyền '${perm.label}' cho ${u.email}.`,
+                                        )
+                                      }
+                                      className={cn(
+                                        "inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                                        perm.on
+                                          ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                                          : "border-slate-300 bg-slate-100 text-slate-600 hover:bg-slate-200",
+                                      )}
+                                    >
+                                      {perm.on ? "✓ " : "✕ "}
+                                      {perm.label}
+                                    </button>
+                                  ))}
+                                </div>
                               )}
-                            >
-                              {u.private_repo_access ? "Được phép" : "Giới hạn"}
-                            </button>
-                          )}
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap">
-                          <Badge
-                            className={
-                              u.role === "owner"
-                                ? "bg-[#0C1E35] text-white text-[10px]"
-                                : "bg-slate-200 text-slate-800 text-[10px]"
-                            }
-                          >
-                            {u.role === "owner" ? "Chủ sở hữu" : "Cán bộ"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-right whitespace-nowrap">
-                          {u.role !== "owner" && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              disabled={busy}
-                              aria-label={`Thu hồi tài khoản ${u.email}`}
-                              title={`Thu hồi tài khoản ${u.email}`}
-                              onClick={() => void handleDeleteUser(u.id)}
-                              className="h-7 px-2 text-rose-600 hover:text-rose-700"
-                            >
-                              <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap align-top">
+                              <button
+                                type="button"
+                                disabled={busy || isSelfRow}
+                                onClick={() =>
+                                  void handlePatchUserPermission(
+                                    u.id,
+                                    { active: !u.active },
+                                    `Đã ${!u.active ? "mở khóa" : "tạm khóa"} tài khoản ${u.email}.`,
+                                  )
+                                }
+                                title={
+                                  isSelfRow
+                                    ? "Không thể tự khóa tài khoản đang đăng nhập"
+                                    : "Bấm để khóa hoặc mở khóa đăng nhập"
+                                }
+                                className={cn(
+                                  "inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-60",
+                                  u.active
+                                    ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                                    : "border-rose-300 bg-rose-50 text-rose-800",
+                                )}
+                              >
+                                {u.active ? "Hoạt động" : "Tạm khóa"}
+                              </button>
+                            </TableCell>
+                            <TableCell className="text-right whitespace-nowrap align-top">
+                              <div className="inline-flex items-center gap-1">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busy}
+                                  aria-label={`Đặt lại mật khẩu ${u.email}`}
+                                  title={`Đặt lại mật khẩu ${u.email}`}
+                                  onClick={() => {
+                                    setPwdDialogUser(u);
+                                    setResetPasswordVal("");
+                                  }}
+                                  className="h-7 px-2 text-slate-700 hover:text-[#1B4D89]"
+                                >
+                                  <KeyRound aria-hidden="true" className="h-3.5 w-3.5" />
+                                </Button>
+                                {!isSelfRow && u.role !== "owner" && (
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={busy}
+                                    aria-label={`Thu hồi tài khoản ${u.email}`}
+                                    title={`Thu hồi tài khoản ${u.email}`}
+                                    onClick={() => void handleDeleteUser(u.id)}
+                                    className="h-7 px-2 text-rose-600 hover:text-rose-700"
+                                  >
+                                    <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+                                  </Button>
+                                )}
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
                   </TableBody>
                 </Table>
               </div>
             </CardContent>
           </Card>
+
+          <Dialog
+            open={pwdDialogUser !== null}
+            onOpenChange={(open) => {
+              if (!open) {
+                setPwdDialogUser(null);
+                setResetPasswordVal("");
+              }
+            }}
+          >
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>Đặt lại mật khẩu đăng nhập</DialogTitle>
+                <DialogDescription>
+                  Cấp mật khẩu mới cho tài khoản{" "}
+                  <strong>{pwdDialogUser?.email}</strong>.
+                </DialogDescription>
+              </DialogHeader>
+              <form onSubmit={handleResetUserPassword} className="space-y-3">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="m07-reset-pwd-input"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Mật khẩu mới (tối thiểu 6 ký tự)
+                  </label>
+                  <Input
+                    id="m07-reset-pwd-input"
+                    type="password"
+                    value={resetPasswordVal}
+                    onChange={(e) => setResetPasswordVal(e.target.value)}
+                    placeholder="Nhập mật khẩu mới…"
+                    spellCheck={false}
+                    autoComplete="new-password"
+                    minLength={6}
+                    required
+                  />
+                </div>
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setPwdDialogUser(null)}
+                  >
+                    Hủy
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={busy || resetPasswordVal.trim().length < 6}
+                    className="bg-[#1B4D89] hover:bg-[#163E70] text-white"
+                  >
+                    Lưu mật khẩu mới
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
         </TabsContent>
 
         {/* Tab 2: Instruction của phòng */}
@@ -921,16 +1178,31 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
                   mà không lưu trữ nội dung tài liệu tạm của phiên.
                 </CardDescription>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => revalidator.revalidate()}
-                className="gap-1.5 text-xs whitespace-nowrap"
-              >
-                <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
-                Làm mới
-              </Button>
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="relative w-56">
+                  <Search
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400"
+                  />
+                  <Input
+                    value={logSearch}
+                    onChange={(e) => setLogSearch(e.target.value)}
+                    placeholder="Lọc nhật ký (không dấu)…"
+                    aria-label="Lọc nhật ký hệ thống có dấu hoặc không dấu"
+                    className="h-8 pl-8 text-xs"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => revalidator.revalidate()}
+                  className="gap-1.5 text-xs whitespace-nowrap"
+                >
+                  <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
+                  Làm mới
+                </Button>
+              </div>
             </CardHeader>
             <CardContent>
               <div className="rounded-lg border border-slate-200 overflow-x-auto">
@@ -945,7 +1217,14 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {loaderData.logs.map((log) => (
+                    {loaderData.logs
+                      .filter((log) =>
+                        matchesVietnameseQuery(
+                          `${log.actor_email} ${log.module_code} ${log.department_id} ${log.action} ${log.detail}`,
+                          logSearch,
+                        ),
+                      )
+                      .map((log) => (
                       <TableRow key={log.id} className="text-xs">
                         <TableCell className="text-slate-600 font-mono text-[11px] whitespace-nowrap align-top tabular-nums">
                           {log.created_at.slice(0, 19).replace("T", " ")}

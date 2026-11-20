@@ -1,6 +1,7 @@
 import { redirect } from "react-router";
 import type { Route } from "./+types/workspace-layout";
 import {
+  ApiError,
   apiRequest,
   extractServerAuthHeaders,
   normalizeDepartmentId,
@@ -11,6 +12,7 @@ import {
   type TenantSummary,
 } from "~/lib/api";
 import { resolveEffectiveDepartmentForUser } from "~/lib/m06-m07-helpers";
+import { AUTH_TOKEN_COOKIE_NAME, parseServerCookies } from "~/lib/session";
 import { WorkspaceShell } from "~/components/layout/workspace-shell";
 
 const FALLBACK_DEPARTMENTS: Department[] = [
@@ -18,7 +20,8 @@ const FALLBACK_DEPARTMENTS: Department[] = [
     id: "VP",
     code: "VP",
     name: "Văn phòng HĐND & UBND",
-    scope_summary: "Tổng hợp, văn thư, tư pháp - hộ tịch, tiếp công dân và kiểm soát TTHC",
+    scope_summary:
+      "Tổng hợp, văn thư, tư pháp - hộ tịch, tiếp công dân và kiểm soát TTHC",
     instruction: "",
     updated_at: "",
   },
@@ -26,7 +29,8 @@ const FALLBACK_DEPARTMENTS: Department[] = [
     id: "KT",
     code: "KT",
     name: "Kinh tế",
-    scope_summary: "Tài chính - ngân sách xã, kế hoạch đầu tư công, thương mại - dịch vụ",
+    scope_summary:
+      "Tài chính - ngân sách xã, kế hoạch đầu tư công, thương mại - dịch vụ",
     instruction: "",
     updated_at: "",
   },
@@ -34,7 +38,8 @@ const FALLBACK_DEPARTMENTS: Department[] = [
     id: "VHXH",
     code: "VHXH",
     name: "Văn hóa - Xã hội",
-    scope_summary: "Chính sách người có công, bảo trợ xã hội, giáo dục, y tế cơ sở",
+    scope_summary:
+      "Chính sách người có công, bảo trợ xã hội, giáo dục, y tế cơ sở",
     instruction: "",
     updated_at: "",
   },
@@ -57,50 +62,9 @@ const FALLBACK_ACCOUNTS: RbacUser[] = [
     role: "owner",
     department_id: "VP",
     private_repo_access: true,
-    active: true,
-    created_at: "",
-  },
-  {
-    id: 2,
-    email: "canbo.vp@ubnd.vn",
-    full_name: "Nguyễn Minh Tuấn",
-    position: "Công chức Văn phòng - Thống kê",
-    role: "officer",
-    department_id: "VP",
-    private_repo_access: true,
-    active: true,
-    created_at: "",
-  },
-  {
-    id: 3,
-    email: "canbo.kt@ubnd.vn",
-    full_name: "Trần Thị Mai",
-    position: "Công chức Tài chính - Kế toán",
-    role: "officer",
-    department_id: "KT",
-    private_repo_access: true,
-    active: true,
-    created_at: "",
-  },
-  {
-    id: 4,
-    email: "canbo.vhxh@ubnd.vn",
-    full_name: "Lê Hoàng Nam",
-    position: "Công chức Văn hóa - Xã hội",
-    role: "officer",
-    department_id: "VHXH",
-    private_repo_access: true,
-    active: true,
-    created_at: "",
-  },
-  {
-    id: 5,
-    email: "canbo.nnmt@ubnd.vn",
-    full_name: "Phạm Quốc Bảo",
-    position: "Công chức Địa chính - Môi trường",
-    role: "officer",
-    department_id: "NNMT",
-    private_repo_access: true,
+    can_manage_docs: true,
+    can_approve_doc_requests: true,
+    can_manage_tasks: true,
     active: true,
     created_at: "",
   },
@@ -108,10 +72,42 @@ const FALLBACK_ACCOUNTS: RbacUser[] = [
 
 export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
+  const nextTarget = `${url.pathname}${url.search}`;
+  const loginRedirectUrl =
+    nextTarget && nextTarget !== "/"
+      ? `/dang-nhap?next=${encodeURIComponent(nextTarget)}`
+      : "/dang-nhap";
+
+  const { authToken } = parseServerCookies(request.headers.get("cookie"));
+  if (!authToken) {
+    return redirect(loginRedirectUrl);
+  }
+
   const rawDeptParam = url.searchParams.get("dept");
   const requestedDeptId = normalizeDepartmentId(rawDeptParam);
   const baseUrl = resolveServerApiBase();
   const authHeaders = extractServerAuthHeaders(request);
+
+  let verifiedUser: RbacUser | null = null;
+  try {
+    const meRes = await apiRequest<{
+      user: RbacUser;
+      tenant_slug: string;
+      commune_name: string;
+    }>("/api/auth/me", {
+      baseUrl,
+      headers: authHeaders,
+    });
+    verifiedUser = meRes.user;
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      return redirect(loginRedirectUrl, {
+        headers: {
+          "Set-Cookie": `${AUTH_TOKEN_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`,
+        },
+      });
+    }
+  }
 
   let bootstrap: BootstrapPayload | null = null;
   try {
@@ -137,21 +133,30 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   const users: RbacUser[] = bootstrap?.demo_accounts?.length
     ? bootstrap.demo_accounts.map((acc, idx) => ({
-        id: idx + 1,
+        id: acc.id ?? idx + 1,
         email: acc.email,
         full_name: acc.full_name,
         position: acc.position,
         role: acc.role,
         department_id: acc.department_id,
         private_repo_access: acc.private_repo_access,
+        can_manage_docs: acc.can_manage_docs ?? acc.role === "owner",
+        can_approve_doc_requests:
+          acc.can_approve_doc_requests ?? acc.role === "owner",
+        can_manage_tasks: acc.can_manage_tasks ?? true,
         active: true,
         created_at: "",
       }))
     : FALLBACK_ACCOUNTS;
 
-  const requestedEmail = (authHeaders["X-Actor-Email"] ?? "").toLowerCase();
   const matchedUser =
-    users.find((u) => u.email.toLowerCase() === requestedEmail) ?? users[0];
+    verifiedUser ??
+    users.find(
+      (u) =>
+        u.email.toLowerCase() ===
+        (authHeaders["X-Actor-Email"] ?? "").toLowerCase(),
+    ) ??
+    users[0];
 
   const effectiveDeptId = resolveEffectiveDepartmentForUser(
     requestedDeptId,
@@ -166,8 +171,20 @@ export async function loader({ request }: Route.LoaderArgs) {
     const redirectUrl = new URL(request.url);
     redirectUrl.searchParams.set("dept", matchedUser.department_id);
     redirectUrl.searchParams.delete("filterDept");
-    return redirect(`${redirectUrl.pathname}?${redirectUrl.searchParams.toString()}`);
+    return redirect(
+      `${redirectUrl.pathname}?${redirectUrl.searchParams.toString()}`,
+    );
   }
+
+  const mergedUsers = users.some(
+    (u) => u.email.toLowerCase() === matchedUser.email.toLowerCase(),
+  )
+    ? users.map((u) =>
+        u.email.toLowerCase() === matchedUser.email.toLowerCase()
+          ? matchedUser
+          : u,
+      )
+    : [matchedUser, ...users];
 
   return {
     communeName: bootstrap?.commune_name ?? "UBND xã, phường trung tâm",
@@ -180,7 +197,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     departments: bootstrap?.departments?.length
       ? bootstrap.departments
       : FALLBACK_DEPARTMENTS,
-    users,
+    users: mergedUsers,
     currentDeptId: effectiveDeptId,
     resolvedActorEmail: matchedUser.email,
   };
