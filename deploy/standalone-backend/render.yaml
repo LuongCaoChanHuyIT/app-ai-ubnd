@@ -9,6 +9,10 @@ services:
     envVars:
       - key: UBND_ENV
         value: production
+      - key: UBND_REQUIRE_AUTH_TOKEN
+        value: "1"
+      - key: UBND_AUTH_SECRET
+        generateValue: true
       - key: UBND_DB_PATH
         value: /var/lib/ubnd-ai/ubnd_ai.db
       - key: UBND_ALLOWED_ORIGINS

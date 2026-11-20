@@ -154,8 +154,11 @@ npm ci --omit=dev
 
 # 4. Write environment defaults
 if [[ ! -f /etc/default/ubnd-ai ]]; then
+  AUTH_SEC="$(openssl rand -hex 32)"
   cat > /etc/default/ubnd-ai <<ENV_EOF
 UBND_ENV=production
+UBND_REQUIRE_AUTH_TOKEN=1
+UBND_AUTH_SECRET=${AUTH_SEC}
 UBND_DB_PATH=${DATA_DIR}/ubnd_ai.db
 UBND_ALLOWED_ORIGINS=http://${DOMAIN},http://${DOMAIN}:${PUBLIC_PORT},https://${DOMAIN}
 ENV_EOF

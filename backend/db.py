@@ -1014,13 +1014,20 @@ def init_db(
                 docs,
             )
 
-        empty_src_rows = conn.execute(
-            "SELECT id, doc_number, tier FROM official_documents WHERE source_url = '' AND tier != 'kho_rieng'"
-        ).fetchall()
-        for r in empty_src_rows:
+        src_seeded = conn.execute(
+            "SELECT value FROM tenant_meta WHERE key = 'source_url_seeded'"
+        ).fetchone()
+        if not src_seeded:
+            empty_src_rows = conn.execute(
+                "SELECT id, doc_number, tier FROM official_documents WHERE source_url = '' AND tier != 'kho_rieng'"
+            ).fetchall()
+            for r in empty_src_rows:
+                conn.execute(
+                    "UPDATE official_documents SET source_url = ? WHERE id = ?",
+                    (_default_source_url(str(r["doc_number"]), str(r["tier"])), r["id"]),
+                )
             conn.execute(
-                "UPDATE official_documents SET source_url = ? WHERE id = ?",
-                (_default_source_url(str(r["doc_number"]), str(r["tier"])), r["id"]),
+                "INSERT OR REPLACE INTO tenant_meta(key, value) VALUES ('source_url_seeded', '1')"
             )
 
         task_count = conn.execute("SELECT COUNT(*) AS c FROM tasks").fetchone()["c"]
@@ -1094,9 +1101,9 @@ def init_db(
             )
 
         demo_pwd = os.environ.get("UBND_DEMO_PASSWORD", DEFAULT_DEMO_PASSWORD)
-        demo_pwd_hash = hash_password(demo_pwd)
         user_count = conn.execute("SELECT COUNT(*) AS c FROM users_rbac").fetchone()["c"]
         if user_count == 0:
+            demo_pwd_hash = hash_password(demo_pwd)
             owner_clean = owner_email.strip().lower()
             default_officers = [
                 (
@@ -1207,15 +1214,19 @@ def init_db(
                 users,
             )
         else:
-            conn.execute(
-                "UPDATE users_rbac SET password_hash = ? WHERE password_hash = ''",
-                (demo_pwd_hash,),
-            )
+            needs_pwd = conn.execute(
+                "SELECT 1 FROM users_rbac WHERE password_hash = '' LIMIT 1"
+            ).fetchone()
+            if needs_pwd:
+                conn.execute(
+                    "UPDATE users_rbac SET password_hash = ? WHERE password_hash = ''",
+                    (hash_password(demo_pwd),),
+                )
             conn.execute(
                 """
                 UPDATE users_rbac
                 SET can_manage_docs = 1, can_approve_doc_requests = 1, can_manage_tasks = 1
-                WHERE role = 'owner'
+                WHERE role = 'owner' AND (can_manage_docs = 0 OR can_approve_doc_requests = 0 OR can_manage_tasks = 0)
                 """
             )
 

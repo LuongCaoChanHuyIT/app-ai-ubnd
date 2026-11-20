@@ -172,6 +172,7 @@ export default function Module04OfficialDocsRoute({
   const [docAttachFile, setDocAttachFile] = useState<File | null>(null);
   const [docContent, setDocContent] = useState("");
   const [busyAdd, setBusyAdd] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   const [reqNumber, setReqNumber] = useState("");
   const [reqTitle, setReqTitle] = useState("");
@@ -223,7 +224,13 @@ export default function Module04OfficialDocsRoute({
   async function handleCreateDoc(ev: React.FormEvent) {
     ev.preventDefault();
     if (!docNumber.trim() || !docTitle.trim() || !docContent.trim()) return;
+    const trimmedUrl = docSourceUrl.trim();
+    if (trimmedUrl && !isSafeHttpUrl(trimmedUrl)) {
+      setCreateError("Đường dẫn nguồn phải bắt đầu bằng http:// hoặc https://");
+      return;
+    }
     setBusyAdd(true);
+    setCreateError(null);
     setFeedback(null);
     try {
       const effectiveTier: DocTier = canManageDocs ? docTier : "kho_rieng";
@@ -243,17 +250,31 @@ export default function Module04OfficialDocsRoute({
           issued_date: "2026-11-20",
           summary: docContent.trim().slice(0, 180),
           content: docContent.trim(),
-          source_url: docSourceUrl.trim(),
+          source_url: trimmedUrl,
         },
       });
-      if (docAttachFile) {
-        await uploadOfficialDocAttachment(created.id, docAttachFile);
-      }
+      const pendingFile = docAttachFile;
       setDocNumber("");
       setDocTitle("");
       setDocSourceUrl("");
       setDocAttachFile(null);
       setDocContent("");
+
+      if (pendingFile) {
+        try {
+          await uploadOfficialDocAttachment(created.id, pendingFile);
+        } catch (attErr) {
+          setAddOpen(false);
+          setSelectedDoc(created);
+          revalidator.revalidate();
+          setFeedback({
+            tone: "err",
+            text: `Đã lưu văn bản ${created.doc_number} nhưng đính kèm tệp thất bại: ${attErr instanceof Error ? attErr.message : "Tệp không hợp lệ"}. Bạn có thể đính kèm lại ngay trong cửa sổ xem chi tiết.`,
+          });
+          return;
+        }
+      }
+
       setAddOpen(false);
       setFeedback({
         tone: "ok",
@@ -261,10 +282,9 @@ export default function Module04OfficialDocsRoute({
       });
       revalidator.revalidate();
     } catch (err) {
-      setFeedback({
-        tone: "err",
-        text: err instanceof Error ? err.message : "Không thể thêm văn bản",
-      });
+      setCreateError(
+        err instanceof Error ? err.message : "Không thể thêm văn bản",
+      );
     } finally {
       setBusyAdd(false);
     }
@@ -477,7 +497,13 @@ export default function Module04OfficialDocsRoute({
 
         {canAddAnyDoc && (
           <ModuleHeader.Actions>
-            <Dialog open={addOpen} onOpenChange={setAddOpen}>
+            <Dialog
+              open={addOpen}
+              onOpenChange={(nextOpen) => {
+                setAddOpen(nextOpen);
+                if (!nextOpen) setCreateError(null);
+              }}
+            >
               <DialogTrigger asChild>
                 <Button
                   size="sm"
@@ -498,6 +524,14 @@ export default function Module04OfficialDocsRoute({
                       : `Cán bộ bổ sung tài liệu vào Kho dữ liệu riêng của phòng ${deptId}; với văn bản Trung ương/Địa phương vui lòng gửi Đề nghị cập nhật.`}
                   </DialogDescription>
                 </DialogHeader>
+
+                {createError && (
+                  <Alert variant="destructive" className="py-2">
+                    <AlertDescription className="text-xs">
+                      {createError}
+                    </AlertDescription>
+                  </Alert>
+                )}
 
                 <form onSubmit={handleCreateDoc} className="space-y-3">
                   <div className="space-y-1">

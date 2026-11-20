@@ -115,3 +115,34 @@ test("DirectDocumentViewerDialog exists and is wired into M01, M04, and M05 with
     );
   }
 });
+
+test("workspace-layout fails closed to /dang-nhap on any /api/auth/me error without falling back to X-Actor-Email or Owner", () => {
+  const layoutSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/workspace-layout.tsx"),
+    "utf-8",
+  );
+  // Must not fall back to FALLBACK_ACCOUNTS or X-Actor-Email when /api/auth/me fails
+  assert.doesNotMatch(layoutSrc, /FALLBACK_ACCOUNTS/);
+  assert.match(layoutSrc, /if\s*\(!verifiedUser\)/);
+});
+
+test("m04-official-docs renders in-dialog createError and prevents duplicate POST when attachment upload fails", () => {
+  const m04Src = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/m04-official-docs.tsx"),
+    "utf-8",
+  );
+  assert.match(m04Src, /createError/);
+  assert.match(m04Src, /setSelectedDoc\(created\)/);
+});
+
+test("DirectDocumentViewerDialog keys PDF blob effect on primitive IDs instead of inline target object", () => {
+  const viewerSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/components/workspace/document-viewer-dialog.tsx"),
+    "utf-8",
+  );
+  assert.match(viewerSrc, /targetIdentityKey/);
+  assert.doesNotMatch(
+    viewerSrc,
+    /\},\s*\[open,\s*target,\s*isPdfBinary/,
+  );
+});

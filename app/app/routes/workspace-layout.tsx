@@ -12,7 +12,11 @@ import {
   type TenantSummary,
 } from "~/lib/api";
 import { resolveEffectiveDepartmentForUser } from "~/lib/m06-m07-helpers";
-import { AUTH_TOKEN_COOKIE_NAME, parseServerCookies } from "~/lib/session";
+import {
+  AUTH_TOKEN_COOKIE_NAME,
+  TENANT_COOKIE_NAME,
+  parseServerCookies,
+} from "~/lib/session";
 import { WorkspaceShell } from "~/components/layout/workspace-shell";
 
 const FALLBACK_DEPARTMENTS: Department[] = [
@@ -53,23 +57,6 @@ const FALLBACK_DEPARTMENTS: Department[] = [
   },
 ];
 
-const FALLBACK_ACCOUNTS: RbacUser[] = [
-  {
-    id: 1,
-    email: "tsh.co@tshorg.vn",
-    full_name: "Chủ sở hữu hệ thống",
-    position: "Quản trị viên",
-    role: "owner",
-    department_id: "VP",
-    private_repo_access: true,
-    can_manage_docs: true,
-    can_approve_doc_requests: true,
-    can_manage_tasks: true,
-    active: true,
-    created_at: "",
-  },
-];
-
 export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const nextTarget = `${url.pathname}${url.search}`;
@@ -89,6 +76,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   const authHeaders = extractServerAuthHeaders(request);
 
   let verifiedUser: RbacUser | null = null;
+  let meStatus = 0;
   try {
     const meRes = await apiRequest<{
       user: RbacUser;
@@ -100,13 +88,23 @@ export async function loader({ request }: Route.LoaderArgs) {
     });
     verifiedUser = meRes.user;
   } catch (err) {
-    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-      return redirect(loginRedirectUrl, {
-        headers: {
-          "Set-Cookie": `${AUTH_TOKEN_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`,
-        },
-      });
+    meStatus = err instanceof ApiError ? err.status : 502;
+  }
+
+  // Fail closed on ANY /api/auth/me failure — never fall back to unsigned X-Actor-Email or Owner
+  if (!verifiedUser) {
+    const clearHeaders = new Headers();
+    clearHeaders.append(
+      "Set-Cookie",
+      `${AUTH_TOKEN_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`,
+    );
+    if (meStatus === 400 || meStatus === 404) {
+      clearHeaders.append(
+        "Set-Cookie",
+        `${TENANT_COOKIE_NAME}=default; Path=/; Max-Age=604800; SameSite=Lax`,
+      );
     }
+    return redirect(loginRedirectUrl, { headers: clearHeaders });
   }
 
   let bootstrap: BootstrapPayload | null = null;
@@ -116,22 +114,10 @@ export async function loader({ request }: Route.LoaderArgs) {
       headers: authHeaders,
     });
   } catch {
-    if (authHeaders["X-Tenant-Slug"] !== "default") {
-      try {
-        bootstrap = await apiRequest<BootstrapPayload>("/api/bootstrap", {
-          baseUrl,
-          headers: {
-            ...authHeaders,
-            "X-Tenant-Slug": "default",
-          },
-        });
-      } catch {
-        bootstrap = null;
-      }
-    }
+    bootstrap = null;
   }
 
-  const users: RbacUser[] = bootstrap?.demo_accounts?.length
+  const bootstrapUsers: RbacUser[] = bootstrap?.demo_accounts?.length
     ? bootstrap.demo_accounts.map((acc, idx) => ({
         id: acc.id ?? idx + 1,
         email: acc.email,
@@ -147,44 +133,35 @@ export async function loader({ request }: Route.LoaderArgs) {
         active: true,
         created_at: "",
       }))
-    : FALLBACK_ACCOUNTS;
-
-  const matchedUser =
-    verifiedUser ??
-    users.find(
-      (u) =>
-        u.email.toLowerCase() ===
-        (authHeaders["X-Actor-Email"] ?? "").toLowerCase(),
-    ) ??
-    users[0];
+    : [verifiedUser];
 
   const effectiveDeptId = resolveEffectiveDepartmentForUser(
     requestedDeptId,
-    matchedUser,
+    verifiedUser,
   );
 
   // Lock officer URL ?dept= parameter to their assigned department
   if (
-    matchedUser.role === "officer" &&
-    (rawDeptParam ?? "").toUpperCase() !== matchedUser.department_id
+    verifiedUser.role === "officer" &&
+    (rawDeptParam ?? "").toUpperCase() !== verifiedUser.department_id
   ) {
     const redirectUrl = new URL(request.url);
-    redirectUrl.searchParams.set("dept", matchedUser.department_id);
+    redirectUrl.searchParams.set("dept", verifiedUser.department_id);
     redirectUrl.searchParams.delete("filterDept");
     return redirect(
       `${redirectUrl.pathname}?${redirectUrl.searchParams.toString()}`,
     );
   }
 
-  const mergedUsers = users.some(
-    (u) => u.email.toLowerCase() === matchedUser.email.toLowerCase(),
+  const mergedUsers = bootstrapUsers.some(
+    (u) => u.email.toLowerCase() === verifiedUser.email.toLowerCase(),
   )
-    ? users.map((u) =>
-        u.email.toLowerCase() === matchedUser.email.toLowerCase()
-          ? matchedUser
+    ? bootstrapUsers.map((u) =>
+        u.email.toLowerCase() === verifiedUser.email.toLowerCase()
+          ? verifiedUser
           : u,
       )
-    : [matchedUser, ...users];
+    : [verifiedUser, ...bootstrapUsers];
 
   return {
     communeName: bootstrap?.commune_name ?? "UBND xã, phường trung tâm",
@@ -199,7 +176,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       : FALLBACK_DEPARTMENTS,
     users: mergedUsers,
     currentDeptId: effectiveDeptId,
-    resolvedActorEmail: matchedUser.email,
+    resolvedActorEmail: verifiedUser.email,
   };
 }
 

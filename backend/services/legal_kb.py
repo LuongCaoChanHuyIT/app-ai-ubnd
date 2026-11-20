@@ -511,6 +511,28 @@ def _score_single_query(
             dept_bonus = 5 if doc["department_id"] == department_id else 0
             scored.append((topic_score + dept_bonus, doc))
 
+    has_ascii_word = any(
+        not has_vietnamese_diacritics(w) and not w.isdigit() for w in words
+    )
+    if has_ascii_word:
+        folded_scored = _score_folded_query(
+            fold_vietnamese(cleaned_q),
+            rows,
+            department_id,
+            min_score=min_score,
+        )
+        if folded_scored:
+            merged_map: dict[int, tuple[int, dict[str, Any]]] = {
+                doc["id"]: (sc, doc) for sc, doc in scored
+            }
+            for f_sc, f_doc in folded_scored:
+                did = f_doc["id"]
+                if did not in merged_map or f_sc > merged_map[did][0]:
+                    merged_map[did] = (f_sc, f_doc)
+            merged_list = list(merged_map.values())
+            merged_list.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
+            return merged_list
+
     scored.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
     if scored:
         return scored

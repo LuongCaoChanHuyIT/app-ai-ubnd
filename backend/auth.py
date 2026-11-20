@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,8 @@ from backend.db import (
 
 AUTH_COOKIE_NAME = "ubnd_auth_token"
 DEFAULT_AUTH_SECRET = "ubnd-civic-dev-hmac-secret-2026"
+_PROD_AUTO_SECRETS: dict[str, bytes] = {}
+_MIGRATED_TENANT_DBS: set[tuple[str, int]] = set()
 
 __all__ = [
     "AUTH_COOKIE_NAME",
@@ -40,6 +43,7 @@ __all__ = [
     "require_owner_actor",
     "resolve_tenant_from_request",
     "verify_auth_token",
+    "verify_auth_token_claims",
     "verify_password",
 ]
 
@@ -61,8 +65,33 @@ class ActorContext:
 
 
 def _get_auth_secret() -> bytes:
-    raw = os.environ.get("UBND_AUTH_SECRET", "").strip() or DEFAULT_AUTH_SECRET
-    return raw.encode("utf-8")
+    configured = os.environ.get("UBND_AUTH_SECRET", "").strip()
+    if configured:
+        return configured.encode("utf-8")
+    is_prod = os.environ.get("UBND_ENV", "").strip().lower() == "production"
+    if is_prod:
+        secret_file = (get_db_path().parent / ".ubnd_auth_secret").resolve()
+        cache_key = str(secret_file)
+        cached = _PROD_AUTO_SECRETS.get(cache_key)
+        if cached:
+            return cached
+        secret_file.parent.mkdir(parents=True, exist_ok=True)
+        if secret_file.is_file():
+            existing = secret_file.read_text(encoding="utf-8").strip()
+            if len(existing) >= 32:
+                raw_bytes = existing.encode("utf-8")
+                _PROD_AUTO_SECRETS[cache_key] = raw_bytes
+                return raw_bytes
+        generated = secrets.token_hex(32)
+        secret_file.write_text(generated, encoding="utf-8")
+        try:
+            secret_file.chmod(0o600)
+        except OSError:
+            pass
+        raw_bytes = generated.encode("utf-8")
+        _PROD_AUTO_SECRETS[cache_key] = raw_bytes
+        return raw_bytes
+    return DEFAULT_AUTH_SECRET.encode("utf-8")
 
 
 def _b64url_encode(data: bytes) -> str:
@@ -74,14 +103,20 @@ def _b64url_decode(segment: str) -> bytes:
     return base64.urlsafe_b64decode(segment + padding)
 
 
-def create_auth_token(email: str, ttl_seconds: int = 604800) -> str:
+def create_auth_token(
+    email: str,
+    ttl_seconds: int = 604800,
+    tenant_slug: str | None = None,
+) -> str:
     clean_email = email.strip().lower()
     if not clean_email:
         raise ValueError("Email cannot be empty")
-    payload = {
+    payload: dict[str, object] = {
         "sub": clean_email,
         "exp": int(time.time()) + int(ttl_seconds),
     }
+    if tenant_slug and tenant_slug.strip():
+        payload["tid"] = tenant_slug.strip().lower()
     payload_b64 = _b64url_encode(
         json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     )
@@ -93,7 +128,7 @@ def create_auth_token(email: str, ttl_seconds: int = 604800) -> str:
     return f"{payload_b64}.{_b64url_encode(sig_bytes)}"
 
 
-def verify_auth_token(token: str) -> str:
+def verify_auth_token_claims(token: str) -> tuple[str, str | None]:
     cleaned = (token or "").strip()
     parts = cleaned.split(".")
     if len(parts) != 2 or not parts[0] or not parts[1]:
@@ -118,6 +153,8 @@ def verify_auth_token(token: str) -> str:
         payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
         email = str(payload.get("sub", "")).strip().lower()
         exp = int(payload.get("exp", 0))
+        raw_tid = payload.get("tid")
+        tid = str(raw_tid).strip().lower() if raw_tid else None
     except Exception as exc:
         raise HTTPException(
             status_code=401,
@@ -129,6 +166,11 @@ def verify_auth_token(token: str) -> str:
             status_code=401,
             detail="Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
         )
+    return email, tid
+
+
+def verify_auth_token(token: str) -> str:
+    email, _ = verify_auth_token_claims(token)
     return email
 
 
@@ -184,8 +226,11 @@ def resolve_tenant_from_request(
         commune_name = row["commune_name"]
         admin_email = row["admin_email"]
 
-    # Ensure cloned tenant DB has latest idempotent schema migrations
-    init_db(target_db, commune_name=commune_name, owner_email=admin_email)
+    # Run idempotent schema migrations at most once per cloned tenant DB file
+    cache_sig = (str(target_db), target_db.stat().st_ino)
+    if cache_sig not in _MIGRATED_TENANT_DBS:
+        init_db(target_db, commune_name=commune_name, owner_email=admin_email)
+        _MIGRATED_TENANT_DBS.add(cache_sig)
     return (raw_slug, target_db, commune_name)
 
 
@@ -205,12 +250,16 @@ def get_actor(
         "true",
         "yes",
     }
-    require_token = os.environ.get("UBND_REQUIRE_AUTH_TOKEN", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-    }
+    is_prod = os.environ.get("UBND_ENV", "").strip().lower() == "production"
+    raw_req_flag = os.environ.get("UBND_REQUIRE_AUTH_TOKEN", "").strip().lower()
+    if raw_req_flag in {"1", "true", "yes"}:
+        require_token = True
+    elif raw_req_flag in {"0", "false", "no"}:
+        require_token = False
+    else:
+        require_token = is_prod
 
+    token_tid: str | None = None
     if trust_cf:
         raw_email = cf_access_authenticated_user_email.strip().lower()
         if not raw_email:
@@ -221,7 +270,7 @@ def get_actor(
     else:
         raw_token = extract_bearer_or_cookie_token(request, authorization, x_auth_token)
         if raw_token:
-            raw_email = verify_auth_token(raw_token)
+            raw_email, token_tid = verify_auth_token_claims(raw_token)
         elif require_token:
             raise HTTPException(
                 status_code=401,
@@ -258,6 +307,11 @@ def get_actor(
         )
 
     is_owner = str(row["role"]) == "owner"
+    if token_tid and not is_owner and token_tid != tenant_slug:
+        raise HTTPException(
+            status_code=403,
+            detail="Phiên đăng nhập của cán bộ chỉ có hiệu lực tại đơn vị đã đăng nhập.",
+        )
     return ActorContext(
         email=row["email"],
         full_name=row["full_name"],

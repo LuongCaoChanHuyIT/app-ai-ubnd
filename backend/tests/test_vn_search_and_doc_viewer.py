@@ -87,6 +87,28 @@ class VietnameseSearchAndDocViewerTests(unittest.TestCase):
         ).json()["documents"]
         self.assertEqual(off_topic_2, [])
 
+    def test_mixed_accented_and_unaccented_queries_retrieve_target_domain_laws(
+        self,
+    ) -> None:
+        hotich_mixed = self.client.get(
+            "/api/m04/documents",
+            params={"department_id": "VP", "q": "thẩm quyền chủ tịch về ho tich"},
+            headers=self.owner,
+        ).json()["documents"]
+        self.assertTrue(any("60/2014/QH13" in d["doc_number"] for d in hotich_mixed))
+
+        waste_mixed = self.client.get(
+            "/api/m04/documents",
+            params={"department_id": "NNMT", "q": "kiểm tra phân loại rac thai"},
+            headers=self.owner,
+        ).json()["documents"]
+        self.assertTrue(
+            any(
+                d["doc_number"] in {"72/2020/QH14", "45/2022/NĐ-CP"}
+                for d in waste_mixed
+            )
+        )
+
     def test_official_doc_source_url_validation_and_attachment_rbac(self) -> None:
         # Review Focus #4: reject javascript: and data: schemes in source_url
         bad = self.client.post(

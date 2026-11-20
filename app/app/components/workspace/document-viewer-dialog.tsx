@@ -98,15 +98,27 @@ export function DirectDocumentViewerDialog({
       ? target.doc.attachment_filename || `${target.doc.doc_number}.txt`
       : target.file.filename;
 
+  const targetIdentityKey = !target
+    ? ""
+    : target.kind === "official"
+      ? `official:${target.doc.id}:${target.doc.attachment_filename ?? ""}:${target.doc.attachment_size ?? 0}`
+      : `session:${target.sessionId}:${target.file.file_id}`;
+
+  const officialDocId = target?.kind === "official" ? target.doc.id : null;
+  const officialSourceUrl =
+    target?.kind === "official" ? (target.doc.source_url ?? "") : "";
+
   useEffect(() => {
-    if (!open || !target) {
+    if (open && officialDocId !== null) {
+      setSourceUrlDraft(officialSourceUrl);
+    }
+  }, [open, officialDocId, officialSourceUrl]);
+
+  useEffect(() => {
+    if (!open || !targetIdentityKey) {
       setPdfBlobUrl(null);
       setViewerError(null);
       return;
-    }
-
-    if (target.kind === "official") {
-      setSourceUrlDraft(target.doc.source_url ?? "");
     }
 
     if (!isPdfBinary || !hasBinary || !rawEndpoint) {
@@ -154,7 +166,7 @@ export function DirectDocumentViewerDialog({
         URL.revokeObjectURL(revokedUrl);
       }
     };
-  }, [open, target, isPdfBinary, hasBinary, rawEndpoint]);
+  }, [open, targetIdentityKey, isPdfBinary, hasBinary, rawEndpoint]);
 
   async function handleDownloadOriginal() {
     if (!rawEndpoint || !hasBinary) return;

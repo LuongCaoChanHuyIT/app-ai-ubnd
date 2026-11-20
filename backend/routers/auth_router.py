@@ -112,7 +112,11 @@ def login_user(
             detail="Email hoặc mật khẩu không chính xác.",
         )
 
-    token = create_auth_token(row["email"], ttl_seconds=COOKIE_MAX_AGE)
+    token = create_auth_token(
+        row["email"],
+        ttl_seconds=COOKIE_MAX_AGE,
+        tenant_slug=target_slug,
+    )
     user_payload = serialize_rbac_user(row)
     is_secure = os.environ.get("UBND_ENV", "").strip().lower() == "production"
 
