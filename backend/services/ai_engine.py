@@ -253,9 +253,12 @@ def run_assistant_turn(
     citations = (
         [
             {
+                "id": d["id"],
                 "doc_number": d["doc_number"],
                 "title": d["title"],
                 "tier": d["tier"],
+                "source_url": d.get("source_url", ""),
+                "has_attachment": bool(d.get("has_attachment", False)),
             }
             for d in matched_docs
         ]

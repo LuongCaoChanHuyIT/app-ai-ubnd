@@ -10,6 +10,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Mapping
+from urllib.parse import quote_plus
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "data" / "ubnd_ai.db"
 DEFAULT_DEMO_PASSWORD = os.environ.get("UBND_DEMO_PASSWORD", "Ubnd@2026")
@@ -66,6 +67,29 @@ def serialize_rbac_user(row: Mapping[str, Any]) -> dict[str, Any]:
         "active": bool(row["active"]),
         "created_at": row["created_at"],
     }
+
+
+def _default_source_url(doc_number: str, tier: str) -> str:
+    if tier == "kho_rieng":
+        return ""
+    kw = quote_plus((doc_number or "").strip())
+    if tier == "trung_uong":
+        return f"https://vbpl.vn/tw/Pages/vbpq-timkiem.aspx?Keyword={kw}"
+    return f"https://vbpl.vn/Pages/vbpq-timkiem.aspx?Keyword={kw}"
+
+
+def serialize_official_doc(row: Mapping[str, Any]) -> dict[str, Any]:
+    data = dict(row)
+    data.pop("attachment_blob", None)
+    att_name = str(data.get("attachment_filename") or "")
+    att_mime = str(data.get("attachment_mime") or "")
+    att_size = int(data.get("attachment_size") or 0)
+    data["source_url"] = str(data.get("source_url") or "")
+    data["attachment_filename"] = att_name
+    data["attachment_mime"] = att_mime
+    data["attachment_size"] = att_size
+    data["has_attachment"] = bool(att_name)
+    return data
 
 
 def _ensure_column(
@@ -130,6 +154,11 @@ CREATE TABLE IF NOT EXISTS official_documents (
     status TEXT NOT NULL,
     summary TEXT NOT NULL,
     content TEXT NOT NULL,
+    source_url TEXT NOT NULL DEFAULT '',
+    attachment_filename TEXT NOT NULL DEFAULT '',
+    attachment_mime TEXT NOT NULL DEFAULT '',
+    attachment_size INTEGER NOT NULL DEFAULT 0,
+    attachment_blob BLOB,
     created_at TEXT NOT NULL
 );
 
@@ -900,6 +929,28 @@ def init_db(
         _ensure_column(
             conn, "users_rbac", "password_hash", "TEXT NOT NULL DEFAULT ''"
         )
+        _ensure_column(
+            conn, "official_documents", "source_url", "TEXT NOT NULL DEFAULT ''"
+        )
+        _ensure_column(
+            conn,
+            "official_documents",
+            "attachment_filename",
+            "TEXT NOT NULL DEFAULT ''",
+        )
+        _ensure_column(
+            conn,
+            "official_documents",
+            "attachment_mime",
+            "TEXT NOT NULL DEFAULT ''",
+        )
+        _ensure_column(
+            conn,
+            "official_documents",
+            "attachment_size",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+        _ensure_column(conn, "official_documents", "attachment_blob", "BLOB")
         existing_meta = conn.execute(
             "SELECT value FROM tenant_meta WHERE key = 'commune_name'"
         ).fetchone()
@@ -961,6 +1012,15 @@ def init_db(
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 docs,
+            )
+
+        empty_src_rows = conn.execute(
+            "SELECT id, doc_number, tier FROM official_documents WHERE source_url = '' AND tier != 'kho_rieng'"
+        ).fetchall()
+        for r in empty_src_rows:
+            conn.execute(
+                "UPDATE official_documents SET source_url = ? WHERE id = ?",
+                (_default_source_url(str(r["doc_number"]), str(r["tier"])), r["id"]),
             )
 
         task_count = conn.execute("SELECT COUNT(*) AS c FROM tasks").fetchone()["c"]
@@ -1238,6 +1298,7 @@ class EphemeralSessionStore:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._sessions: dict[str, dict[str, Any]] = {}
+        self._blobs: dict[str, dict[str, dict[str, Any]]] = {}
 
     @staticmethod
     def _compose_key(
@@ -1288,11 +1349,16 @@ class EphemeralSessionStore:
         session_id: str,
         record: dict[str, Any],
         *,
+        raw_bytes: bytes = b"",
+        mime_type: str = "application/octet-stream",
         tenant_slug: str = "default",
         actor_email: str = "local",
         department_id: str = "VP",
     ) -> dict[str, Any]:
         key = self._compose_key(session_id, tenant_slug, actor_email, department_id)
+        rec = dict(record)
+        rec["mime_type"] = mime_type
+        rec["has_raw"] = bool(raw_bytes)
         with self._lock:
             if key not in self._sessions:
                 self._sessions[key] = {
@@ -1304,13 +1370,35 @@ class EphemeralSessionStore:
                     "files": [],
                     "messages": [],
                 }
-            self._sessions[key]["files"].append(dict(record))
+            self._sessions[key]["files"].append(rec)
+            if raw_bytes:
+                self._blobs.setdefault(key, {})[str(rec["file_id"])] = {
+                    "bytes": raw_bytes,
+                    "mime_type": mime_type,
+                    "filename": str(rec.get("filename", "tai_lieu")),
+                }
         return self.get_or_create(
             session_id,
             tenant_slug=tenant_slug,
             actor_email=actor_email,
             department_id=department_id,
         )
+
+    def get_file_blob(
+        self,
+        session_id: str,
+        file_id: str,
+        *,
+        tenant_slug: str = "default",
+        actor_email: str = "local",
+        department_id: str = "VP",
+    ) -> dict[str, Any] | None:
+        key = self._compose_key(session_id, tenant_slug, actor_email, department_id)
+        with self._lock:
+            blob_map = self._blobs.get(key)
+            if not blob_map or file_id not in blob_map:
+                return None
+            return dict(blob_map[file_id])
 
     def append_message(
         self,
@@ -1351,8 +1439,9 @@ class EphemeralSessionStore:
     ) -> bool:
         key = self._compose_key(session_id, tenant_slug, actor_email, department_id)
         with self._lock:
-            existed = key in self._sessions
+            existed = key in self._sessions or key in self._blobs
             self._sessions.pop(key, None)
+            self._blobs.pop(key, None)
             return existed
 
 

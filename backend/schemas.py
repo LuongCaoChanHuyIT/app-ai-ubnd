@@ -1,5 +1,14 @@
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+def _validate_safe_source_url(val: str) -> str:
+    cleaned = (val or "").strip()
+    if not cleaned:
+        return ""
+    if not (cleaned.startswith("http://") or cleaned.startswith("https://")):
+        raise ValueError("source_url phải bắt đầu bằng http:// hoặc https://")
+    return cleaned
 
 DepartmentId = Literal["VP", "KT", "VHXH", "NNMT"]
 AssistantMode = Literal["soan_thao", "nghiep_vu", "tham_dinh"]
@@ -51,6 +60,30 @@ class CreateDocRequest(BaseModel):
     status: str = Field(default="con_hieu_luc", max_length=32)
     summary: str = Field(default="", max_length=2000)
     content: str = Field(..., min_length=5, max_length=50000)
+    source_url: str = Field(default="", max_length=1000)
+
+    @field_validator("source_url")
+    @classmethod
+    def check_source_url(cls, v: str) -> str:
+        return _validate_safe_source_url(v)
+
+
+class PatchDocRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=3, max_length=500)
+    doc_type: str | None = Field(default=None, max_length=100)
+    issuer: str | None = Field(default=None, max_length=200)
+    issued_date: str | None = Field(default=None, max_length=32)
+    status: str | None = Field(default=None, max_length=32)
+    summary: str | None = Field(default=None, max_length=2000)
+    content: str | None = Field(default=None, min_length=5, max_length=50000)
+    source_url: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("source_url")
+    @classmethod
+    def check_source_url(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        return _validate_safe_source_url(v)
 
 
 class DocUpdateRequestCreate(BaseModel):
@@ -69,6 +102,12 @@ class DocUpdateReviewRequest(BaseModel):
     doc_type: str = Field(default="Văn bản pháp quy", max_length=100)
     summary: str = Field(default="", max_length=2000)
     content: str = Field(default="", max_length=50000)
+    source_url: str = Field(default="", max_length=1000)
+
+    @field_validator("source_url")
+    @classmethod
+    def check_source_url(cls, v: str) -> str:
+        return _validate_safe_source_url(v)
 
 
 class ProcessSessionRequest(BaseModel):

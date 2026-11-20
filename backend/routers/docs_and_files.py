@@ -1,29 +1,33 @@
 from __future__ import annotations
 
+import mimetypes
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 
 from backend.auth import (
     ActorContext,
     enforce_dept_scope,
     get_actor,
     require_doc_approver_actor,
-    require_owner_actor,
 )
 from backend.db import (
     SESSION_STORE,
+    _default_source_url,
     can_access_private_docs,
     get_conn,
     log_audit,
+    serialize_official_doc,
     utc_now_iso,
 )
 from backend.schemas import (
     CreateDocRequest,
     DocUpdateRequestCreate,
     DocUpdateReviewRequest,
+    PatchDocRequest,
     ProcessSessionRequest,
 )
 from backend.services.ai_engine import (
@@ -38,6 +42,63 @@ from backend.services.doc_parser import (
 )
 
 router = APIRouter(prefix="/api", tags=["docs-and-files-m04-m05"])
+
+MIME_BY_EXT: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".doc": "application/msword",
+    ".md": "text/markdown; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".csv": "text/csv; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+}
+
+
+def _infer_mime_type(filename: str, content_type: str | None = None) -> str:
+    ext = Path(filename).suffix.lower()
+    if ext in MIME_BY_EXT:
+        return MIME_BY_EXT[ext]
+    guessed, _ = mimetypes.guess_type(filename)
+    return guessed or content_type or "application/octet-stream"
+
+
+def _content_disposition_inline(filename: str) -> str:
+    safe_ascii = "".join(
+        ch if (32 <= ord(ch) < 127 and ch not in {'"', "\\"}) else "_"
+        for ch in filename
+    )
+    encoded = quote(filename, safe="")
+    return f"inline; filename=\"{safe_ascii}\"; filename*=UTF-8''{encoded}"
+
+
+def _assert_can_read_doc(actor: ActorContext, doc_row: Mapping[str, Any]) -> None:
+    if str(doc_row["tier"]) == "kho_rieng":
+        dept = str(doc_row["department_id"])
+        if dept != "ALL":
+            enforce_dept_scope(actor, dept)
+        if not can_access_private_docs(actor.email, dept, actor.db_path):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Tài khoản không có quyền truy cập tài liệu Kho dữ liệu riêng của phòng {dept}.",
+            )
+
+
+def _assert_can_write_doc(actor: ActorContext, doc_row: Mapping[str, Any]) -> None:
+    tier = str(doc_row["tier"])
+    dept = str(doc_row["department_id"])
+    if tier in {"trung_uong", "dia_phuong"} or dept == "ALL":
+        if not actor.can_manage_docs:
+            raise HTTPException(
+                status_code=403,
+                detail="Tài khoản chưa được phân quyền Quản lý Kho văn bản chính thức.",
+            )
+    else:
+        enforce_dept_scope(actor, dept)
+        if not can_access_private_docs(actor.email, dept, actor.db_path):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Tài khoản không có quyền chỉnh sửa tài liệu Kho dữ liệu riêng của phòng {dept}.",
+            )
 
 
 @router.get("/m04/documents")
@@ -68,6 +129,29 @@ def list_official_documents(
     }
 
 
+@router.get("/m04/documents/{doc_id}")
+def get_official_document_detail(
+    doc_id: int,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    with get_conn(actor.db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT id, doc_number, title, doc_type, tier, department_id,
+                   issuer, issued_date, status, summary, content,
+                   source_url, attachment_filename, attachment_mime,
+                   attachment_size, created_at
+            FROM official_documents
+            WHERE id = ?
+            """,
+            (doc_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy văn bản.")
+    _assert_can_read_doc(actor, row)
+    return serialize_official_doc(row)
+
+
 @router.post("/m04/documents")
 def create_official_document(
     req: CreateDocRequest,
@@ -93,13 +177,16 @@ def create_official_document(
 
     now = utc_now_iso()
     summary = req.summary.strip() or req.content.strip()[:220]
+    source_url = req.source_url.strip() or _default_source_url(
+        req.doc_number.strip(), req.tier
+    )
     with get_conn(actor.db_path) as conn:
         cur = conn.execute(
             """
             INSERT INTO official_documents(
                 doc_number, title, doc_type, tier, department_id,
-                issuer, issued_date, status, summary, content, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                issuer, issued_date, status, summary, content, source_url, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 req.doc_number.strip(),
@@ -112,12 +199,13 @@ def create_official_document(
                 req.status.strip(),
                 summary,
                 req.content.strip(),
+                source_url,
                 now,
             ),
         )
         new_id = cur.lastrowid
         conn.commit()
-        row = dict(
+        row = serialize_official_doc(
             conn.execute(
                 "SELECT * FROM official_documents WHERE id = ?",
                 (new_id,),
@@ -133,6 +221,199 @@ def create_official_document(
         db_path=actor.db_path,
     )
     return row
+
+
+@router.patch("/m04/documents/{doc_id}")
+def patch_official_document(
+    doc_id: int,
+    req: PatchDocRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    with get_conn(actor.db_path) as conn:
+        existing = conn.execute(
+            "SELECT * FROM official_documents WHERE id = ?",
+            (doc_id,),
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Không tìm thấy văn bản.")
+        _assert_can_write_doc(actor, existing)
+
+        next_title = req.title.strip() if req.title is not None else existing["title"]
+        next_type = (
+            req.doc_type.strip() if req.doc_type is not None else existing["doc_type"]
+        )
+        next_issuer = (
+            req.issuer.strip() if req.issuer is not None else existing["issuer"]
+        )
+        next_date = (
+            req.issued_date.strip()
+            if req.issued_date is not None
+            else existing["issued_date"]
+        )
+        next_status = (
+            req.status.strip() if req.status is not None else existing["status"]
+        )
+        next_summary = (
+            req.summary.strip() if req.summary is not None else existing["summary"]
+        )
+        next_content = (
+            req.content.strip() if req.content is not None else existing["content"]
+        )
+        next_source_url = (
+            req.source_url if req.source_url is not None else existing["source_url"]
+        )
+
+        conn.execute(
+            """
+            UPDATE official_documents
+            SET title = ?, doc_type = ?, issuer = ?, issued_date = ?,
+                status = ?, summary = ?, content = ?, source_url = ?
+            WHERE id = ?
+            """,
+            (
+                next_title,
+                next_type,
+                next_issuer,
+                next_date,
+                next_status,
+                next_summary,
+                next_content,
+                next_source_url,
+                doc_id,
+            ),
+        )
+        conn.commit()
+        updated = serialize_official_doc(
+            conn.execute(
+                "SELECT * FROM official_documents WHERE id = ?",
+                (doc_id,),
+            ).fetchone()
+        )
+
+    log_audit(
+        actor_email=actor.email,
+        department_id=updated["department_id"],
+        module_code="M04",
+        action="UPDATE_DOCUMENT",
+        detail=f"Cập nhật văn bản {updated['doc_number']}",
+        db_path=actor.db_path,
+    )
+    return updated
+
+
+@router.delete("/m04/documents/{doc_id}")
+def delete_official_document(
+    doc_id: int,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    with get_conn(actor.db_path) as conn:
+        existing = conn.execute(
+            "SELECT id, doc_number, tier, department_id FROM official_documents WHERE id = ?",
+            (doc_id,),
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Không tìm thấy văn bản.")
+        _assert_can_write_doc(actor, existing)
+        conn.execute("DELETE FROM official_documents WHERE id = ?", (doc_id,))
+        conn.commit()
+
+    log_audit(
+        actor_email=actor.email,
+        department_id=existing["department_id"],
+        module_code="M04",
+        action="DELETE_DOCUMENT",
+        detail=f"Xóa văn bản {existing['doc_number']}",
+        db_path=actor.db_path,
+    )
+    return {"deleted": True, "id": doc_id}
+
+
+@router.post("/m04/documents/{doc_id}/attachment")
+async def upload_official_document_attachment(
+    doc_id: int,
+    file: UploadFile = File(...),
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    filename = Path(file.filename or "van_ban.pdf").name
+    raw_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+    try:
+        parse_uploaded_bytes(filename, raw_bytes)
+    except FileTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except (UnsupportedFileError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    mime_type = _infer_mime_type(filename, file.content_type)
+    with get_conn(actor.db_path) as conn:
+        existing = conn.execute(
+            "SELECT id, doc_number, tier, department_id FROM official_documents WHERE id = ?",
+            (doc_id,),
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Không tìm thấy văn bản.")
+        _assert_can_write_doc(actor, existing)
+
+        conn.execute(
+            """
+            UPDATE official_documents
+            SET attachment_filename = ?,
+                attachment_mime = ?,
+                attachment_size = ?,
+                attachment_blob = ?
+            WHERE id = ?
+            """,
+            (filename, mime_type, len(raw_bytes), raw_bytes, doc_id),
+        )
+        conn.commit()
+        updated = serialize_official_doc(
+            conn.execute(
+                "SELECT * FROM official_documents WHERE id = ?",
+                (doc_id,),
+            ).fetchone()
+        )
+
+    log_audit(
+        actor_email=actor.email,
+        department_id=updated["department_id"],
+        module_code="M04",
+        action="ATTACH_DOCUMENT_FILE",
+        detail=f"Đính kèm tệp {filename} ({len(raw_bytes)} bytes) cho văn bản {updated['doc_number']}",
+        db_path=actor.db_path,
+    )
+    return updated
+
+
+@router.get("/m04/documents/{doc_id}/file")
+def stream_official_document_attachment(
+    doc_id: int,
+    actor: ActorContext = Depends(get_actor),
+) -> Response:
+    with get_conn(actor.db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT id, tier, department_id, attachment_filename, attachment_mime, attachment_blob
+            FROM official_documents
+            WHERE id = ?
+            """,
+            (doc_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy văn bản.")
+    _assert_can_read_doc(actor, row)
+
+    blob = row["attachment_blob"]
+    filename = str(row["attachment_filename"] or "")
+    if not blob or not filename:
+        raise HTTPException(
+            status_code=404,
+            detail="Văn bản này chưa có tệp gốc đính kèm.",
+        )
+    mime_type = str(row["attachment_mime"] or _infer_mime_type(filename))
+    return Response(
+        content=bytes(blob),
+        media_type=mime_type,
+        headers={"Content-Disposition": _content_disposition_inline(filename)},
+    )
 
 
 @router.get("/m04/update-requests")
@@ -249,12 +530,15 @@ def review_doc_update_request(
                 or f"Văn bản cập nhật theo đề nghị của bộ phận {existing['department_id']}: {existing['reason']}"
             )
             doc_summary = req.summary.strip() or existing["reason"][:220]
+            doc_source_url = req.source_url.strip() or _default_source_url(
+                str(existing["doc_number"]), str(existing["tier"])
+            )
             cur = conn.execute(
                 """
                 INSERT INTO official_documents(
                     doc_number, title, doc_type, tier, department_id,
-                    issuer, issued_date, status, summary, content, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'moi_cap_nhat', ?, ?, ?)
+                    issuer, issued_date, status, summary, content, source_url, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'moi_cap_nhat', ?, ?, ?, ?)
                 """,
                 (
                     existing["doc_number"],
@@ -266,10 +550,11 @@ def review_doc_update_request(
                     req.issued_date.strip(),
                     doc_summary,
                     doc_content,
+                    doc_source_url,
                     now,
                 ),
             )
-            inserted_doc = dict(
+            inserted_doc = serialize_official_doc(
                 conn.execute(
                     "SELECT * FROM official_documents WHERE id = ?",
                     (cur.lastrowid,),
@@ -317,6 +602,7 @@ async def upload_session_document(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    mime_type = _infer_mime_type(filename, file.content_type)
     record = {
         "file_id": uuid.uuid4().hex[:12],
         "filename": filename,
@@ -329,6 +615,8 @@ async def upload_session_document(
     state = SESSION_STORE.add_file(
         session_id,
         record,
+        raw_bytes=raw_bytes,
+        mime_type=mime_type,
         tenant_slug=actor.tenant_slug,
         actor_email=actor.email,
         department_id=effective_dept,
@@ -342,6 +630,37 @@ async def upload_session_document(
         db_path=actor.db_path,
     )
     return state
+
+
+@router.get("/m05/sessions/{session_id}/files/{file_id}/raw")
+def stream_session_uploaded_file(
+    session_id: str,
+    file_id: str,
+    department_id: str | None = Query(default=None),
+    actor: ActorContext = Depends(get_actor),
+) -> Response:
+    effective_dept = (department_id or actor.department_id).strip().upper()
+    enforce_dept_scope(actor, effective_dept)
+
+    blob_info = SESSION_STORE.get_file_blob(
+        session_id,
+        file_id,
+        tenant_slug=actor.tenant_slug,
+        actor_email=actor.email,
+        department_id=effective_dept,
+    )
+    if not blob_info:
+        raise HTTPException(
+            status_code=404,
+            detail="Tệp phiên không tồn tại hoặc đã được xóa khỏi bộ nhớ tạm.",
+        )
+    filename = str(blob_info["filename"])
+    mime_type = str(blob_info["mime_type"])
+    return Response(
+        content=bytes(blob_info["bytes"]),
+        media_type=mime_type,
+        headers={"Content-Disposition": _content_disposition_inline(filename)},
+    )
 
 
 @router.post("/m05/sessions/{session_id}/process")
