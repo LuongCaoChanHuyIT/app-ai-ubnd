@@ -21,6 +21,7 @@ import type { Route } from "./+types/m01-assistant";
 import {
   apiRequest,
   extractServerAuthHeaders,
+  formatModelBadgeLabel,
   getSessionState,
   normalizeDepartmentId,
   resolveServerApiBase,
@@ -545,10 +546,20 @@ export default function Module01AssistantRoute({
                       >
                         {!isUser && (
                           <div className="mb-2 flex items-center justify-between gap-2 flex-wrap">
-                            <Badge className="bg-[#0C1E35] text-white text-[10px] px-2 py-0">
-                              <Sparkles aria-hidden="true" className="h-2.5 w-2.5 mr-1 text-amber-300" />
-                              {formatAssistantModeBadge(msg.mode)}
-                            </Badge>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <Badge className="bg-[#0C1E35] text-white text-[10px] px-2 py-0">
+                                <Sparkles aria-hidden="true" className="h-2.5 w-2.5 mr-1 text-amber-300" />
+                                {formatAssistantModeBadge(msg.mode)}
+                              </Badge>
+                              {msg.model_used && (
+                                <Badge
+                                  variant="outline"
+                                  className="border-emerald-300 bg-emerald-50 text-emerald-900 text-[10px] font-semibold px-2 py-0"
+                                >
+                                  {formatModelBadgeLabel(msg.model_used)}
+                                </Badge>
+                              )}
+                            </div>
                             <Button
                               type="button"
                               variant="outline"

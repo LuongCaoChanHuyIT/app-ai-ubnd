@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   Copy,
   Database,
+  ExternalLink,
   History,
   KeyRound,
   Lock,
@@ -23,6 +24,7 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import type { Route } from "./+types/m07-admin";
@@ -30,11 +32,14 @@ import {
   ApiError,
   apiRequest,
   extractServerAuthHeaders,
+  GEMINI_MODEL_PRESETS,
   normalizeDepartmentId,
+  probeApiConnector,
   resolveServerApiBase,
   type ApiConnector,
   type AuditLogEntry,
   type ClonedTenant,
+  type ConnectorProbeResponse,
   type Department,
   type DepartmentId,
   type RbacUser,
@@ -207,20 +212,28 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
 
   // API Connector state
   const firstConnector = loaderData.connectors[0];
+  const [connProvider, setConnProvider] = useState(
+    firstConnector?.provider ?? "google-gemini",
+  );
   const [connName, setConnName] = useState(
-    firstConnector?.name ?? "Cổng LLM Nội bộ / OpenAI-Compatible",
+    firstConnector?.name ?? "Google Gemini 4 (Interactions API v1)",
   );
   const [connUrl, setConnUrl] = useState(
-    firstConnector?.base_url ?? "https://api.openai.com/v1",
+    firstConnector?.base_url ?? "https://generativelanguage.googleapis.com",
   );
   const [connModel, setConnModel] = useState(
-    firstConnector?.model_name ?? "gpt-4o-mini",
+    firstConnector?.model_name ?? "gemini-4-hydrogen",
   );
   const [connKey, setConnKey] = useState("");
   const [connActive, setConnActive] = useState(firstConnector?.active ?? false);
+  const [probing, setProbing] = useState(false);
+  const [probeResult, setProbeResult] = useState<ConnectorProbeResponse | null>(
+    null,
+  );
 
   useEffect(() => {
     if (firstConnector) {
+      setConnProvider(firstConnector.provider || "google-gemini");
       setConnName(firstConnector.name);
       setConnUrl(firstConnector.base_url);
       setConnModel(firstConnector.model_name);
@@ -392,6 +405,22 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
     }
   }
 
+  function handleProviderChange(nextProvider: string) {
+    setConnProvider(nextProvider);
+    setProbeResult(null);
+    if (nextProvider === "google-gemini") {
+      setConnName("Google Gemini 4 (Interactions API v1)");
+      setConnUrl("https://generativelanguage.googleapis.com");
+      if (!GEMINI_MODEL_PRESETS.some((p) => p.id === connModel)) {
+        setConnModel("gemini-4-hydrogen");
+      }
+    } else if (connUrl.includes("generativelanguage.googleapis.com")) {
+      setConnName("Cổng LLM Nội bộ / OpenAI-Compatible");
+      setConnUrl("https://api.openai.com/v1");
+      setConnModel("gpt-4o-mini");
+    }
+  }
+
   async function handleSaveConnector(ev: React.FormEvent) {
     ev.preventDefault();
     if (!firstConnector) return;
@@ -402,7 +431,7 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
         method: "PUT",
         body: {
           name: connName,
-          provider: "openai-compatible",
+          provider: connProvider,
           base_url: connUrl,
           model_name: connModel,
           api_key: connKey.trim() || null,
@@ -422,6 +451,30 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
       });
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleProbeConnector() {
+    if (!firstConnector) return;
+    setProbing(true);
+    setProbeResult(null);
+    setBanner(null);
+    try {
+      const res = await probeApiConnector(firstConnector.id, {
+        provider: connProvider,
+        base_url: connUrl,
+        model_name: connModel,
+        api_key: connKey.trim() || null,
+      });
+      setProbeResult(res);
+    } catch (err) {
+      setBanner({
+        tone: "err",
+        text:
+          err instanceof Error ? err.message : "Không thể kiểm tra kết nối AI",
+      });
+    } finally {
+      setProbing(false);
     }
   }
 
@@ -1057,39 +1110,129 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
 
         {/* Tab 3: Cổng API đấu nối */}
         <TabsContent value="api" className="pt-3">
-          <Card className="border-slate-200 shadow-2xs max-w-2xl">
+          <Card className="border-slate-200 shadow-2xs max-w-3xl">
             <CardHeader>
               <CardTitle className="text-base flex items-center gap-1.5">
                 <KeyRound aria-hidden="true" className="h-4 w-4 text-[#1B4D89]" />
-                Cổng API đấu nối mô hình ngôn ngữ (LLM Gateway)
+                Cổng API đấu nối mô hình ngôn ngữ (Google Gemini 4 &amp; LLM Gateway)
               </CardTitle>
-              <CardDescription className="text-xs">
-                Khóa bí mật API luôn được che dạng <code>***</code> khi hiển thị trên
-                giao diện quản trị.
+              <CardDescription className="text-xs leading-relaxed">
+                Tích hợp trực tiếp dòng mô hình <strong>Google Gemini 4</strong>{" "}
+                qua chuẩn <code>Interactions API v1</code> với chế độ bảo mật không
+                lưu trữ dữ liệu công vụ (<code>store=False</code>) và tự động chuyển
+                tầng thông minh khi vượt hạn mức.
               </CardDescription>
             </CardHeader>
-            <CardContent>
-              <form onSubmit={handleSaveConnector} className="space-y-3.5">
-                <div className="space-y-1">
-                  <label
-                    htmlFor="m07-conn-name"
-                    className="block text-xs font-semibold text-slate-700"
+            <CardContent className="space-y-4">
+              <div className="rounded-lg border border-[#1B4D89]/25 bg-[#EEF4FB]/70 p-3.5 text-xs text-slate-800 space-y-1.5">
+                <p className="font-semibold text-[#0C1E35] flex items-center gap-1.5">
+                  <Sparkles aria-hidden="true" className="h-3.5 w-3.5 text-[#1B4D89]" />
+                  Hướng dẫn kết nối an toàn bằng tài khoản Google / Gemini cá nhân
+                </p>
+                <p className="leading-relaxed text-slate-700">
+                  Hệ thống tuyệt đối <strong>không yêu cầu và không lưu mật khẩu Gmail</strong>.
+                  Để sử dụng tài khoản Google của anh/chị, hãy mở Google AI Studio tạo
+                  khóa <code>GEMINI_API_KEY</code> (dạng <code>AIzaSy…</code>), dán vào
+                  ô bên dưới, bật công tắc kích hoạt và bấm{" "}
+                  <strong>Kiểm tra kết nối AI</strong>.
+                </p>
+                <div className="pt-0.5">
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-[#1B4D89] hover:underline"
                   >
-                    Tên cổng kết nối
-                  </label>
-                  <Input
-                    id="m07-conn-name"
-                    value={connName}
-                    onChange={(e) => setConnName(e.target.value)}
-                  />
+                    Lấy khóa GEMINI_API_KEY chính thức tại Google AI Studio
+                    <ExternalLink aria-hidden="true" className="h-3 w-3" />
+                  </a>
                 </div>
+              </div>
+
+              <form onSubmit={handleSaveConnector} className="space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Nhà cung cấp AI (Provider)
+                    </label>
+                    <Select
+                      value={connProvider}
+                      onValueChange={handleProviderChange}
+                    >
+                      <SelectTrigger
+                        aria-label="Chọn nhà cung cấp mô hình AI"
+                        className="w-full min-w-0"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="google-gemini">
+                          Google Gemini 4 (Interactions API v1 — Khuyến nghị)
+                        </SelectItem>
+                        <SelectItem value="openai-compatible">
+                          OpenAI-Compatible / Cổng nội bộ
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1 min-w-0">
+                    <label
+                      htmlFor="m07-conn-name"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Tên hiển thị cổng kết nối
+                    </label>
+                    <Input
+                      id="m07-conn-name"
+                      value={connName}
+                      onChange={(e) => setConnName(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <label
+                      htmlFor="m07-conn-model"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Mô hình ngôn ngữ (Model)
+                    </label>
+                    {connProvider === "google-gemini" ? (
+                      <Select value={connModel} onValueChange={setConnModel}>
+                        <SelectTrigger
+                          id="m07-conn-model"
+                          aria-label="Chọn thế hệ mô hình Google Gemini 4"
+                          className="w-full min-w-0"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {GEMINI_MODEL_PRESETS.map((preset) => (
+                            <SelectItem key={preset.id} value={preset.id}>
+                              {preset.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Input
+                        id="m07-conn-model"
+                        value={connModel}
+                        onChange={(e) => setConnModel(e.target.value)}
+                        spellCheck={false}
+                        autoComplete="off"
+                      />
+                    )}
+                  </div>
+
                   <div className="space-y-1 min-w-0">
                     <label
                       htmlFor="m07-conn-url"
                       className="block text-xs font-semibold text-slate-700"
                     >
-                      Base URL (OpenAI-compatible)
+                      Địa chỉ máy chủ API (Base URL)
                     </label>
                     <Input
                       id="m07-conn-url"
@@ -1099,28 +1242,22 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
                       autoComplete="off"
                     />
                   </div>
-                  <div className="space-y-1 min-w-0">
-                    <label
-                      htmlFor="m07-conn-model"
-                      className="block text-xs font-semibold text-slate-700"
-                    >
-                      Model Name
-                    </label>
-                    <Input
-                      id="m07-conn-model"
-                      value={connModel}
-                      onChange={(e) => setConnModel(e.target.value)}
-                      spellCheck={false}
-                      autoComplete="off"
-                    />
-                  </div>
                 </div>
+
+                {connProvider === "google-gemini" && (
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    {GEMINI_MODEL_PRESETS.find((p) => p.id === connModel)
+                      ?.description ??
+                      "Tự động chuyển tầng dự phòng Carbon → Argon → Hydrogen → 3.5 Flash-Lite khi gặp giới hạn hạn mức."}
+                  </p>
+                )}
+
                 <div className="space-y-1">
                   <label
                     htmlFor="m07-conn-key"
                     className="text-xs font-semibold text-slate-700 flex items-center justify-between flex-wrap gap-1"
                   >
-                    <span>API Secret Key (chỉ nhập khi muốn thay đổi)</span>
+                    <span>API Secret Key (chỉ nhập khi muốn cấp mới hoặc thay đổi)</span>
                     <Badge variant="outline" className="font-mono text-[11px]">
                       Hiện tại:{" "}
                       {firstConnector?.api_key_masked || "Chưa thiết lập khóa"}
@@ -1131,7 +1268,9 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
                     type="password"
                     value={connKey}
                     onChange={(e) => setConnKey(e.target.value)}
-                    placeholder="sk-…"
+                    placeholder={
+                      connProvider === "google-gemini" ? "AIzaSy…" : "sk-…"
+                    }
                     spellCheck={false}
                     autoComplete="off"
                   />
@@ -1139,10 +1278,10 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
                 <div className="flex items-center justify-between rounded-lg border border-slate-200 p-3 text-xs gap-3">
                   <div id="m07-conn-active-label">
                     <p className="font-semibold text-slate-900">
-                      Kích hoạt gọi LLM trực tiếp
+                      Kích hoạt tổng hợp thông minh bằng LLM trực tiếp (M01, M02, M03, M05)
                     </p>
                     <p className="text-slate-600">
-                      Khi tắt, hệ thống sử dụng bộ tổng hợp hành chính chuẩn nội bộ.
+                      Khi tắt hoặc chưa có khóa, hệ thống tự động dùng bộ quy tắc hành chính chuẩn nội bộ.
                     </p>
                   </div>
                   <Switch
@@ -1151,15 +1290,72 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
                     onCheckedChange={setConnActive}
                   />
                 </div>
-                <Button
-                  type="submit"
-                  disabled={busy}
-                  className="bg-[#1B4D89] hover:bg-[#163E70] text-white gap-1.5"
-                >
-                  <Save aria-hidden="true" className="h-4 w-4" />
-                  Lưu cấu hình Cổng API
-                </Button>
+
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <Button
+                    type="submit"
+                    disabled={busy || probing}
+                    className="bg-[#1B4D89] hover:bg-[#163E70] text-white gap-1.5"
+                  >
+                    <Save aria-hidden="true" className="h-4 w-4" />
+                    Lưu cấu hình Cổng API
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy || probing || !firstConnector}
+                    onClick={() => void handleProbeConnector()}
+                    className="border-[#1B4D89]/30 text-[#1B4D89] hover:bg-[#EEF4FB] gap-1.5"
+                  >
+                    <RefreshCw
+                      aria-hidden="true"
+                      className={cn("h-4 w-4", probing && "animate-spin")}
+                    />
+                    {probing ? "Đang kiểm tra…" : "Kiểm tra kết nối AI"}
+                  </Button>
+                </div>
               </form>
+
+              {probeResult && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={cn(
+                    "rounded-lg border p-3.5 text-xs space-y-1.5",
+                    probeResult.ok
+                      ? "border-emerald-200 bg-emerald-50/90 text-emerald-950"
+                      : "border-rose-200 bg-rose-50/90 text-rose-950",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-semibold flex items-center gap-1.5">
+                      {probeResult.ok ? (
+                        <CheckCircle2
+                          aria-hidden="true"
+                          className="h-4 w-4 text-emerald-700"
+                        />
+                      ) : (
+                        <AlertTriangle
+                          aria-hidden="true"
+                          className="h-4 w-4 text-rose-700"
+                        />
+                      )}
+                      {probeResult.detail}
+                    </span>
+                    <Badge
+                      variant="outline"
+                      className="font-mono text-[11px] bg-white/80 tabular-nums"
+                    >
+                      {probeResult.resolved_model} · {probeResult.latency_ms} ms
+                    </Badge>
+                  </div>
+                  {probeResult.sample_reply && (
+                    <p className="text-slate-700 bg-white/80 rounded border border-emerald-200/70 px-2.5 py-1.5 italic">
+                      “{probeResult.sample_reply}”
+                    </p>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
