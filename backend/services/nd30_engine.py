@@ -264,7 +264,9 @@ def sanitize_llm_nd30_body(raw_text: str) -> list[str]:
     stop_prefixes = (
         "nơi nhận",
         "tm. ủy ban nhân dân",
+        "tm. ubnd",
         "kt. chủ tịch",
+        "tl. chủ tịch",
         "quyền chủ tịch",
         "(chữ ký số",
     )
@@ -278,6 +280,15 @@ def sanitize_llm_nd30_body(raw_text: str) -> list[str]:
         "KẾ HOẠCH",
         "BÁO CÁO",
         "THÔNG BÁO",
+        "CHƯƠNG TRÌNH",
+        "PHƯƠNG ÁN",
+        "ĐỀ ÁN",
+        "QUY CHẾ",
+        "QUY ĐỊNH",
+        "HƯỚNG DẪN",
+        "CHỈ THỊ",
+        "BIÊN BẢN",
+        "GIẤY MỜI",
         "CHỦ TỊCH",
         "PHÓ CHỦ TỊCH",
     }
@@ -304,7 +315,9 @@ def sanitize_llm_nd30_body(raw_text: str) -> list[str]:
             continue
         if re.search(r"ngày\s+(?:\d{1,2}|\.{2,})\s+tháng\s+(?:\d{1,2}|\.{2,})\s+năm\s+\d{4}", lower):
             continue
-        if re.match(r"^(?:I|II|III|IV)\.\s+[A-ZÀ-Ỹ\s]{5,}$", ln_no_md):
+        if re.match(r"^(?:I|II|III|IV|V|VI)\.\s+[A-ZÀ-Ỹ0-9\s,:;/()-]{4,}$", ln_no_md):
+            continue
+        if "có hiệu lực thi hành kể từ ngày ký" in lower or "có hiệu lực kể từ ngày ký" in lower:
             continue
 
         stripped = re.sub(

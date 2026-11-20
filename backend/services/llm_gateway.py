@@ -147,6 +147,9 @@ def _should_cascade_gemini_error(exc: Exception) -> bool:
     msg = str(exc or "")
     if _is_invalid_key_error(msg):
         return False
+    status_code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    if status_code in {403, 404, 429, 503}:
+        return True
     lower = msg.lower()
     retry_markers = (
         "429",
@@ -167,9 +170,10 @@ def _should_cascade_gemini_error(exc: Exception) -> bool:
 
 def _create_gemini_client(api_key: str, base_url: str = "") -> Any:
     cleaned_base = (base_url or "").strip().rstrip("/")
+    http_opts: dict[str, Any] = {"retry_options": {"attempts": 1}}
     if cleaned_base and cleaned_base != DEFAULT_GEMINI_BASE_URL:
-        return genai.Client(api_key=api_key, http_options={"base_url": cleaned_base})
-    return genai.Client(api_key=api_key)
+        http_opts["base_url"] = cleaned_base
+    return genai.Client(api_key=api_key, http_options=http_opts)
 
 
 def resolve_active_llm_config(db_path: Path | str | None = None) -> LlmConfig | None:
@@ -405,6 +409,8 @@ def generate_llm_structured(
                 )
                 raw_json = (getattr(interaction, "output_text", None) or "").strip()
                 if not raw_json:
+                    if idx < len(candidates) - 1:
+                        continue
                     return None, None
                 parsed = schema_cls.model_validate_json(raw_json)
                 return parsed, model_candidate

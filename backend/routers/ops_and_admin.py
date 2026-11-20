@@ -34,6 +34,7 @@ from backend.schemas import (
     UserPatchRequest,
 )
 from backend.services.llm_gateway import (
+    DEFAULT_GEMINI_BASE_URL,
     GEMINI_MODEL_PRESETS,
     is_gemini_provider,
     normalize_gemini_model,
@@ -613,16 +614,61 @@ def test_api_connector(
             raise HTTPException(status_code=404, detail="Không tìm thấy cổng API.")
 
     effective_provider = (req.provider or existing["provider"] or "google-gemini").strip()
-    effective_base_url = (
-        req.base_url or existing["base_url"] or "https://generativelanguage.googleapis.com"
-    ).strip()
-    effective_model = (req.model_name or existing["model_name"] or "gemini-4-hydrogen").strip()
-    effective_key = (
-        (req.api_key or "").strip()
-        or (existing["api_key"] or "").strip()
-        or os.getenv("GEMINI_API_KEY", "").strip()
-        or os.getenv("GOOGLE_API_KEY", "").strip()
+    target_is_gemini = is_gemini_provider(effective_provider, req.base_url or "", "")
+    default_target_base = (
+        DEFAULT_GEMINI_BASE_URL if target_is_gemini else "https://api.openai.com/v1"
     )
+    effective_base_url = (
+        (req.base_url or "").strip()
+        or (
+            (existing["base_url"] or "").strip()
+            if is_gemini_provider(
+                existing["provider"] or "",
+                existing["base_url"] or "",
+                existing["api_key"] or "",
+            )
+            == target_is_gemini
+            else ""
+        )
+        or default_target_base
+    )
+    effective_model = (
+        req.model_name or existing["model_name"] or "gemini-4-hydrogen"
+    ).strip()
+
+    explicit_req_key = (req.api_key or "").strip()
+    if explicit_req_key:
+        effective_key = explicit_req_key
+    else:
+        existing_is_gemini = is_gemini_provider(
+            existing["provider"] or "",
+            existing["base_url"] or "",
+            existing["api_key"] or "",
+        )
+        existing_base_clean = (
+            (existing["base_url"] or "").strip()
+            or (DEFAULT_GEMINI_BASE_URL if existing_is_gemini else "https://api.openai.com/v1")
+        ).rstrip("/")
+        effective_base_clean = effective_base_url.rstrip("/")
+
+        same_connector_target = (
+            target_is_gemini == existing_is_gemini
+            and effective_base_clean == existing_base_clean
+        )
+        saved_key = (existing["api_key"] or "").strip() if same_connector_target else ""
+
+        env_key = ""
+        if target_is_gemini and effective_base_clean == DEFAULT_GEMINI_BASE_URL:
+            env_key = (
+                os.getenv("GEMINI_API_KEY", "").strip()
+                or os.getenv("GOOGLE_API_KEY", "").strip()
+            )
+        elif not target_is_gemini and effective_base_clean == os.getenv(
+            "LLM_BASE_URL", "https://api.openai.com/v1"
+        ).strip().rstrip("/"):
+            env_key = os.getenv("LLM_API_KEY", "").strip()
+
+        effective_key = saved_key or env_key
 
     probe_result = probe_llm_connector(
         provider=effective_provider,

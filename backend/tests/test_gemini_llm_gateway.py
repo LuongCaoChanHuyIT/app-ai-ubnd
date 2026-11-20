@@ -12,10 +12,12 @@ from backend.db import init_db
 from backend.main import app
 from backend.services.llm_gateway import (
     GEMINI_MODEL_CASCADE,
+    generate_llm_structured,
     generate_llm_text,
     normalize_gemini_model,
     scrub_secrets,
 )
+from backend.schemas import M02StructuredResponse
 from backend.services.nd30_engine import sanitize_llm_nd30_body
 
 
@@ -75,7 +77,10 @@ class GeminiLlmGatewayTask1Tests(unittest.TestCase):
                 db_path=self.db_path,
             )
 
-        mock_cls.assert_called_once_with(api_key="AIzaSyUnitTestKey9876543210")
+        mock_cls.assert_called_once_with(
+            api_key="AIzaSyUnitTestKey9876543210",
+            http_options={"retry_options": {"attempts": 1}},
+        )
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0]["model"], "gemini-4-carbon")
         self.assertIs(calls[0]["store"], False)
@@ -419,6 +424,186 @@ class GeminiLlmGatewayTask1Tests(unittest.TestCase):
         self.assertIn("28 m2", pbody["result_markdown"])
         self.assertIn("Lưu ý nghiệp vụ:", pbody["result_markdown"])
         self.assertTrue(any("SAI LỆCH" in h for h in pbody["highlights"]))
+
+    def test_review_fix_1_probe_blocks_cross_provider_and_cross_url_key_leakage(self) -> None:
+        os.environ["GEMINI_API_KEY"] = "AIzaSyHostEnvSecret99999999"
+        connectors = self.client.get("/api/m07/api-connectors").json()["connectors"]
+        cid = connectors[0]["id"]
+
+        # Save a valid Gemini connector key bound to default Google endpoint
+        self.client.put(
+            f"/api/m07/api-connectors/{cid}",
+            json={
+                "name": "Google Gemini 4 (Interactions API v1)",
+                "provider": "google-gemini",
+                "base_url": "https://generativelanguage.googleapis.com",
+                "model_name": "gemini-4-hydrogen",
+                "api_key": "AIzaSySavedDbSecret88888888",
+                "active": True,
+            },
+        )
+
+        # Case A: Admin switches dropdown to openai-compatible + custom URL without typing a new key
+        with patch("backend.services.llm_gateway.httpx.post") as mock_http_post:
+            res_cross_provider = self.client.post(
+                f"/api/m07/api-connectors/{cid}/test",
+                json={
+                    "provider": "openai-compatible",
+                    "base_url": "https://custom-gateway.example.com/v1",
+                    "model_name": "gpt-4o-mini",
+                },
+            )
+            self.assertEqual(res_cross_provider.status_code, 200)
+            self.assertFalse(res_cross_provider.json()["ok"])
+            self.assertIn("Chưa cung cấp khóa API", res_cross_provider.json()["detail"])
+            mock_http_post.assert_not_called()
+
+        # Case B: Admin changes Gemini base_url to a third-party host without providing an explicit key
+        with patch("backend.services.llm_gateway.genai.Client") as mock_genai_cls:
+            res_cross_url = self.client.post(
+                f"/api/m07/api-connectors/{cid}/test",
+                json={
+                    "provider": "google-gemini",
+                    "base_url": "https://untrusted-proxy.example.com",
+                    "model_name": "gemini-4-hydrogen",
+                },
+            )
+            self.assertEqual(res_cross_url.status_code, 200)
+            self.assertFalse(res_cross_url.json()["ok"])
+            self.assertIn("Chưa cung cấp khóa API", res_cross_url.json()["detail"])
+            mock_genai_cls.assert_not_called()
+
+    def test_review_fix_2_gemini_client_disables_retry_stall_and_structured_cascades_on_empty_or_status_code(self) -> None:
+        os.environ["GEMINI_API_KEY"] = "AIzaSyCascadeStruct12345678"
+        os.environ["GEMINI_MODEL"] = "gemini-4-carbon"
+
+        class StatusCodeError(Exception):
+            def __init__(self, status_code: int, message: str) -> None:
+                super().__init__(message)
+                self.status_code = status_code
+
+        valid_json = """{
+          "options": [
+            {"code": "A", "title": "Phương án thực địa thôn xóm", "summary": "Triển khai sát dân cư phối hợp MTTQ xã.", "pros": ["Nhanh"], "cons": ["Cần nhân lực"], "feasibility": "Cao"},
+            {"code": "B", "title": "Phương án liên ngành cấp xã", "summary": "Phối hợp các bộ phận chuyên môn kiểm tra.", "pros": ["Chặt chẽ"], "cons": ["Cần lịch trực"], "feasibility": "Cao"},
+            {"code": "C", "title": "Phương án thí điểm tổ dân phố", "summary": "Làm điểm 30 ngày rồi nhân rộng toàn xã.", "pros": ["An toàn"], "cons": ["Cần sơ kết"], "feasibility": "Rất khả thi"}
+          ]
+        }"""
+
+        attempted_models: list[str] = []
+
+        class CascadeInteractions:
+            def create(self, **kwargs):
+                m = kwargs["model"]
+                attempted_models.append(m)
+                if m == "gemini-4-carbon":
+                    return SimpleNamespace(output_text="")
+                if m == "gemini-4-argon":
+                    raise StatusCodeError(429, "Upstream throttled")
+                return SimpleNamespace(output_text=valid_json)
+
+        fake_client = SimpleNamespace(interactions=CascadeInteractions())
+        with patch("backend.services.llm_gateway.genai.Client", return_value=fake_client) as mock_cls:
+            parsed, used = generate_llm_structured(
+                "Hệ thống M02",
+                "Chủ đề thử nghiệm",
+                M02StructuredResponse,
+                db_path=self.db_path,
+            )
+
+        mock_cls.assert_called_once_with(
+            api_key="AIzaSyCascadeStruct12345678",
+            http_options={"retry_options": {"attempts": 1}},
+        )
+        self.assertEqual(attempted_models, ["gemini-4-carbon", "gemini-4-argon", "gemini-4-hydrogen"])
+        self.assertIsNotNone(parsed)
+        self.assertEqual(used, "gemini-4-hydrogen")
+
+    def test_review_fix_3_m01_followup_turn_without_domain_keywords_preserves_grounded_context(self) -> None:
+        os.environ["GEMINI_API_KEY"] = "AIzaSyM01Followup123456789"
+        os.environ["GEMINI_MODEL"] = "gemini-4-hydrogen"
+
+        calls: list[dict] = []
+
+        class FollowupInteractions:
+            def create(self, **kwargs):
+                calls.append(kwargs)
+                return SimpleNamespace(
+                    output_text="Theo Điều 235 Luật Đất đai 31/2024/QH15, trường hợp một bên vắng mặt lần hai thì lập biên bản hòa giải không thành."
+                )
+
+        with patch(
+            "backend.services.llm_gateway.genai.Client",
+            return_value=SimpleNamespace(interactions=FollowupInteractions()),
+        ):
+            t1 = self.client.post(
+                "/api/m01/chat",
+                json={
+                    "session_id": "s-followup-grounding",
+                    "department_id": "NNMT",
+                    "mode": "nghiep_vu",
+                    "message": "Thời hạn hòa giải tranh chấp đất đai tại cấp xã là bao lâu?",
+                },
+            )
+            self.assertEqual(t1.status_code, 200)
+            self.assertEqual(t1.json()["reply"]["model_used"], "gemini-4-hydrogen")
+
+            # Pronoun follow-up without any standalone legal KB keywords
+            t2 = self.client.post(
+                "/api/m01/chat",
+                json={
+                    "session_id": "s-followup-grounding",
+                    "department_id": "NNMT",
+                    "mode": "nghiep_vu",
+                    "message": "Cụ thể hơn ở bước thứ hai vừa nêu thì cần chú ý điểm gì?",
+                },
+            )
+            self.assertEqual(t2.status_code, 200)
+            r2 = t2.json()["reply"]
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(r2["model_used"], "gemini-4-hydrogen")
+            self.assertNotIn("chưa tìm thấy văn bản pháp quy", r2["content"])
+            self.assertTrue(len(r2["citations"]) >= 1)
+
+    def test_review_fix_4_nd30_sanitizer_strips_punctuated_roman_headers_tm_ubnd_and_duplicate_quyet_dinh_effective_clause(self) -> None:
+        os.environ["GEMINI_API_KEY"] = "AIzaSyM03QdKey1234567890"
+        os.environ["GEMINI_MODEL"] = "gemini-4-hydrogen"
+
+        raw_qd_llm = (
+            "I. MỤC ĐÍCH, YÊU CẦU:\n"
+            "Điều 1. Thành lập Tổ công tác kiểm tra trật tự xây dựng trên địa bàn xã gồm 05 thành viên.\n"
+            "Điều 2. Tổ công tác có nhiệm vụ tuần tra, lập biên bản vi phạm và báo cáo Chủ tịch Ủy ban nhân dân xã.\n"
+            "II. TỔ CHỨC THỰC HIỆN - PHÂN CÔNG:\n"
+            "Điều 3. Quyết định này có hiệu lực thi hành kể từ ngày ký. Văn phòng HĐND và UBND chịu trách nhiệm thi hành.\n"
+            "TM. UBND\n"
+            "CHỦ TỊCH\n"
+        )
+        cleaned = sanitize_llm_nd30_body(raw_qd_llm)
+        self.assertEqual(len(cleaned), 2)
+        self.assertFalse(any("MỤC ĐÍCH, YÊU CẦU" in ln for ln in cleaned))
+        self.assertFalse(any("có hiệu lực thi hành kể từ ngày ký" in ln.lower() for ln in cleaned))
+
+        with patch(
+            "backend.services.llm_gateway.genai.Client",
+            return_value=SimpleNamespace(
+                interactions=SimpleNamespace(create=lambda **kw: SimpleNamespace(output_text=raw_qd_llm))
+            ),
+        ):
+            qd_res = self.client.post(
+                "/api/m03/draft",
+                json={
+                    "department_id": "NNMT",
+                    "doc_type": "Quyết định",
+                    "title": "Thành lập Tổ công tác kiểm tra trật tự xây dựng",
+                    "key_points": "Thành lập tổ 05 thành viên; tuần tra định kỳ",
+                    "recipient": "Các ông bà có tên tại Điều 1",
+                    "authority_mode": "chu_tich",
+                },
+            )
+        self.assertEqual(qd_res.status_code, 200)
+        draft_txt = qd_res.json()["draft_text"]
+        self.assertEqual(draft_txt.lower().count("có hiệu lực thi hành kể từ ngày ký"), 1)
+        self.assertNotIn("TM. UBND", draft_txt)
 
 
 if __name__ == "__main__":

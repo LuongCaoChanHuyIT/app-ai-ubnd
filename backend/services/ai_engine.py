@@ -197,6 +197,7 @@ def run_assistant_turn(
         department_id=department_id,
     )
     session_files = session_state["files"]
+    prior_messages = list(session_state.get("messages", []))[-8:]
 
     allow_private = can_access_private_docs(actor_email, department_id, db_path)
     matched_docs = search_official_docs_smart(
@@ -206,6 +207,43 @@ def run_assistant_turn(
         fallback_on_empty=False,
         db_path=db_path,
     )[:4]
+
+    if not matched_docs and prior_messages:
+        has_prior_grounding = any(
+            m.get("role") == "assistant" and m.get("citations")
+            for m in prior_messages
+        )
+        followup_markers = (
+            "bước",
+            "đó",
+            "này",
+            "trên",
+            "vừa nêu",
+            "tiếp theo",
+            "cụ thể",
+            "trường hợp",
+            "nếu",
+            "thời hạn",
+            "thẩm quyền",
+            "hồ sơ",
+            "như vậy",
+            "chi tiết",
+        )
+        msg_lower = message.lower()
+        if has_prior_grounding and any(mk in msg_lower for mk in followup_markers):
+            prior_user_text = " ".join(
+                str(m.get("content", ""))
+                for m in prior_messages
+                if m.get("role") == "user"
+            )[-600:]
+            if prior_user_text.strip():
+                matched_docs = search_official_docs_smart(
+                    f"{prior_user_text} {message}",
+                    department_id,
+                    include_private=allow_private,
+                    fallback_on_empty=False,
+                    db_path=db_path,
+                )[:4]
 
     if not matched_docs and mode == "tham_dinh" and session_files:
         files_text_q = " ".join(f["extracted_text"][:300] for f in session_files)
@@ -233,7 +271,6 @@ def run_assistant_turn(
         else []
     )
 
-    prior_messages = list(session_state.get("messages", []))[-8:]
     history_steps: list[dict[str, Any]] = [
         {
             "type": "model_output" if m.get("role") == "assistant" else "user_input",
