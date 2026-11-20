@@ -31,6 +31,43 @@ class ExtendedAnalyzeRequest(BaseModel):
     context: str = Field(default="", max_length=4000)
 
 
+class M02StructuredOption(BaseModel):
+    code: str = Field(..., min_length=1, max_length=60)
+    title: str = Field(..., min_length=5, max_length=300)
+    summary: str = Field(..., min_length=15, max_length=3000)
+    pros: list[str] = Field(..., min_length=1, max_length=6)
+    cons: list[str] = Field(..., min_length=1, max_length=6)
+    feasibility: str = Field(..., min_length=3, max_length=160)
+
+
+class M02StructuredResponse(BaseModel):
+    options: list[M02StructuredOption] = Field(..., min_length=3, max_length=3)
+
+    @field_validator("options")
+    @classmethod
+    def validate_three_options(cls, opts: list[M02StructuredOption]) -> list[M02StructuredOption]:
+        if len(opts) != 3:
+            raise ValueError("Bắt buộc đúng 3 phương án tham mưu.")
+        expected_codes = ("Phương án A", "Phương án B", "Phương án C")
+        normalized: list[M02StructuredOption] = []
+        for idx, opt in enumerate(opts):
+            clean_pros = [p.strip() for p in opt.pros if p and p.strip()]
+            clean_cons = [c.strip() for c in opt.cons if c and c.strip()]
+            if not clean_pros or not clean_cons:
+                raise ValueError("Mỗi phương án phải có ưu điểm và hạn chế cụ thể.")
+            normalized.append(
+                M02StructuredOption(
+                    code=expected_codes[idx],
+                    title=opt.title.strip(),
+                    summary=opt.summary.strip(),
+                    pros=clean_pros,
+                    cons=clean_cons,
+                    feasibility=opt.feasibility.strip(),
+                )
+            )
+        return normalized
+
+
 AuthorityMode = Literal["auto", "ubnd", "chu_tich"]
 
 

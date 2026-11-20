@@ -254,6 +254,75 @@ def resolve_issuing_authority(
     return "ubnd"
 
 
+def sanitize_llm_nd30_body(raw_text: str) -> list[str]:
+    """Strip duplicate NĐ30 headers/footers/fences from LLM output and return clean body clauses."""
+    if not raw_text:
+        return []
+    cleaned_block = re.sub(r"```[a-zA-Z0-9_-]*\s*|\s*```", "", raw_text).strip()
+    lines: list[str] = []
+
+    stop_prefixes = (
+        "nơi nhận",
+        "tm. ủy ban nhân dân",
+        "kt. chủ tịch",
+        "quyền chủ tịch",
+        "(chữ ký số",
+    )
+    skip_exact_upper = {
+        "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM",
+        "ĐỘC LẬP - TỰ DO - HẠNH PHÚC",
+        "QUYẾT ĐỊNH",
+        "QUYẾT ĐỊNH:",
+        "CÔNG VĂN",
+        "TỜ TRÌNH",
+        "KẾ HOẠCH",
+        "BÁO CÁO",
+        "THÔNG BÁO",
+        "CHỦ TỊCH",
+        "PHÓ CHỦ TỊCH",
+    }
+
+    for raw_ln in cleaned_block.splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        ln_no_md = re.sub(r"[*_`#]+", "", ln).strip()
+        if not ln_no_md:
+            continue
+        upper = ln_no_md.upper()
+        lower = ln_no_md.lower()
+
+        if any(lower.startswith(sp) for sp in stop_prefixes) or upper in {"CHỦ TỊCH", "PHÓ CHỦ TỊCH"}:
+            break
+        if upper in skip_exact_upper:
+            continue
+        if "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM" in upper or "ĐỘC LẬP - TỰ DO - HẠNH PHÚC" in upper:
+            continue
+        if upper.startswith("ỦY BAN NHÂN DÂN") or upper.startswith("CHỦ TỊCH ỦY BAN NHÂN DÂN"):
+            continue
+        if re.match(r"^(?:số\s*:|kính\s+gửi\s*:|về\s+việc\b|v/v\b|căn\s+cứ\b|theo\s+đề\s+nghị\s+của\b)", lower):
+            continue
+        if re.search(r"ngày\s+(?:\d{1,2}|\.{2,})\s+tháng\s+(?:\d{1,2}|\.{2,})\s+năm\s+\d{4}", lower):
+            continue
+        if re.match(r"^(?:I|II|III|IV)\.\s+[A-ZÀ-Ỹ\s]{5,}$", ln_no_md):
+            continue
+
+        stripped = re.sub(
+            r"^(?:điều\s+\d+\s*[.:-]\s*|\d+\s*[.):-]\s*|[-•+]\s*)",
+            "",
+            ln_no_md,
+            flags=re.IGNORECASE,
+        ).strip()
+        stripped = re.sub(r"\[[^\]]*\]", "", stripped)
+        stripped = stripped.replace("...", "").replace("…", "")
+        stripped = re.sub(r"\./\.$", ".", stripped).strip()
+        stripped = " ".join(stripped.split())
+        if len(stripped) >= 12:
+            lines.append(stripped)
+
+    return lines[:8]
+
+
 def build_nd30_draft(
     department: dict[str, Any],
     doc_type: str,
@@ -263,6 +332,7 @@ def build_nd30_draft(
     actor_email: str = "tsh.co@tshorg.vn",
     authority_mode: str = "auto",
     db_path: Path | str | None = None,
+    custom_body_lines: list[str] | None = None,
 ) -> dict[str, Any]:
     dept_id = department["id"]
     dept_code = department["code"]
@@ -293,11 +363,18 @@ def build_nd30_draft(
     if len(legal_bases) == 1:
         legal_bases.append(CANONICAL_LEGAL_CITATIONS["30/2020/NĐ-CP"])
 
-    raw_points = [
-        p.strip(" -•\t")
-        for p in re.split(r"[;\n]+", key_points or "")
-        if p.strip(" -•\t")
-    ]
+    if custom_body_lines:
+        raw_points = [
+            p.strip(" -•\t")
+            for p in custom_body_lines
+            if p and p.strip(" -•\t")
+        ]
+    else:
+        raw_points = [
+            p.strip(" -•\t")
+            for p in re.split(r"[;\n]+", key_points or "")
+            if p.strip(" -•\t")
+        ]
     if not raw_points:
         raw_points = [
             f"Giao bộ phận {department['name']} chủ trì rà soát hồ sơ, tham mưu tổ chức thực hiện đúng quy định pháp luật và tiến độ đề ra.",

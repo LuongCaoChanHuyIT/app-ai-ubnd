@@ -16,6 +16,7 @@ from backend.services.llm_gateway import (
     normalize_gemini_model,
     scrub_secrets,
 )
+from backend.services.nd30_engine import sanitize_llm_nd30_body
 
 
 class GeminiLlmGatewayTask1Tests(unittest.TestCase):
@@ -146,6 +147,278 @@ class GeminiLlmGatewayTask1Tests(unittest.TestCase):
 
         logs = self.client.get("/api/m07/audit-logs").json()["logs"]
         self.assertNotIn(secret_key, str(logs))
+
+    def test_m01_uses_gemini_with_history_and_blocks_off_topic_hallucination(self) -> None:
+        os.environ["GEMINI_API_KEY"] = "AIzaSyM01Key1234567890"
+        os.environ["GEMINI_MODEL"] = "gemini-4-hydrogen"
+
+        recorded_calls: list[dict] = []
+
+        class FakeM01Interactions:
+            def create(self, **kwargs):
+                recorded_calls.append(kwargs)
+                return SimpleNamespace(
+                    output_text="Tham mưu chi tiết theo Điều 235 Luật Đất đai 31/2024/QH15: hòa giải không quá 30 ngày."
+                )
+
+        fake_client = SimpleNamespace(interactions=FakeM01Interactions())
+
+        with patch("backend.services.llm_gateway.genai.Client", return_value=fake_client):
+            turn1 = self.client.post(
+                "/api/m01/chat",
+                json={
+                    "session_id": "s-gemini-m01",
+                    "department_id": "NNMT",
+                    "mode": "nghiep_vu",
+                    "message": "Thời hạn hòa giải tranh chấp đất đai tại cấp xã là bao lâu?",
+                },
+            )
+            self.assertEqual(turn1.status_code, 200)
+            r1 = turn1.json()["reply"]
+            self.assertEqual(r1["model_used"], "gemini-4-hydrogen")
+            self.assertIn("30 ngày", r1["content"])
+            self.assertIn("Lưu ý nghiệp vụ:", r1["content"])
+
+            turn2 = self.client.post(
+                "/api/m01/chat",
+                json={
+                    "session_id": "s-gemini-m01",
+                    "department_id": "NNMT",
+                    "mode": "nghiep_vu",
+                    "message": "Nếu hòa giải đất đai không thành thì xử lý bước tiếp theo thế nào?",
+                },
+            )
+            self.assertEqual(turn2.status_code, 200)
+            self.assertEqual(len(recorded_calls), 2)
+            second_input = recorded_calls[1]["input"]
+            self.assertIsInstance(second_input, list)
+            step_types = [s["type"] for s in second_input]
+            self.assertIn("user_input", step_types)
+            self.assertIn("model_output", step_types)
+
+            # Off-topic query with no matched docs & no session files MUST NOT call Gemini in nghiep_vu mode
+            before_count = len(recorded_calls)
+            off_topic = self.client.post(
+                "/api/m01/chat",
+                json={
+                    "session_id": "s-off-topic",
+                    "department_id": "VP",
+                    "mode": "nghiep_vu",
+                    "message": "cách nấu phở bò ngon",
+                },
+            )
+            self.assertEqual(off_topic.status_code, 200)
+            off_reply = off_topic.json()["reply"]
+            self.assertEqual(len(recorded_calls), before_count)
+            self.assertIsNone(off_reply["model_used"])
+            self.assertIn("chưa tìm thấy văn bản pháp quy", off_reply["content"])
+
+    def test_m02_uses_structured_gemini_json_and_falls_back_on_malformed_schema(self) -> None:
+        os.environ["GEMINI_API_KEY"] = "AIzaSyM02Key1234567890"
+        os.environ["GEMINI_MODEL"] = "gemini-4-hydrogen"
+
+        valid_json = """{
+          "options": [
+            {
+              "code": "Phương án A",
+              "title": "Tổ tự quản phân loại rác tại thôn phối hợp MTTQ xã",
+              "summary": "Triển khai 3 bước cùng Ủy ban MTTQ và Hội Phụ nữ xã, đúng thẩm quyền Luật BVMT 72/2020/QH14.",
+              "pros": ["Chi phí thấp, đồng thuận cao", "Giảm ngay rác hữu cơ tại nguồn"],
+              "cons": ["Cần đôn đốc thường xuyên 60 ngày đầu"],
+              "feasibility": "Rất khả thi (Triển khai ngay)"
+            },
+            {
+              "code": "Phương án B",
+              "title": "Chuẩn hóa lịch thu gom theo giờ và giám sát cộng đồng",
+              "summary": "Ký phụ lục quy chuẩn thu gom, Ban Thanh tra nhân dân giám sát biên bản.",
+              "pros": ["Xóa điểm tồn đọng rác tự phát", "Rõ trách nhiệm đơn vị thu gom"],
+              "cons": ["Cần đồng bộ phương tiện thu gom"],
+              "feasibility": "Khả thi cao (1–3 tháng)"
+            },
+            {
+              "code": "Phương án C",
+              "title": "Thí điểm 02 tổ dân phố kiểu mẫu kết hợp kiểm tra xử phạt đúng khung",
+              "summary": "Thí điểm 30 ngày rồi nhân rộng, xử phạt đúng thẩm quyền Chủ tịch UBND xã.",
+              "pros": ["Kiểm chứng thực tế chắc chắn", "Kết hợp vận động và răn đe pháp lý"],
+              "cons": ["Cần sơ kết sau 30 ngày trước khi nhân rộng"],
+              "feasibility": "Khuyến nghị áp dụng"
+            }
+          ]
+        }"""
+
+        calls: list[dict] = []
+
+        class ValidJsonInteractions:
+            def create(self, **kwargs):
+                calls.append(kwargs)
+                return SimpleNamespace(output_text=valid_json)
+
+        with patch(
+            "backend.services.llm_gateway.genai.Client",
+            return_value=SimpleNamespace(interactions=ValidJsonInteractions()),
+        ):
+            res = self.client.post(
+                "/api/m02/analyze",
+                json={
+                    "department_id": "NNMT",
+                    "topic": "Phân loại rác thải sinh hoạt tại nguồn",
+                    "context": "Địa bàn đông hộ kinh doanh chợ dân sinh",
+                },
+            )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["model_used"], "gemini-4-hydrogen")
+        self.assertEqual(len(body["options"]), 3)
+        self.assertEqual(body["options"][0]["title"], "Tổ tự quản phân loại rác tại thôn phối hợp MTTQ xã")
+        self.assertEqual(calls[0]["response_format"]["mime_type"], "application/json")
+        self.assertIs(calls[0]["store"], False)
+
+        # Malformed JSON / wrong option count falls back cleanly to 3 deterministic options
+        class BrokenJsonInteractions:
+            def create(self, **kwargs):
+                return SimpleNamespace(output_text='{"options": [{"code": "A"}]}')
+
+        with patch(
+            "backend.services.llm_gateway.genai.Client",
+            return_value=SimpleNamespace(interactions=BrokenJsonInteractions()),
+        ):
+            fallback_res = self.client.post(
+                "/api/m02/analyze",
+                json={
+                    "department_id": "NNMT",
+                    "topic": "Phân loại rác thải sinh hoạt tại nguồn",
+                    "context": "",
+                },
+            )
+        self.assertEqual(fallback_res.status_code, 200)
+        fb = fallback_res.json()
+        self.assertIsNone(fb["model_used"])
+        self.assertEqual(len(fb["options"]), 3)
+
+    def test_m03_hybrid_nd30_draft_strips_duplicate_llm_headers_and_passes_five_audit_criteria(self) -> None:
+        os.environ["GEMINI_API_KEY"] = "AIzaSyM03Key1234567890"
+        os.environ["GEMINI_MODEL"] = "gemini-4-carbon"
+
+        noisy_llm_body = (
+            "```text\n"
+            "ỦY BAN NHÂN DÂN XÃ TRUNG TÂM\n"
+            "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
+            "Độc lập - Tự do - Hạnh phúc\n"
+            "1. Giao bộ phận Nông nghiệp và Môi trường chủ trì phối hợp Trưởng thôn kiểm tra hiện trạng thoát nước trước ngày 25/11/2026.\n"
+            "2. Đề nghị Ủy ban Mặt trận Tổ quốc Việt Nam xã và các đoàn thể vận động nhân dân khơi thông cống rãnh định kỳ.\n"
+            "3. Văn phòng HĐND và UBND tổng hợp kết quả thực hiện, báo cáo lãnh đạo Ủy ban nhân dân xã theo quy định.\n"
+            "Nơi nhận:\n"
+            "- Như trên;\n"
+            "- Lưu: VT.\n"
+            "TM. ỦY BAN NHÂN DÂN\n"
+            "CHỦ TỊCH\n"
+            "```"
+        )
+        cleaned_lines = sanitize_llm_nd30_body(noisy_llm_body)
+        self.assertEqual(len(cleaned_lines), 3)
+        self.assertTrue(any("khơi thông cống rãnh" in ln for ln in cleaned_lines))
+
+        class DraftAndAuditInteractions:
+            def create(self, **kwargs):
+                sys_inst = kwargs.get("system_instruction", "")
+                if "ràng buộc Nghị định 30" in sys_inst or "tham mưu biên tập" in sys_inst or "kiểm tra thể thức" in sys_inst:
+                    return SimpleNamespace(
+                        output_text="Nhận xét chuyên sâu Gemini 4: Văn phong trang trọng, phân công rõ đầu mối và mốc thời hạn."
+                    )
+                return SimpleNamespace(output_text=noisy_llm_body)
+
+        with patch(
+            "backend.services.llm_gateway.genai.Client",
+            return_value=SimpleNamespace(interactions=DraftAndAuditInteractions()),
+        ):
+            draft_res = self.client.post(
+                "/api/m03/draft",
+                json={
+                    "department_id": "NNMT",
+                    "doc_type": "Công văn",
+                    "title": "Tăng cường khơi thông hệ thống thoát nước mùa mưa",
+                    "key_points": "Kiểm tra các tuyến cống chính; phối hợp MTTQ vận động nhân dân",
+                    "recipient": "Các Trưởng thôn và Tổ trưởng tổ dân phố",
+                    "authority_mode": "auto",
+                },
+            )
+            self.assertEqual(draft_res.status_code, 200)
+            draft_json = draft_res.json()
+            self.assertEqual(draft_json["model_used"], "gemini-4-carbon")
+            draft_text = draft_json["draft_text"]
+            # Must contain exactly ONE national header and ONE Nơi nhận block
+            self.assertEqual(draft_text.count("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM"), 1)
+            self.assertEqual(draft_text.count("Nơi nhận:"), 1)
+            self.assertIn("khơi thông cống rãnh", draft_text)
+
+            # Replace outgoing number '...' with '125' and audit — all 5 criteria MUST pass 'dat'
+            numbered_draft = draft_text.replace("Số: .../", "Số: 125/")
+            audit_res = self.client.post(
+                "/api/m03/audit",
+                json={
+                    "department_id": "NNMT",
+                    "doc_type": "Công văn",
+                    "draft_text": numbered_draft,
+                },
+            )
+            self.assertEqual(audit_res.status_code, 200)
+            audit_json = audit_res.json()
+            self.assertEqual(audit_json["score"], 100)
+            self.assertTrue(all(c["status"] == "dat" for c in audit_json["criteria"]))
+            self.assertEqual(audit_json["model_used"], "gemini-4-carbon")
+            self.assertIn("Nhận xét chuyên sâu Gemini 4", audit_json["summary"])
+
+    def test_m05_combines_deterministic_conflict_highlights_with_gemini_executive_report(self) -> None:
+        os.environ["GEMINI_API_KEY"] = "AIzaSyM05Key1234567890"
+        os.environ["GEMINI_MODEL"] = "gemini-4-argon"
+
+        self.client.post(
+            "/api/m05/sessions/s-gem-m05/upload",
+            params={"department_id": "NNMT"},
+            files={
+                "file": (
+                    "don_de_nghi.txt",
+                    "Họ và tên: Nguyễn Văn Hòa. CCCD: 079085001234. Diện tích: 120 m2. Ngày: 10/10/2026".encode(),
+                    "text/plain",
+                )
+            },
+        )
+        self.client.post(
+            "/api/m05/sessions/s-gem-m05/upload",
+            params={"department_id": "NNMT"},
+            files={
+                "file": (
+                    "bien_ban_thuc_dia.txt",
+                    "Họ và tên: Nguyễn Văn Hòa. CCCD: 079085001234. Diện tích: 148 m2. Ngày: 15/10/2026".encode(),
+                    "text/plain",
+                )
+            },
+        )
+
+        class M05Interactions:
+            def create(self, **kwargs):
+                return SimpleNamespace(
+                    output_text=(
+                        "### Báo cáo Đối chiếu Hồ sơ Chuyên sâu (Gemini 4 Argon)\n"
+                        "- Phát hiện chênh lệch diện tích **28 m2** giữa `don_de_nghi.txt` (120 m2) và `bien_ban_thuc_dia.txt` (148 m2).\n"
+                        "- Đề nghị Công chức Địa chính đo đạc xác minh lại ranh giới thửa đất trước khi niêm yết 15 ngày."
+                    )
+                )
+
+        with patch(
+            "backend.services.llm_gateway.genai.Client",
+            return_value=SimpleNamespace(interactions=M05Interactions()),
+        ):
+            proc = self.client.post(
+                "/api/m05/sessions/s-gem-m05/process",
+                json={"action": "doi_chieu", "department_id": "NNMT"},
+            )
+        self.assertEqual(proc.status_code, 200)
+        pbody = proc.json()
+        self.assertEqual(pbody["model_used"], "gemini-4-argon")
+        self.assertIn("28 m2", pbody["result_markdown"])
+        self.assertIn("Lưu ý nghiệp vụ:", pbody["result_markdown"])
+        self.assertTrue(any("SAI LỆCH" in h for h in pbody["highlights"]))
 
 
 if __name__ == "__main__":

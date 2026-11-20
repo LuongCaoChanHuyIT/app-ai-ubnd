@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 from typing import Any
-
-import httpx
 
 from backend.db import (
     SESSION_STORE,
@@ -14,6 +11,7 @@ from backend.db import (
     get_conn,
     utc_now_iso,
 )
+from backend.schemas import M02StructuredResponse
 from backend.services.dossier_diff import (
     STRUCTURED_FIELD_SPECS,
     build_ocr_warning_banner,
@@ -24,10 +22,15 @@ from backend.services.legal_kb import (
     decompose_question_clauses,
     search_official_docs_smart,
 )
+from backend.services.llm_gateway import (
+    generate_llm_structured,
+    generate_llm_text,
+)
 from backend.services.nd30_engine import (
     audit_nd30_draft,
     build_nd30_draft,
     parse_commune_identity,
+    sanitize_llm_nd30_body,
 )
 
 LEGAL_RESPONSIBILITY_NOTE = (
@@ -80,47 +83,11 @@ def search_official_documents(
     )
 
 
-def _try_live_llm(system_prompt: str, user_prompt: str, db_path: Path | str | None = None) -> str | None:
-    base_url = os.environ.get("LLM_BASE_URL", "").strip()
-    api_key = os.environ.get("LLM_API_KEY", "").strip()
-    model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini").strip()
-
-    with get_conn(db_path) as conn:
-        row = conn.execute(
-            "SELECT base_url, model_name, api_key, active FROM api_connectors WHERE active = 1 ORDER BY id ASC LIMIT 1"
-        ).fetchone()
-        if row and row["api_key"]:
-            base_url = row["base_url"].rstrip("/")
-            api_key = row["api_key"].strip()
-            model_name = row["model_name"].strip()
-
-    if not api_key or not base_url:
-        return None
-
-    try:
-        endpoint = f"{base_url.rstrip('/')}/chat/completions"
-        res = httpx.post(
-            endpoint,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": model_name,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "temperature": 0.2,
-            },
-            timeout=15.0,
-        )
-        if res.status_code == 200:
-            payload = res.json()
-            return payload["choices"][0]["message"]["content"].strip()
-    except Exception:
-        return None
-    return None
+def _ensure_legal_note(content: str) -> str:
+    text = (content or "").strip()
+    if "Lưu ý nghiệp vụ:" in text:
+        return text
+    return f"{text}\n\n*{LEGAL_RESPONSIBILITY_NOTE}*"
 
 
 def _build_authority_guidance(
@@ -266,6 +233,16 @@ def run_assistant_turn(
         else []
     )
 
+    prior_messages = list(session_state.get("messages", []))[-8:]
+    history_steps: list[dict[str, Any]] = [
+        {
+            "type": "model_output" if m.get("role") == "assistant" else "user_input",
+            "content": [{"type": "text", "text": str(m.get("content", ""))[:4000]}],
+        }
+        for m in prior_messages
+        if m.get("content")
+    ]
+
     SESSION_STORE.append_message(
         session_id,
         {
@@ -280,22 +257,46 @@ def run_assistant_turn(
         department_id=department_id,
     )
 
-    files_snippet = "\n".join(
-        f"- {f['filename']}: {f['extracted_text'][:400]}" for f in session_files
+    files_snippet = "\n\n".join(
+        f"- Tệp `{f['filename']}`:\n{f['extracted_text'][:12000]}"
+        for f in session_files
     )
-    docs_snippet = "\n".join(
-        f"- {d['doc_number']} ({d['title']}): {d['content'][:400]}" for d in matched_docs
+    docs_snippet = "\n\n".join(
+        f"- Văn bản `{d['doc_number']}` ({d['title']} — {d['issuer']}):\n{d['content'][:6000]}"
+        for d in matched_docs
     )
+    auth_notes = "\n".join(_build_authority_guidance(message, matched_docs, dept))
 
-    llm_answer = _try_live_llm(
-        system_prompt=(
-            f"Bạn là Chuyên viên chính / Chánh Văn phòng hỗ trợ {dept['name']} thuộc {commune_name}. "
-            f"Chỉ dẫn phòng: {dept['instruction']}. Chế độ: {mode}. "
-            "Tuyệt đối không viện dẫn văn bản lệch chủ đề hoặc vượt thẩm quyền cấp xã."
-        ),
-        user_prompt=f"Câu hỏi: {message}\nTài liệu phiên:\n{files_snippet}\nVăn bản chính thức:\n{docs_snippet}",
-        db_path=db_path,
-    )
+    model_used: str | None = None
+    llm_answer: str | None = None
+
+    # Guardrail: in nghiep_vu mode with zero matched internal docs and zero session files,
+    # never let the LLM invent unsupported legal advice on off-topic queries.
+    should_call_llm = not (mode == "nghiep_vu" and not matched_docs and not session_files)
+    if should_call_llm:
+        llm_res = generate_llm_text(
+            system_instruction=(
+                f"Bạn là Chuyên viên chính / Chánh Văn phòng giàu kinh nghiệm hỗ trợ bộ phận {dept['name']} "
+                f"thuộc {commune_name}. Chỉ dẫn chuyên môn của phòng: {dept['instruction']}. "
+                f"Chế độ tác nghiệp hiện tại: {mode}. "
+                "Yêu cầu bắt buộc:\n"
+                "1. Trình bày bằng tiếng Việt hành chính công vụ chuẩn mực, rõ ràng theo từng mục Markdown.\n"
+                "2. Phân định chính xác thẩm quyền tập thể UBND cấp xã (ký TM. ỦY BAN NHÂN DÂN) và thẩm quyền riêng Chủ tịch UBND cấp xã (ký CHỦ TỊCH) theo Luật 65/2025/QH15 và Nghị định 30/2020/NĐ-CP.\n"
+                "3. Chỉ viện dẫn đúng các văn bản pháp quy có hiệu lực được cung cấp; tuyệt đối không bịa số hiệu điều khoản hay hướng dẫn vượt thẩm quyền cấp xã."
+            ),
+            user_input=(
+                f"Yêu cầu của công chức: {message}\n\n"
+                f"Định hướng thẩm quyền cấp xã:\n{auth_notes}\n\n"
+                f"Hồ sơ đính kèm trong phiên ({len(session_files)} tệp):\n{files_snippet or '(Không có tệp đính kèm)'}\n\n"
+                f"Văn bản pháp quy đối chiếu trong kho nội bộ ({len(matched_docs)} văn bản):\n{docs_snippet or '(Chưa có văn bản khớp trực tiếp)'}"
+            ),
+            history_steps=history_steps,
+            temperature=0.2,
+            db_path=db_path,
+        )
+        if llm_res.text:
+            llm_answer = _ensure_legal_note(llm_res.text)
+            model_used = llm_res.model_used
 
     if llm_answer:
         reply_content = llm_answer
@@ -432,6 +433,7 @@ def run_assistant_turn(
         "mode": mode,
         "content": reply_content,
         "citations": citations,
+        "model_used": model_used,
         "created_at": utc_now_iso(),
     }
     updated = SESSION_STORE.append_message(
@@ -765,6 +767,25 @@ def analyze_extended_options(
             },
         ]
 
+    structured_m02, m02_model_used = generate_llm_structured(
+        system_instruction=(
+            f"Bạn là Chuyên gia tư vấn quản trị công và cải cách hành chính cấp cơ sở hỗ trợ bộ phận {dept['name']} "
+            f"thuộc {commune_name}. Hãy đề xuất đúng 03 phương án tham mưu khả thi (Phương án A, Phương án B, Phương án C) "
+            "phù hợp thực tiễn thôn, tổ dân phố, gắn phối hợp Ủy ban MTTQ Việt Nam và các đoàn thể chính trị - xã hội cấp xã, "
+            "nêu rõ lộ trình triển khai, ưu điểm, hạn chế và tuân thủ nghiêm giới hạn thẩm quyền UBND/Chủ tịch UBND cấp xã theo Luật 65/2025/QH15."
+        ),
+        user_input=(
+            f"Chủ đề cần phân tích đa phương án: {topic}\n"
+            f"Bối cảnh đặc thù địa phương: {context.strip() or 'Địa bàn xã, phường tiêu chuẩn'}\n"
+            f"Phòng chuyên môn chủ trì: {dept['name']} ({dept['scope_summary']})"
+        ),
+        schema_cls=M02StructuredResponse,
+        temperature=0.25,
+        db_path=db_path,
+    )
+    if structured_m02 is not None and m02_model_used:
+        options = [opt.model_dump() for opt in structured_m02.options]
+
     return {
         "department": dept,
         "topic": topic,
@@ -775,6 +796,7 @@ def analyze_extended_options(
             "phục vụ nghiên cứu, tham khảo trước khi đưa vào dự thảo chính thức; tuyệt đối tuân thủ giới hạn thẩm quyền cấp xã."
         ),
         "options": options,
+        "model_used": m02_model_used if structured_m02 is not None else None,
     }
 
 
@@ -789,7 +811,53 @@ def generate_administrative_draft(
     db_path: Path | str | None = None,
 ) -> dict[str, Any]:
     dept = get_department_info(department_id, db_path)
-    return build_nd30_draft(
+    commune_name = get_commune_name(db_path)
+
+    llm_draft_res = generate_llm_text(
+        system_instruction=(
+            f"Bạn là Chánh Văn phòng HĐND và UBND chuyên trách soạn thảo văn bản hành chính theo Nghị định 30/2020/NĐ-CP "
+            f"cho bộ phận {dept['name']} thuộc {commune_name}. "
+            "CHỈ biên soạn từ 03 đến 05 câu/điều khoản nội dung trọng tâm (mỗi mục trên 01 dòng). "
+            "TUYỆT ĐỐI KHÔNG lặp lại Quốc hiệu, Tiêu ngữ, Số ký hiệu, Kính gửi, Nơi nhận hoặc chữ ký; "
+            "KHÔNG dùng từ viết tắt khẩu ngữ (ko, đc, v.v., ...) và KHÔNG để ô ngoặc vuông bỏ trống."
+        ),
+        user_input=(
+            f"Loại văn bản: {doc_type}\n"
+            f"Trích yếu nội dung: {title}\n"
+            f"Ý chính cần thể hiện: {key_points or 'Triển khai đồng bộ, phân công rõ đầu mối, thời hạn và chế độ báo cáo'}\n"
+            f"Cơ quan/đối tượng nhận: {recipient}\n"
+            f"Bộ phận chủ trì tham mưu: {dept['name']}"
+        ),
+        temperature=0.2,
+        db_path=db_path,
+    )
+
+    custom_lines = sanitize_llm_nd30_body(llm_draft_res.text or "") if llm_draft_res.text else []
+    model_used: str | None = None
+
+    if len(custom_lines) >= 2:
+        candidate = build_nd30_draft(
+            department=dept,
+            doc_type=doc_type,
+            title=title,
+            key_points=key_points,
+            recipient=recipient,
+            actor_email=actor_email,
+            authority_mode=authority_mode,
+            db_path=db_path,
+            custom_body_lines=custom_lines,
+        )
+        audit_check = audit_nd30_draft(
+            department_id=department_id,
+            doc_type=doc_type,
+            draft_text=candidate["draft_text"],
+            db_path=db_path,
+        )
+        if not any(c["status"] == "khong_dat" for c in audit_check["criteria"]):
+            candidate["model_used"] = llm_draft_res.model_used
+            return candidate
+
+    fallback = build_nd30_draft(
         department=dept,
         doc_type=doc_type,
         title=title,
@@ -799,6 +867,8 @@ def generate_administrative_draft(
         authority_mode=authority_mode,
         db_path=db_path,
     )
+    fallback["model_used"] = model_used
+    return fallback
 
 
 def audit_administrative_draft(
@@ -807,12 +877,34 @@ def audit_administrative_draft(
     draft_text: str,
     db_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    return audit_nd30_draft(
+    audit_res = audit_nd30_draft(
         department_id=department_id,
         doc_type=doc_type,
         draft_text=draft_text,
         db_path=db_path,
     )
+    issue_lines = "; ".join(i["message"] for i in audit_res["issues"][:5]) or "Không phát hiện lỗi thể thức định lượng."
+    llm_audit = generate_llm_text(
+        system_instruction=(
+            "Bạn là chuyên gia kiểm tra thể thức và thẩm quyền văn bản hành chính theo Nghị định 30/2020/NĐ-CP "
+            "và Luật Tổ chức chính quyền địa phương 65/2025/QH15. "
+            "Hãy đưa ra nhận xét tham mưu biên tập ngắn gọn (2–3 câu súc tích) để hoàn thiện chất lượng dự thảo."
+        ),
+        user_input=(
+            f"Loại văn bản: {doc_type} (Phòng: {department_id})\n"
+            f"Điểm định lượng NĐ30: {audit_res['score']}/100 ({issue_lines})\n"
+            f"Nội dung dự thảo:\n{draft_text[:12000]}"
+        ),
+        temperature=0.15,
+        db_path=db_path,
+    )
+    if llm_audit.text:
+        clean_note = " ".join(llm_audit.text.split())
+        audit_res["summary"] = f"{audit_res['summary']} {clean_note}"
+        audit_res["model_used"] = llm_audit.model_used
+    else:
+        audit_res["model_used"] = None
+    return audit_res
 
 
 def process_session_files(
@@ -824,15 +916,52 @@ def process_session_files(
     db_path: Path | str | None = None,
 ) -> dict[str, Any]:
     dept = get_department_info(department_id, db_path)
+    commune_name = get_commune_name(db_path)
     state = SESSION_STORE.get_or_create(
         session_id,
         tenant_slug=tenant_slug,
         actor_email=actor_email,
         department_id=department_id,
     )
-    return run_structured_session_processing(
-        files=state["files"],
+    files = state["files"]
+    base_res = run_structured_session_processing(
+        files=files,
         department=dept,
         action=action,
         legal_note=LEGAL_RESPONSIBILITY_NOTE,
     )
+    if not files:
+        base_res["model_used"] = None
+        return base_res
+
+    per_file_budget = max(4000, 40000 // max(1, len(files)))
+    files_corpus = "\n\n".join(
+        f"=== TỆP {idx}: {f['filename']} ===\n{f['extracted_text'][:per_file_budget]}"
+        for idx, f in enumerate(files, start=1)
+    )
+    highlights_blob = "\n".join(f"- {h}" for h in base_res.get("highlights", []))
+    ocr_banner = build_ocr_warning_banner(files)
+
+    llm_m05 = generate_llm_text(
+        system_instruction=(
+            f"Bạn là Chuyên viên thẩm tra hồ sơ nghiệp vụ bộ phận {dept['name']} thuộc {commune_name}. "
+            f"Hãy thực hiện tác vụ `{action}` trên bộ hồ sơ phiên bằng Markdown tiếng Việt rõ ràng, chính xác số liệu. "
+            "BẮT BUỘC giữ nguyên và làm nổi bật mọi điểm chênh lệch/sai lệch định lượng đã phát hiện giữa các tệp "
+            "(diện tích, số tiền, ngày tháng, CCCD, họ tên) để cán bộ xác minh trước khi trình ký."
+        ),
+        user_input=(
+            f"Tác vụ yêu cầu: {action}\n"
+            f"Các điểm nhấn / cảnh báo định lượng tự động:\n{highlights_blob or '(Không có cảnh báo sai lệch tự động)'}\n\n"
+            f"Bảng đối chiếu cơ sở:\n{base_res['result_markdown'][:6000]}\n\n"
+            f"Nội dung chi tiết các tệp trong phiên:\n{files_corpus}"
+        ),
+        temperature=0.15,
+        db_path=db_path,
+    )
+    if llm_m05.text:
+        combined_md = f"{ocr_banner}{llm_m05.text.strip()}" if ocr_banner and ocr_banner.strip() not in llm_m05.text else llm_m05.text.strip()
+        base_res["result_markdown"] = _ensure_legal_note(combined_md)
+        base_res["model_used"] = llm_m05.model_used
+    else:
+        base_res["model_used"] = None
+    return base_res
