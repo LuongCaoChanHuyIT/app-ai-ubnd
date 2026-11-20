@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 from typing import Any
@@ -12,7 +13,16 @@ from backend.auth import (
     get_actor,
     require_owner_actor,
 )
-from backend.db import get_conn, get_db_path, init_db, log_audit, utc_now_iso
+from backend.db import (
+    DEFAULT_DEMO_PASSWORD,
+    get_conn,
+    get_db_path,
+    hash_password,
+    init_db,
+    log_audit,
+    serialize_rbac_user,
+    utc_now_iso,
+)
 from backend.schemas import (
     CloneTenantRequest,
     ConnectorUpdateRequest,
@@ -115,6 +125,11 @@ def create_task(
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
     enforce_dept_scope(actor, req.department_id)
+    if not actor.can_manage_tasks:
+        raise HTTPException(
+            status_code=403,
+            detail="Tài khoản không được phân quyền giao nhiệm vụ mới.",
+        )
     now = utc_now_iso()
     with get_conn(actor.db_path) as conn:
         cur = conn.execute(
@@ -165,6 +180,11 @@ def patch_task(
             raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ.")
 
         enforce_dept_scope(actor, existing["department_id"])
+        if req.remind and not actor.can_manage_tasks:
+            raise HTTPException(
+                status_code=403,
+                detail="Tài khoản không được phân quyền phát lệnh đôn đốc/nhắc việc.",
+            )
 
         progress = req.progress if req.progress is not None else existing["progress"]
         status = req.status if req.status is not None else existing["status"]
@@ -203,12 +223,9 @@ def list_rbac_users(
 ) -> dict[str, Any]:
     with get_conn(actor.db_path) as conn:
         rows = [
-            dict(r)
+            serialize_rbac_user(r)
             for r in conn.execute("SELECT * FROM users_rbac ORDER BY id ASC").fetchall()
         ]
-    for r in rows:
-        r["private_repo_access"] = bool(r["private_repo_access"])
-        r["active"] = bool(r["active"])
     return {"users": rows}
 
 
@@ -219,6 +236,16 @@ def create_rbac_user(
 ) -> dict[str, Any]:
     now = utc_now_iso()
     email = req.email.strip().lower()
+    raw_password = req.password.strip()
+    if raw_password and len(raw_password) < 6:
+        raise HTTPException(
+            status_code=400,
+            detail="Mật khẩu tài khoản phải có ít nhất 6 ký tự.",
+        )
+    pwd_hash = hash_password(
+        raw_password or os.environ.get("UBND_DEMO_PASSWORD", DEFAULT_DEMO_PASSWORD)
+    )
+    is_owner = req.role == "owner"
     with get_conn(actor.db_path) as conn:
         dup = conn.execute(
             "SELECT id FROM users_rbac WHERE lower(email) = ?", (email,)
@@ -230,8 +257,10 @@ def create_rbac_user(
         cur = conn.execute(
             """
             INSERT INTO users_rbac(
-                email, full_name, position, role, department_id, private_repo_access, active, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+                email, full_name, position, role, department_id,
+                private_repo_access, can_manage_docs, can_approve_doc_requests,
+                can_manage_tasks, password_hash, active, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
             """,
             (
                 email,
@@ -239,17 +268,19 @@ def create_rbac_user(
                 req.position.strip(),
                 req.role,
                 req.department_id,
-                1 if req.private_repo_access else 0,
+                1 if (is_owner or req.private_repo_access) else 0,
+                1 if (is_owner or req.can_manage_docs) else 0,
+                1 if (is_owner or req.can_approve_doc_requests) else 0,
+                1 if (is_owner or req.can_manage_tasks) else 0,
+                pwd_hash,
                 now,
             ),
         )
         uid = cur.lastrowid
         conn.commit()
-        row = dict(
+        row = serialize_rbac_user(
             conn.execute("SELECT * FROM users_rbac WHERE id = ?", (uid,)).fetchone()
         )
-        row["private_repo_access"] = bool(row["private_repo_access"])
-        row["active"] = bool(row["active"])
 
     log_audit(
         actor_email=actor.email,
@@ -274,21 +305,113 @@ def patch_rbac_user(
         ).fetchone()
         if not target:
             raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản.")
-        if target["role"] == "owner" and not req.private_repo_access:
+
+        is_self = str(target["email"]).lower() == actor.email.lower()
+        if is_self and (
+            req.active is False or (req.role is not None and req.role != "owner")
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Không thể tự khóa hoặc tự hạ quyền tài khoản Chủ sở hữu đang đăng nhập.",
+            )
+
+        next_role = req.role if req.role is not None else str(target["role"])
+        next_active = req.active if req.active is not None else bool(target["active"])
+
+        if str(target["role"]) == "owner" and (
+            not next_active or next_role != "owner"
+        ):
+            owner_count = conn.execute(
+                "SELECT COUNT(*) AS c FROM users_rbac WHERE role = 'owner' AND active = 1"
+            ).fetchone()["c"]
+            if owner_count <= 1:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Hệ thống phải duy trì ít nhất một tài khoản Chủ sở hữu đang hoạt động.",
+                )
+
+        if next_role == "owner" and req.private_repo_access is False:
             raise HTTPException(
                 status_code=400,
                 detail="Tài khoản Chủ sở hữu luôn có toàn quyền truy cập Kho dữ liệu riêng.",
             )
+
+        next_priv = (
+            True
+            if next_role == "owner"
+            else (
+                req.private_repo_access
+                if req.private_repo_access is not None
+                else bool(target["private_repo_access"])
+            )
+        )
+        next_manage_docs = (
+            True
+            if next_role == "owner"
+            else (
+                req.can_manage_docs
+                if req.can_manage_docs is not None
+                else bool(target["can_manage_docs"])
+            )
+        )
+        next_approve_docs = (
+            True
+            if next_role == "owner"
+            else (
+                req.can_approve_doc_requests
+                if req.can_approve_doc_requests is not None
+                else bool(target["can_approve_doc_requests"])
+            )
+        )
+        next_manage_tasks = (
+            True
+            if next_role == "owner"
+            else (
+                req.can_manage_tasks
+                if req.can_manage_tasks is not None
+                else bool(target["can_manage_tasks"])
+            )
+        )
+
+        next_pwd_hash = str(target["password_hash"])
+        pwd_changed = False
+        if req.new_password is not None and req.new_password.strip():
+            clean_pwd = req.new_password.strip()
+            if len(clean_pwd) < 6:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Mật khẩu mới phải có ít nhất 6 ký tự.",
+                )
+            next_pwd_hash = hash_password(clean_pwd)
+            pwd_changed = True
+
         conn.execute(
-            "UPDATE users_rbac SET private_repo_access = ? WHERE id = ?",
-            (1 if req.private_repo_access else 0, user_id),
+            """
+            UPDATE users_rbac
+            SET role = ?,
+                private_repo_access = ?,
+                can_manage_docs = ?,
+                can_approve_doc_requests = ?,
+                can_manage_tasks = ?,
+                password_hash = ?,
+                active = ?
+            WHERE id = ?
+            """,
+            (
+                next_role,
+                1 if next_priv else 0,
+                1 if next_manage_docs else 0,
+                1 if next_approve_docs else 0,
+                1 if next_manage_tasks else 0,
+                next_pwd_hash,
+                1 if next_active else 0,
+                user_id,
+            ),
         )
         conn.commit()
-        updated = dict(
+        updated = serialize_rbac_user(
             conn.execute("SELECT * FROM users_rbac WHERE id = ?", (user_id,)).fetchone()
         )
-        updated["private_repo_access"] = bool(updated["private_repo_access"])
-        updated["active"] = bool(updated["active"])
 
     log_audit(
         actor_email=actor.email,
@@ -296,8 +419,13 @@ def patch_rbac_user(
         module_code="M07",
         action="UPDATE_USER_RBAC",
         detail=(
-            f"Cập nhật quyền Kho riêng của {updated['email']}: "
-            f"{'Được phép' if updated['private_repo_access'] else 'Giới hạn'}"
+            f"Cập nhật phân quyền của {updated['email']} "
+            f"(Kho riêng={updated['private_repo_access']}, "
+            f"Kho VB={updated['can_manage_docs']}, "
+            f"Duyệt VB={updated['can_approve_doc_requests']}, "
+            f"Giao việc={updated['can_manage_tasks']}, "
+            f"Hoạt động={updated['active']}"
+            f"{', Đổi mật khẩu' if pwd_changed else ''})"
         ),
         db_path=actor.db_path,
     )
@@ -315,6 +443,11 @@ def delete_rbac_user(
         ).fetchone()
         if not target:
             raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản.")
+        if str(target["email"]).lower() == actor.email.lower():
+            raise HTTPException(
+                status_code=400,
+                detail="Không thể tự xóa tài khoản Chủ sở hữu đang đăng nhập.",
+            )
         if target["role"] == "owner":
             owner_count = conn.execute(
                 "SELECT COUNT(*) AS c FROM users_rbac WHERE role = 'owner' AND active = 1"

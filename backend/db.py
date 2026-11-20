@@ -1,14 +1,82 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import hmac
 import os
+import secrets
 import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Mapping
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "data" / "ubnd_ai.db"
+DEFAULT_DEMO_PASSWORD = os.environ.get("UBND_DEMO_PASSWORD", "Ubnd@2026")
+PBKDF2_ITERATIONS = 120_000
+
+
+def hash_password(plain: str) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac(
+        "sha256",
+        plain.encode("utf-8"),
+        bytes.fromhex(salt),
+        PBKDF2_ITERATIONS,
+    ).hex()
+    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt}${dk}"
+
+
+def verify_password(plain: str, stored_hash: str) -> bool:
+    if not plain or not stored_hash:
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
+        return False
+    try:
+        iterations = int(parts[1])
+        salt_bytes = bytes.fromhex(parts[2])
+        expected_hex = parts[3]
+    except ValueError:
+        return False
+    computed_hex = hashlib.pbkdf2_hmac(
+        "sha256",
+        plain.encode("utf-8"),
+        salt_bytes,
+        iterations,
+    ).hex()
+    return hmac.compare_digest(computed_hex, expected_hex)
+
+
+def serialize_rbac_user(row: Mapping[str, Any]) -> dict[str, Any]:
+    is_owner = str(row["role"]) == "owner"
+    return {
+        "id": row["id"],
+        "email": row["email"],
+        "full_name": row["full_name"],
+        "position": row["position"],
+        "role": row["role"],
+        "department_id": row["department_id"],
+        "private_repo_access": True if is_owner else bool(row["private_repo_access"]),
+        "can_manage_docs": True if is_owner else bool(row["can_manage_docs"]),
+        "can_approve_doc_requests": (
+            True if is_owner else bool(row["can_approve_doc_requests"])
+        ),
+        "can_manage_tasks": True if is_owner else bool(row["can_manage_tasks"]),
+        "active": bool(row["active"]),
+        "created_at": row["created_at"],
+    }
+
+
+def _ensure_column(
+    conn: sqlite3.Connection, table_name: str, col_name: str, col_ddl: str
+) -> None:
+    cols = {
+        str(r["name"])
+        for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+    }
+    if col_name not in cols:
+        conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_ddl}")
 
 
 def utc_now_iso() -> str:
@@ -101,6 +169,10 @@ CREATE TABLE IF NOT EXISTS users_rbac (
     role TEXT NOT NULL,
     department_id TEXT NOT NULL,
     private_repo_access INTEGER NOT NULL DEFAULT 1,
+    can_manage_docs INTEGER NOT NULL DEFAULT 0,
+    can_approve_doc_requests INTEGER NOT NULL DEFAULT 0,
+    can_manage_tasks INTEGER NOT NULL DEFAULT 1,
+    password_hash TEXT NOT NULL DEFAULT '',
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
@@ -813,6 +885,21 @@ def init_db(
     now = utc_now_iso()
     with get_conn(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+        _ensure_column(
+            conn, "users_rbac", "can_manage_docs", "INTEGER NOT NULL DEFAULT 0"
+        )
+        _ensure_column(
+            conn,
+            "users_rbac",
+            "can_approve_doc_requests",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+        _ensure_column(
+            conn, "users_rbac", "can_manage_tasks", "INTEGER NOT NULL DEFAULT 1"
+        )
+        _ensure_column(
+            conn, "users_rbac", "password_hash", "TEXT NOT NULL DEFAULT ''"
+        )
         existing_meta = conn.execute(
             "SELECT value FROM tenant_meta WHERE key = 'commune_name'"
         ).fetchone()
@@ -946,31 +1033,130 @@ def init_db(
                 seed_tasks,
             )
 
+        demo_pwd = os.environ.get("UBND_DEMO_PASSWORD", DEFAULT_DEMO_PASSWORD)
+        demo_pwd_hash = hash_password(demo_pwd)
         user_count = conn.execute("SELECT COUNT(*) AS c FROM users_rbac").fetchone()["c"]
         if user_count == 0:
             owner_clean = owner_email.strip().lower()
             default_officers = [
-                ("canbo.vp@ubnd.vn", "Nguyễn Minh Tuấn", "Công chức Văn phòng - Thống kê", "officer", "VP", 1, 1, now),
-                ("canbo.kt@ubnd.vn", "Trần Thị Mai", "Công chức Tài chính - Kế toán", "officer", "KT", 1, 1, now),
-                ("canbo.vhxh@ubnd.vn", "Lê Hoàng Nam", "Công chức Văn hóa - Xã hội", "officer", "VHXH", 1, 1, now),
-                ("canbo.nnmt@ubnd.vn", "Phạm Quốc Bảo", "Công chức Địa chính - Môi trường", "officer", "NNMT", 0, 1, now),
+                (
+                    "canbo.vp@ubnd.vn",
+                    "Nguyễn Minh Tuấn",
+                    "Công chức Văn phòng - Thống kê",
+                    "officer",
+                    "VP",
+                    1,
+                    1,
+                    1,
+                    1,
+                    demo_pwd_hash,
+                    1,
+                    now,
+                ),
+                (
+                    "canbo.kt@ubnd.vn",
+                    "Trần Thị Mai",
+                    "Công chức Tài chính - Kế toán",
+                    "officer",
+                    "KT",
+                    1,
+                    0,
+                    0,
+                    1,
+                    demo_pwd_hash,
+                    1,
+                    now,
+                ),
+                (
+                    "canbo.vhxh@ubnd.vn",
+                    "Lê Hoàng Nam",
+                    "Công chức Văn hóa - Xã hội",
+                    "officer",
+                    "VHXH",
+                    1,
+                    0,
+                    0,
+                    0,
+                    demo_pwd_hash,
+                    1,
+                    now,
+                ),
+                (
+                    "canbo.nnmt@ubnd.vn",
+                    "Phạm Quốc Bảo",
+                    "Công chức Địa chính - Môi trường",
+                    "officer",
+                    "NNMT",
+                    0,
+                    0,
+                    0,
+                    1,
+                    demo_pwd_hash,
+                    1,
+                    now,
+                ),
             ]
             users = [
-                (owner_clean, f"Chủ sở hữu ({commune_name})", "Chủ sở hữu hệ thống", "owner", "VP", 1, 1, now),
+                (
+                    owner_clean,
+                    f"Chủ sở hữu ({commune_name})",
+                    "Chủ sở hữu hệ thống",
+                    "owner",
+                    "VP",
+                    1,
+                    1,
+                    1,
+                    1,
+                    demo_pwd_hash,
+                    1,
+                    now,
+                ),
             ]
             if owner_clean != "tsh.co@tshorg.vn":
                 users.append(
-                    ("tsh.co@tshorg.vn", "Quản trị viên Hệ thống (TSH)", "Chủ sở hữu nền tảng", "owner", "VP", 1, 1, now)
+                    (
+                        "tsh.co@tshorg.vn",
+                        "Quản trị viên Hệ thống (TSH)",
+                        "Chủ sở hữu nền tảng",
+                        "owner",
+                        "VP",
+                        1,
+                        1,
+                        1,
+                        1,
+                        demo_pwd_hash,
+                        1,
+                        now,
+                    )
                 )
-            users.extend([u for u in default_officers if u[0].lower() not in {owner_clean, "tsh.co@tshorg.vn"}])
+            users.extend(
+                [
+                    u
+                    for u in default_officers
+                    if u[0].lower() not in {owner_clean, "tsh.co@tshorg.vn"}
+                ]
+            )
             conn.executemany(
                 """
                 INSERT INTO users_rbac(
                     email, full_name, position, role, department_id,
-                    private_repo_access, active, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    private_repo_access, can_manage_docs, can_approve_doc_requests,
+                    can_manage_tasks, password_hash, active, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 users,
+            )
+        else:
+            conn.execute(
+                "UPDATE users_rbac SET password_hash = ? WHERE password_hash = ''",
+                (demo_pwd_hash,),
+            )
+            conn.execute(
+                """
+                UPDATE users_rbac
+                SET can_manage_docs = 1, can_approve_doc_requests = 1, can_manage_tasks = 1
+                WHERE role = 'owner'
+                """
             )
 
         conn_count = conn.execute("SELECT COUNT(*) AS c FROM api_connectors").fetchone()["c"]

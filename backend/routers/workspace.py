@@ -9,7 +9,14 @@ from backend.auth import (
     get_actor,
     resolve_tenant_from_request,
 )
-from backend.db import SESSION_STORE, get_commune_name, get_conn, get_db_path, log_audit
+from backend.db import (
+    SESSION_STORE,
+    get_commune_name,
+    get_conn,
+    get_db_path,
+    log_audit,
+    serialize_rbac_user,
+)
 from backend.schemas import (
     AuditRequest,
     ChatRequest,
@@ -64,17 +71,12 @@ def get_workspace_bootstrap(
             ).fetchall()
         ]
         demo_accounts = [
-            {
-                "email": r["email"],
-                "full_name": r["full_name"],
-                "position": r["position"],
-                "role": r["role"],
-                "department_id": r["department_id"],
-                "private_repo_access": bool(r["private_repo_access"]),
-            }
+            serialize_rbac_user(r)
             for r in conn.execute(
                 """
-                SELECT email, full_name, position, role, department_id, private_repo_access
+                SELECT id, email, full_name, position, role, department_id,
+                       private_repo_access, can_manage_docs, can_approve_doc_requests,
+                       can_manage_tasks, active, created_at
                 FROM users_rbac
                 WHERE active = 1
                 ORDER BY CASE WHEN role = 'owner' THEN 0 ELSE 1 END, id ASC

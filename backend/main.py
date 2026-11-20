@@ -7,6 +7,7 @@ from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.db import init_db
+from backend.routers.auth_router import router as auth_router
 from backend.routers.docs_and_files import router as docs_and_files_router
 from backend.routers.ops_and_admin import router as ops_and_admin_router
 from backend.routers.workspace import router as workspace_router
@@ -58,6 +59,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    application.include_router(auth_router)
     application.include_router(workspace_router)
     application.include_router(docs_and_files_router)
     application.include_router(ops_and_admin_router)

@@ -10,6 +10,7 @@ from backend.auth import (
     ActorContext,
     enforce_dept_scope,
     get_actor,
+    require_doc_approver_actor,
     require_owner_actor,
 )
 from backend.db import (
@@ -77,10 +78,10 @@ def create_official_document(
     )
 
     if req.tier in {"trung_uong", "dia_phuong"} or target_dept == "ALL":
-        if actor.role != "owner":
+        if not actor.can_manage_docs:
             raise HTTPException(
                 status_code=403,
-                detail="Chỉ Chủ sở hữu mới được bổ sung trực tiếp văn bản Trung ương/Địa phương/Toàn UBND; cán bộ chuyên môn vui lòng gửi Đề nghị cập nhật văn bản.",
+                detail="Tài khoản chưa được phân quyền Quản lý Kho văn bản chính thức; cán bộ chuyên môn vui lòng gửi Đề nghị cập nhật văn bản.",
             )
     else:
         enforce_dept_scope(actor, target_dept)
@@ -139,7 +140,7 @@ def list_doc_update_requests(
     department_id: str | None = Query(default=None),
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
-    if actor.role != "owner":
+    if not actor.can_approve_doc_requests:
         if department_id and department_id.upper() != actor.department_id:
             raise HTTPException(
                 status_code=403,
@@ -215,7 +216,7 @@ def create_doc_update_request(
 def review_doc_update_request(
     request_id: int,
     req: DocUpdateReviewRequest,
-    actor: ActorContext = Depends(require_owner_actor),
+    actor: ActorContext = Depends(require_doc_approver_actor),
 ) -> dict[str, Any]:
     now = utc_now_iso()
     inserted_doc: dict[str, Any] | None = None

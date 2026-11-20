@@ -92,6 +92,12 @@ class TaskPatchRequest(BaseModel):
     remind: bool = False
 
 
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=200)
+    password: str = Field(..., min_length=1, max_length=200)
+    tenant_slug: str = Field(default="default", max_length=120)
+
+
 class UserCreateRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=200)
     full_name: str = Field(..., min_length=2, max_length=200)
@@ -99,10 +105,20 @@ class UserCreateRequest(BaseModel):
     role: Literal["owner", "officer"] = "officer"
     department_id: DepartmentId = "VP"
     private_repo_access: bool = True
+    can_manage_docs: bool = False
+    can_approve_doc_requests: bool = False
+    can_manage_tasks: bool = True
+    password: str = Field(default="", max_length=200)
 
 
 class UserPatchRequest(BaseModel):
-    private_repo_access: bool
+    private_repo_access: bool | None = None
+    can_manage_docs: bool | None = None
+    can_approve_doc_requests: bool | None = None
+    can_manage_tasks: bool | None = None
+    role: Literal["owner", "officer"] | None = None
+    active: bool | None = None
+    new_password: str | None = Field(default=None, max_length=200)
 
 
 class InstructionUpdateRequest(BaseModel):
