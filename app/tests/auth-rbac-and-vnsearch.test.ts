@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 import {
   canApproveDocRequests,
@@ -80,4 +85,33 @@ test("parseServerCookies, auth token session helpers, and granular RBAC helpers 
     canManageDepartmentTasks({ role: "owner", can_manage_tasks: false }),
     true,
   );
+});
+
+test("DirectDocumentViewerDialog exists and is wired into M01, M04, and M05 with safe URL & blob cleanup", () => {
+  const viewerPath = path.join(
+    APP_DIR,
+    "app/components/workspace/document-viewer-dialog.tsx",
+  );
+  assert.ok(fs.existsSync(viewerPath), "document-viewer-dialog.tsx must exist");
+  const viewerSrc = fs.readFileSync(viewerPath, "utf-8");
+  assert.match(viewerSrc, /createObjectURL/);
+  assert.match(viewerSrc, /revokeObjectURL/);
+  assert.match(viewerSrc, /isSafeHttpUrl/);
+  assert.match(viewerSrc, /<iframe\b/);
+
+  for (const routeFile of [
+    "m01-assistant.tsx",
+    "m04-official-docs.tsx",
+    "m05-doc-session.tsx",
+  ]) {
+    const src = fs.readFileSync(
+      path.join(APP_DIR, "app/routes", routeFile),
+      "utf-8",
+    );
+    assert.match(
+      src,
+      /DirectDocumentViewerDialog/,
+      `${routeFile} must mount DirectDocumentViewerDialog`,
+    );
+  }
 });

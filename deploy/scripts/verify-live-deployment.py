@@ -25,6 +25,7 @@ def _request_with_retry(
     *,
     method: str = "GET",
     headers: Mapping[str, str] | None = None,
+    data: bytes | None = None,
     timeout_sec: float = 20.0,
     max_attempts: int = 4,
     retry_delay_sec: float = 2.0,
@@ -40,7 +41,9 @@ def _request_with_retry(
     last_err: Exception | None = None
 
     for attempt in range(1, attempts + 1):
-        req = urllib.request.Request(url, method=method, headers=req_headers)
+        req = urllib.request.Request(
+            url, data=data, method=method, headers=req_headers
+        )
         try:
             with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
                 status = int(resp.status)
@@ -76,6 +79,7 @@ def verify_deployment(
     frontend_url: str,
     *,
     actor_email: str = "tsh.co@tshorg.vn",
+    demo_password: str = "Ubnd@2026",
     tenant_slug: str = "default",
     timeout_sec: float = 20.0,
     max_attempts: int = 4,
@@ -103,13 +107,41 @@ def verify_deployment(
     if health_json.get("status") != "ok" or health_json.get("service") != "ubnd-ai-backend":
         raise VerificationError(f"Unexpected backend /api/health payload: {health_json}")
 
-    # 2. Backend seeded M04 legal documents (Zero-Trust RBAC authenticated)
+    # 2. Backend /api/auth/login (PBKDF2 + HMAC session token)
+    login_payload = json.dumps(
+        {
+            "email": actor_email,
+            "password": demo_password,
+            "tenant_slug": tenant_slug,
+        }
+    ).encode("utf-8")
+    status, _, login_body = _request_with_retry(
+        f"{be}/api/auth/login",
+        method="POST",
+        headers={"Content-Type": "application/json"},
+        data=login_payload,
+        **common_opts,
+    )
+    if status != 200:
+        raise VerificationError(f"Backend /api/auth/login returned HTTP {status}")
+    try:
+        login_json = json.loads(login_body)
+    except json.JSONDecodeError as exc:
+        raise VerificationError("Backend /api/auth/login returned invalid JSON") from exc
+    auth_token = str(login_json.get("token") or "").strip()
+    if not auth_token:
+        raise VerificationError("Backend /api/auth/login did not return a session token")
+
+    auth_headers = {
+        "Authorization": f"Bearer {auth_token}",
+        "X-Actor-Email": actor_email,
+        "X-Tenant-Slug": tenant_slug,
+    }
+
+    # 3. Backend seeded M04 legal documents (Bearer token authenticated)
     status, _, docs_body = _request_with_retry(
         f"{be}/api/m04/documents?department_id=VP",
-        headers={
-            "X-Actor-Email": actor_email,
-            "X-Tenant-Slug": tenant_slug,
-        },
+        headers=auth_headers,
         **common_opts,
     )
     if status != 200:
@@ -123,6 +155,18 @@ def verify_deployment(
         raise VerificationError(
             f"Expected >= 8 seeded VP documents from backend, got: {type(docs).__name__}"
         )
+
+    # 4. Backend unaccented Vietnamese search
+    status, _, vn_body = _request_with_retry(
+        f"{be}/api/m04/documents?department_id=VP&q=nghi+dinh+30",
+        headers=auth_headers,
+        **common_opts,
+    )
+    if status != 200:
+        raise VerificationError(f"Backend unaccented search returned HTTP {status}")
+    vn_docs = json.loads(vn_body).get("documents")
+    if not isinstance(vn_docs, list) or len(vn_docs) < 1:
+        raise VerificationError("Expected >= 1 document for unaccented query 'nghi dinh 30'")
 
     # 3. Backend CORS preflight for Frontend origin
     status, cors_headers, _ = _request_with_retry(
@@ -174,8 +218,10 @@ def verify_deployment(
         "backend_url": be,
         "frontend_url": fe,
         "backend_health": "PASS",
+        "backend_auth_login": "PASS",
         "backend_m04_docs": "PASS",
         "backend_m04_doc_count": len(docs),
+        "backend_unaccented_search": "PASS",
         "backend_cors": "PASS",
         "frontend_ssr_civic_ui": "PASS",
         "frontend_hello_roundtrip": "PASS",

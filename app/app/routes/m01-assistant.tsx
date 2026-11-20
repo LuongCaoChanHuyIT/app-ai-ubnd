@@ -9,6 +9,7 @@ import {
   ArrowUp,
   BookOpen,
   CheckSquare,
+  Eye,
   FileText,
   Paperclip,
   Plus,
@@ -27,7 +28,9 @@ import {
   wipeSessionState,
   type AssistantMode,
   type ChatTurnResponse,
+  type CitationItem,
   type Department,
+  type OfficialDoc,
   type SessionFileItem,
   type SessionMessageItem,
   type SessionState,
@@ -45,6 +48,10 @@ import {
   setSavedAssistantMode,
 } from "~/lib/session";
 import { CivicCrest } from "~/components/workspace/civic-crest";
+import {
+  DirectDocumentViewerDialog,
+  type DocumentViewerTarget,
+} from "~/components/workspace/document-viewer-dialog";
 import { ModuleHeader } from "~/components/workspace/module-surface";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
@@ -114,6 +121,9 @@ export default function Module01AssistantRoute({
     tone: "info" | "error";
     text: string;
   } | null>(null);
+  const [viewerTarget, setViewerTarget] = useState<DocumentViewerTarget | null>(
+    null,
+  );
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -252,6 +262,32 @@ export default function Module01AssistantRoute({
       });
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleOpenCitation(cit: CitationItem) {
+    try {
+      if (cit.id) {
+        const doc = await apiRequest<OfficialDoc>(
+          `/api/m04/documents/${encodeURIComponent(String(cit.id))}`,
+        );
+        setViewerTarget({ kind: "official", doc });
+        return;
+      }
+      const res = await apiRequest<{ documents: OfficialDoc[] }>(
+        `/api/m04/documents?department_id=${encodeURIComponent(deptId)}&q=${encodeURIComponent(cit.doc_number)}`,
+      );
+      if (res.documents[0]) {
+        setViewerTarget({ kind: "official", doc: res.documents[0] });
+        return;
+      }
+      navigate(
+        `/nguon-van-ban?dept=${deptId}&q=${encodeURIComponent(cit.doc_number)}`,
+      );
+    } catch {
+      navigate(
+        `/nguon-van-ban?dept=${deptId}&q=${encodeURIComponent(cit.doc_number)}`,
+      );
     }
   }
 
@@ -414,14 +450,30 @@ export default function Module01AssistantRoute({
                   Tệp trong phiên ({files.length}):
                 </span>
                 {files.map((f) => (
-                  <Badge
+                  <button
                     key={f.file_id}
-                    variant="outline"
-                    className="bg-white text-xs text-slate-700 border-[#1B4D89]/25 gap-1"
+                    type="button"
+                    onClick={() =>
+                      setViewerTarget({
+                        kind: "session",
+                        sessionId:
+                          sessionId ||
+                          getOrInitSessionId(
+                            deptId,
+                            activeActorEmail,
+                            activeTenantSlug,
+                          ),
+                        departmentId: deptId,
+                        file: f,
+                      })
+                    }
+                    title={`Xem trực tiếp tệp ${f.filename}`}
+                    className="inline-flex items-center rounded-md border border-[#1B4D89]/25 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-[#EEF4FB] hover:text-[#1B4D89] gap-1 transition-colors"
                   >
                     <FileText aria-hidden="true" className="h-3 w-3 text-[#1B4D89]" />
-                    {f.filename}
-                  </Badge>
+                    <span>{f.filename}</span>
+                    <Eye aria-hidden="true" className="h-3 w-3 text-[#1B4D89]/80" />
+                  </button>
                 ))}
                 <Link
                   to={`/xu-ly-tai-lieu?dept=${deptId}`}
@@ -523,14 +575,18 @@ export default function Module01AssistantRoute({
                               Nguồn đối chiếu:
                             </span>
                             {msg.citations.map((cit) => (
-                              <Link
+                              <button
                                 key={cit.doc_number}
-                                to={`/nguon-van-ban?dept=${deptId}&q=${encodeURIComponent(cit.doc_number)}`}
-                                viewTransition
-                                className="inline-flex items-center rounded-md border border-[#1B4D89]/25 bg-white px-2 py-0.5 text-[11px] font-medium text-[#1B4D89] hover:bg-[#EEF4FB]"
+                                type="button"
+                                onClick={() => void handleOpenCitation(cit)}
+                                title="Bấm để xem trực tiếp toàn văn và nguồn gốc văn bản"
+                                className="inline-flex items-center gap-1 rounded-md border border-[#1B4D89]/25 bg-white px-2 py-0.5 text-[11px] font-medium text-[#1B4D89] hover:bg-[#EEF4FB] transition-colors text-left"
                               >
-                                {cit.doc_number} · {cit.title}
-                              </Link>
+                                <Eye aria-hidden="true" className="h-3 w-3 shrink-0" />
+                                <span>
+                                  {cit.doc_number} · {cit.title}
+                                </span>
+                              </button>
                             ))}
                           </div>
                         )}
@@ -599,6 +655,12 @@ export default function Module01AssistantRoute({
           </p>
         </div>
       </Card>
+
+      <DirectDocumentViewerDialog
+        open={Boolean(viewerTarget)}
+        onOpenChange={(open) => !open && setViewerTarget(null)}
+        target={viewerTarget}
+      />
     </div>
   );
 }

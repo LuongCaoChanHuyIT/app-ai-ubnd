@@ -46,6 +46,33 @@ class LiveVerifyTests(unittest.TestCase):
                 self.send_response(404)
                 self.end_headers()
 
+            def do_POST(self) -> None:
+                if self.path == "/api/auth/login":
+                    content_len = int(self.headers.get("Content-Length", "0"))
+                    raw = self.rfile.read(content_len).decode("utf-8")
+                    body = json.loads(raw or "{}")
+                    if body.get("email") == "tsh.co@tshorg.vn" and body.get("password"):
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        self.wfile.write(
+                            json.dumps(
+                                {
+                                    "token": "mock.hmac.tok",
+                                    "tenant_slug": "default",
+                                    "commune_name": "UBND Phường Trung Tâm",
+                                    "user": {"email": "tsh.co@tshorg.vn", "role": "owner"},
+                                }
+                            ).encode("utf-8")
+                        )
+                        return
+                    self.send_response(401)
+                    self.end_headers()
+                    self.wfile.write(b'{"detail":"Invalid credentials"}')
+                    return
+                self.send_response(404)
+                self.end_headers()
+
             def do_GET(self) -> None:
                 if self.path == "/api/health":
                     state["health_calls"] += 1
@@ -62,7 +89,10 @@ class LiveVerifyTests(unittest.TestCase):
                     )
                     return
                 if self.path.startswith("/api/m04/documents"):
-                    if not self.headers.get("X-Actor-Email"):
+                    if not (
+                        self.headers.get("Authorization")
+                        or self.headers.get("X-Actor-Email")
+                    ):
                         self.send_response(401)
                         self.end_headers()
                         self.wfile.write(b'{"detail":"Unauthenticated"}')
@@ -70,7 +100,10 @@ class LiveVerifyTests(unittest.TestCase):
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
-                    docs = [{"id": i, "doc_number": f"{i}/NĐ-CP"} for i in range(10)]
+                    docs = [
+                        {"id": i, "doc_number": "30/2020/NĐ-CP" if i == 0 else f"{i}/NĐ-CP"}
+                        for i in range(10)
+                    ]
                     self.wfile.write(json.dumps({"documents": docs}).encode("utf-8"))
                     return
                 self.send_response(404)
@@ -120,7 +153,9 @@ class LiveVerifyTests(unittest.TestCase):
             )
             self.assertGreaterEqual(state["health_calls"], 2)
             self.assertEqual(report["backend_health"], "PASS")
+            self.assertEqual(report["backend_auth_login"], "PASS")
             self.assertEqual(report["backend_m04_docs"], "PASS")
+            self.assertEqual(report["backend_unaccented_search"], "PASS")
             self.assertEqual(report["backend_cors"], "PASS")
             self.assertEqual(report["frontend_ssr_civic_ui"], "PASS")
             self.assertEqual(report["frontend_hello_roundtrip"], "PASS")
@@ -141,6 +176,15 @@ class LiveVerifyTests(unittest.TestCase):
             def do_OPTIONS(self) -> None:
                 self.send_response(200)
                 self.end_headers()
+
+            def do_POST(self) -> None:
+                content_len = int(self.headers.get("Content-Length", "0"))
+                if content_len:
+                    self.rfile.read(content_len)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"token":"mock.tok","user":{"email":"tsh.co@tshorg.vn"}}')
 
             def do_GET(self) -> None:
                 self.send_response(200)
@@ -192,6 +236,15 @@ class LiveVerifyTests(unittest.TestCase):
                 self.send_response(200)
                 self.send_header("Access-Control-Allow-Origin", fe_origin_holder["url"])
                 self.end_headers()
+
+            def do_POST(self) -> None:
+                content_len = int(self.headers.get("Content-Length", "0"))
+                if content_len:
+                    self.rfile.read(content_len)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"token":"mock.tok","user":{"email":"tsh.co@tshorg.vn"}}')
 
             def do_GET(self) -> None:
                 self.send_response(200)
