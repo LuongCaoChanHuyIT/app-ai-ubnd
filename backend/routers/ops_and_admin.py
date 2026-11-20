@@ -25,12 +25,20 @@ from backend.db import (
 )
 from backend.schemas import (
     CloneTenantRequest,
+    ConnectorProbeRequest,
     ConnectorUpdateRequest,
     InstructionUpdateRequest,
     TaskCreateRequest,
     TaskPatchRequest,
     UserCreateRequest,
     UserPatchRequest,
+)
+from backend.services.llm_gateway import (
+    GEMINI_MODEL_PRESETS,
+    is_gemini_provider,
+    normalize_gemini_model,
+    probe_llm_connector,
+    scrub_secrets,
 )
 
 router = APIRouter(prefix="/api", tags=["ops-and-admin-m06-m07"])
@@ -523,7 +531,7 @@ def list_api_connectors(
         r["api_key_masked"] = mask_secret(raw_key)
         r["active"] = bool(r["active"])
         sanitized.append(r)
-    return {"connectors": sanitized}
+    return {"connectors": sanitized, "supported_models": GEMINI_MODEL_PRESETS}
 
 
 @router.put("/m07/api-connectors/{connector_id}")
@@ -544,6 +552,13 @@ def update_api_connector(
             if req.api_key is not None and req.api_key.strip() != ""
             else existing["api_key"]
         )
+        provider_val = req.provider.strip()
+        base_url_val = req.base_url.strip()
+        model_val = (
+            normalize_gemini_model(req.model_name)
+            if is_gemini_provider(provider_val, base_url_val, new_key)
+            else req.model_name.strip()
+        )
         conn.execute(
             """
             UPDATE api_connectors
@@ -552,9 +567,9 @@ def update_api_connector(
             """,
             (
                 req.name.strip(),
-                req.provider.strip(),
-                req.base_url.strip(),
-                req.model_name.strip(),
+                provider_val,
+                base_url_val,
+                model_val,
                 new_key,
                 1 if req.active else 0,
                 utc_now_iso(),
@@ -578,10 +593,57 @@ def update_api_connector(
         department_id="VP",
         module_code="M07",
         action="UPDATE_API_CONNECTOR",
-        detail=f"Cập nhật cổng API '{updated['name']}' (active={updated['active']})",
+        detail=f"Cập nhật cổng API '{updated['name']}' (provider={updated['provider']}, model={updated['model_name']}, active={updated['active']})",
         db_path=actor.db_path,
     )
     return updated
+
+
+@router.post("/m07/api-connectors/{connector_id}/test")
+def test_api_connector(
+    connector_id: int,
+    req: ConnectorProbeRequest,
+    actor: ActorContext = Depends(require_owner_actor),
+) -> dict[str, Any]:
+    with get_conn(actor.db_path) as conn:
+        existing = conn.execute(
+            "SELECT * FROM api_connectors WHERE id = ?", (connector_id,)
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Không tìm thấy cổng API.")
+
+    effective_provider = (req.provider or existing["provider"] or "google-gemini").strip()
+    effective_base_url = (
+        req.base_url or existing["base_url"] or "https://generativelanguage.googleapis.com"
+    ).strip()
+    effective_model = (req.model_name or existing["model_name"] or "gemini-4-hydrogen").strip()
+    effective_key = (
+        (req.api_key or "").strip()
+        or (existing["api_key"] or "").strip()
+        or os.getenv("GEMINI_API_KEY", "").strip()
+        or os.getenv("GOOGLE_API_KEY", "").strip()
+    )
+
+    probe_result = probe_llm_connector(
+        provider=effective_provider,
+        base_url=effective_base_url,
+        model_name=effective_model,
+        api_key=effective_key,
+    )
+
+    safe_audit_detail = scrub_secrets(
+        f"Kiểm tra kết nối AI (provider={probe_result['provider']}, model={probe_result['resolved_model']}, ok={probe_result['ok']})",
+        effective_key,
+    )
+    log_audit(
+        actor_email=actor.email,
+        department_id="VP",
+        module_code="M07",
+        action="TEST_API_CONNECTOR",
+        detail=safe_audit_detail,
+        db_path=actor.db_path,
+    )
+    return probe_result
 
 
 @router.get("/m07/audit-logs")

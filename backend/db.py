@@ -1238,14 +1238,45 @@ def init_db(
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    "Cổng LLM Nội bộ / OpenAI-Compatible",
-                    "openai-compatible",
-                    "https://api.openai.com/v1",
-                    "gpt-4o-mini",
+                    "Google Gemini 4 (Interactions API v1)",
+                    "google-gemini",
+                    "https://generativelanguage.googleapis.com",
+                    "gemini-4-hydrogen",
                     "",
                     0,
                     now,
                 ),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE api_connectors
+                SET name = ?, provider = ?, base_url = ?, model_name = ?, updated_at = ?
+                WHERE provider = 'openai-compatible'
+                  AND model_name = 'gpt-4o-mini'
+                  AND (api_key IS NULL OR api_key = '')
+                  AND active = 0
+                """,
+                (
+                    "Google Gemini 4 (Interactions API v1)",
+                    "google-gemini",
+                    "https://generativelanguage.googleapis.com",
+                    "gemini-4-hydrogen",
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE api_connectors
+                SET model_name = 'gemini-4-hydrogen', updated_at = ?
+                WHERE provider IN ('google-gemini', 'gemini', 'google')
+                  AND (
+                    lower(model_name) LIKE 'gemini-2.5%'
+                    OR lower(model_name) LIKE 'gemini-2.0%'
+                    OR lower(model_name) LIKE 'gemini-1.5%'
+                  )
+                """,
+                (now,),
             )
 
         conn.commit()

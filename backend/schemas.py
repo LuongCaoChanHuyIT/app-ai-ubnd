@@ -166,11 +166,22 @@ class InstructionUpdateRequest(BaseModel):
 
 class ConnectorUpdateRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=200)
-    provider: str = Field(default="openai-compatible", max_length=64)
-    base_url: str = Field(..., min_length=8, max_length=500)
+    provider: str = Field(default="google-gemini", max_length=64)
+    base_url: str = Field(
+        default="https://generativelanguage.googleapis.com",
+        min_length=8,
+        max_length=500,
+    )
     model_name: str = Field(..., min_length=2, max_length=120)
     api_key: str | None = Field(default=None, max_length=500)
     active: bool = False
+
+
+class ConnectorProbeRequest(BaseModel):
+    provider: str | None = Field(default=None, max_length=64)
+    base_url: str | None = Field(default=None, max_length=500)
+    model_name: str | None = Field(default=None, max_length=120)
+    api_key: str | None = Field(default=None, max_length=500)
 
 
 class CloneTenantRequest(BaseModel):
