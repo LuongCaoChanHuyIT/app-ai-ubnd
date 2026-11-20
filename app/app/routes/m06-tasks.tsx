@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useState } from "react";
 import {
   useOutletContext,
   useRevalidator,
@@ -238,10 +238,11 @@ export default function Module06TasksRoute({ loaderData }: Route.ComponentProps)
 
   const { kpis, tasks } = loaderData.overview;
   const activeFilter = isOwner ? loaderData.filterDept : deptId;
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const filteredTasks = tasks.filter((t) =>
     matchesVietnameseQuery(
       `${t.title} ${t.description} ${t.assignee} ${t.ref_doc_number} ${t.department_id}`,
-      searchQuery,
+      deferredSearchQuery,
     ),
   );
 

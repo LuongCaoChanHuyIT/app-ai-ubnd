@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useState } from "react";
 import {
   Link,
   useOutletContext,
@@ -193,6 +193,8 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
   const [newManageTasks, setNewManageTasks] = useState(true);
   const [userSearch, setUserSearch] = useState("");
   const [logSearch, setLogSearch] = useState("");
+  const deferredUserSearch = useDeferredValue(userSearch);
+  const deferredLogSearch = useDeferredValue(logSearch);
   const [pwdDialogUser, setPwdDialogUser] = useState<RbacUser | null>(null);
   const [resetPasswordVal, setResetPasswordVal] = useState("");
 
@@ -210,10 +212,16 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
     if (d) setInstText(d.instruction ?? "");
   }, [instDeptId, loaderData.departments]);
 
+  function normalizeConnectorProvider(raw: string | undefined): string {
+    const p = (raw ?? "").trim().toLowerCase();
+    if (p === "openai" || p === "openai-compatible") return "openai-compatible";
+    return "google-gemini";
+  }
+
   // API Connector state
   const firstConnector = loaderData.connectors[0];
   const [connProvider, setConnProvider] = useState(
-    firstConnector?.provider ?? "google-gemini",
+    normalizeConnectorProvider(firstConnector?.provider),
   );
   const [connName, setConnName] = useState(
     firstConnector?.name ?? "Google Gemini 4 (Interactions API v1)",
@@ -232,14 +240,16 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
   );
 
   useEffect(() => {
+    setConnKey("");
+    setProbeResult(null);
     if (firstConnector) {
-      setConnProvider(firstConnector.provider || "google-gemini");
+      setConnProvider(normalizeConnectorProvider(firstConnector.provider));
       setConnName(firstConnector.name);
       setConnUrl(firstConnector.base_url);
       setConnModel(firstConnector.model_name);
       setConnActive(firstConnector.active);
     }
-  }, [firstConnector]);
+  }, [firstConnector, activeTenantSlug]);
 
   // Clone Tenant state
   const [communeName, setCommuneName] = useState("UBND Phường Hòa Xuân");
@@ -825,7 +835,7 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
                       .filter((u) =>
                         matchesVietnameseQuery(
                           `${u.email} ${u.full_name} ${u.position} ${u.department_id}`,
-                          userSearch,
+                          deferredUserSearch,
                         ),
                       )
                       .map((u) => {
@@ -1417,11 +1427,11 @@ export default function Module07AdminRoute({ loaderData }: Route.ComponentProps)
                       .filter((log) =>
                         matchesVietnameseQuery(
                           `${log.actor_email} ${log.module_code} ${log.department_id} ${log.action} ${log.detail}`,
-                          logSearch,
+                          deferredLogSearch,
                         ),
                       )
                       .map((log) => (
-                      <TableRow key={log.id} className="text-xs">
+                      <TableRow key={log.id} className="text-xs cv-auto">
                         <TableCell className="text-slate-600 font-mono text-[11px] whitespace-nowrap align-top tabular-nums">
                           {log.created_at.slice(0, 19).replace("T", " ")}
                         </TableCell>

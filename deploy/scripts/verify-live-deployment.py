@@ -156,7 +156,25 @@ def verify_deployment(
             f"Expected >= 8 seeded VP documents from backend, got: {type(docs).__name__}"
         )
 
-    # 4. Backend unaccented Vietnamese search
+    # 4. Backend M07 Gemini 4 default connector verification (Owner authenticated)
+    status, _, conn_body = _request_with_retry(
+        f"{be}/api/m07/api-connectors",
+        headers=auth_headers,
+        **common_opts,
+    )
+    if status != 200:
+        raise VerificationError(f"Backend M07 api-connectors returned HTTP {status}")
+    conn_json = json.loads(conn_body)
+    supported_models = conn_json.get("supported_models")
+    if not isinstance(supported_models, list) or not any(
+        isinstance(m, dict) and m.get("id") == "gemini-4-hydrogen"
+        for m in supported_models
+    ):
+        raise VerificationError(
+            "Backend M07 api-connectors missing Gemini 4 supported_models metadata"
+        )
+
+    # 5. Backend unaccented Vietnamese search
     status, _, vn_body = _request_with_retry(
         f"{be}/api/m04/documents?department_id=VP&q=nghi+dinh+30",
         headers=auth_headers,
@@ -214,6 +232,17 @@ def verify_deployment(
     if proxy_json.get("status") != "ok":
         raise VerificationError(f"Unexpected frontend /api/health payload: {proxy_json}")
 
+    # 7. Frontend SSR authenticated workspace markers (with valid Bearer cookie)
+    status, _, authed_html = _request_with_retry(
+        f"{fe}/?dept=VP",
+        headers={"Cookie": f"ubnd_auth_token={auth_token}; ubnd_tenant_slug={tenant_slug}"},
+        **common_opts,
+    )
+    if status != 200 or 'id="main-workspace"' not in authed_html:
+        raise VerificationError(
+            f"Authenticated Frontend /?dept=VP check failed (status={status})"
+        )
+
     return {
         "backend_url": be,
         "frontend_url": fe,
@@ -221,9 +250,11 @@ def verify_deployment(
         "backend_auth_login": "PASS",
         "backend_m04_docs": "PASS",
         "backend_m04_doc_count": len(docs),
+        "backend_gemini4_gateway": "PASS",
         "backend_unaccented_search": "PASS",
         "backend_cors": "PASS",
         "frontend_ssr_civic_ui": "PASS",
+        "frontend_authenticated_ssr": "PASS",
         "frontend_hello_roundtrip": "PASS",
         "frontend_api_proxy": "PASS",
     }

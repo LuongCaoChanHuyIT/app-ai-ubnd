@@ -1,4 +1,4 @@
-import { redirect } from "react-router";
+import { redirect, type ShouldRevalidateFunctionArgs } from "react-router";
 import type { Route } from "./+types/workspace-layout";
 import {
   ApiError,
@@ -57,6 +57,26 @@ const FALLBACK_DEPARTMENTS: Department[] = [
   },
 ];
 
+export function shouldRevalidate({
+  currentUrl,
+  nextUrl,
+  formMethod,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs): boolean {
+  if (formMethod) return defaultShouldRevalidate;
+  // Explicit revalidator.revalidate() has identical href -> must revalidate (e.g., switchTenant)
+  if (currentUrl.href === nextUrl.href) return true;
+  // Same pathname + same ?dept= means pure in-page tab/search/filter param update -> skip layout roundtrip
+  if (
+    currentUrl.pathname === nextUrl.pathname &&
+    (currentUrl.searchParams.get("dept") ?? "VP") ===
+      (nextUrl.searchParams.get("dept") ?? "VP")
+  ) {
+    return false;
+  }
+  return defaultShouldRevalidate;
+}
+
 export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const nextTarget = `${url.pathname}${url.search}`;
@@ -75,19 +95,28 @@ export async function loader({ request }: Route.LoaderArgs) {
   const baseUrl = resolveServerApiBase();
   const authHeaders = extractServerAuthHeaders(request);
 
-  let verifiedUser: RbacUser | null = null;
-  let meStatus = 0;
-  try {
-    const meRes = await apiRequest<{
+  // Parallelize /api/auth/me and /api/bootstrap to eliminate sequential SSR waterfall
+  const [meSettled, bootSettled] = await Promise.allSettled([
+    apiRequest<{
       user: RbacUser;
       tenant_slug: string;
       commune_name: string;
     }>("/api/auth/me", {
       baseUrl,
       headers: authHeaders,
-    });
-    verifiedUser = meRes.user;
-  } catch (err) {
+    }),
+    apiRequest<BootstrapPayload>("/api/bootstrap", {
+      baseUrl,
+      headers: authHeaders,
+    }),
+  ]);
+
+  let verifiedUser: RbacUser | null = null;
+  let meStatus = 0;
+  if (meSettled.status === "fulfilled") {
+    verifiedUser = meSettled.value.user;
+  } else {
+    const err = meSettled.reason;
     meStatus = err instanceof ApiError ? err.status : 502;
   }
 
@@ -107,15 +136,8 @@ export async function loader({ request }: Route.LoaderArgs) {
     return redirect(loginRedirectUrl, { headers: clearHeaders });
   }
 
-  let bootstrap: BootstrapPayload | null = null;
-  try {
-    bootstrap = await apiRequest<BootstrapPayload>("/api/bootstrap", {
-      baseUrl,
-      headers: authHeaders,
-    });
-  } catch {
-    bootstrap = null;
-  }
+  const bootstrap: BootstrapPayload | null =
+    bootSettled.status === "fulfilled" ? bootSettled.value : null;
 
   const bootstrapUsers: RbacUser[] = bootstrap?.demo_accounts?.length
     ? bootstrap.demo_accounts.map((acc, idx) => ({

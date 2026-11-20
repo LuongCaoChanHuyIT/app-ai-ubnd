@@ -106,6 +106,19 @@ class LiveVerifyTests(unittest.TestCase):
                     ]
                     self.wfile.write(json.dumps({"documents": docs}).encode("utf-8"))
                     return
+                if self.path == "/api/m07/api-connectors":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(
+                        json.dumps(
+                            {
+                                "connectors": [{"id": 1, "provider": "google-gemini"}],
+                                "supported_models": [{"id": "gemini-4-hydrogen"}],
+                            }
+                        ).encode("utf-8")
+                    )
+                    return
                 self.send_response(404)
                 self.end_headers()
 
@@ -114,14 +127,14 @@ class LiveVerifyTests(unittest.TestCase):
                 return
 
             def do_GET(self) -> None:
-                if self.path == "/":
+                if self.path in ("/", "/?dept=VP"):
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.end_headers()
                     html = (
                         '<meta name="theme-color" content="#0C1E35" />'
                         '<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro" />'
-                        "<p>Trợ lý AI Hành chính</p>"
+                        '<main id="main-workspace"><p>Trợ lý AI Hành chính</p></main>'
                     )
                     self.wfile.write(html.encode("utf-8"))
                     return
@@ -194,6 +207,15 @@ class LiveVerifyTests(unittest.TestCase):
                     self.wfile.write(
                         json.dumps({"status": "ok", "service": "ubnd-ai-backend"}).encode("utf-8")
                     )
+                elif self.path == "/api/m07/api-connectors":
+                    self.wfile.write(
+                        json.dumps(
+                            {
+                                "connectors": [{"id": 1, "provider": "google-gemini"}],
+                                "supported_models": [{"id": "gemini-4-hydrogen"}],
+                            }
+                        ).encode("utf-8")
+                    )
                 else:
                     docs = [{"id": i} for i in range(10)]
                     self.wfile.write(json.dumps({"documents": docs}).encode("utf-8"))
@@ -253,6 +275,15 @@ class LiveVerifyTests(unittest.TestCase):
                 if self.path == "/api/health":
                     self.wfile.write(
                         json.dumps({"status": "ok", "service": "ubnd-ai-backend"}).encode("utf-8")
+                    )
+                elif self.path == "/api/m07/api-connectors":
+                    self.wfile.write(
+                        json.dumps(
+                            {
+                                "connectors": [{"id": 1, "provider": "google-gemini"}],
+                                "supported_models": [{"id": "gemini-4-hydrogen"}],
+                            }
+                        ).encode("utf-8")
                     )
                 else:
                     docs = [{"id": i} for i in range(10)]

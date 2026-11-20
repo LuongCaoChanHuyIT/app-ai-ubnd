@@ -117,6 +117,9 @@ export default function Module01AssistantRoute({
   const [files, setFiles] = useState<SessionFileItem[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pendingUserMessage, setPendingUserMessage] = useState<string | null>(
+    null,
+  );
   const [uploading, setUploading] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{
     tone: "info" | "error";
@@ -127,6 +130,13 @@ export default function Module01AssistantRoute({
   );
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (messages.length > 0 || pendingUserMessage) {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [messages.length, pendingUserMessage]);
 
   function handleSelectMode(nextMode: AssistantMode) {
     setModeState(nextMode);
@@ -183,6 +193,7 @@ export default function Module01AssistantRoute({
     const activeSid =
       sessionId || getOrInitSessionId(deptId, activeActorEmail, activeTenantSlug);
     setBusy(true);
+    setPendingUserMessage(text);
     setStatusBanner(null);
     if (!customPrompt) setInput("");
 
@@ -197,10 +208,13 @@ export default function Module01AssistantRoute({
         },
       });
       startTransition(() => {
+        setPendingUserMessage(null);
         setMessages(res.session.messages);
         setFiles(res.session.files);
       });
     } catch (err) {
+      setPendingUserMessage(null);
+      if (!customPrompt) setInput(text);
       setStatusBanner({
         tone: "error",
         text: err instanceof Error ? err.message : "Không thể gửi yêu cầu tới AI",
@@ -490,7 +504,7 @@ export default function Module01AssistantRoute({
 
         {/* Conversation Body or Center Empty State */}
         <div className="px-5 sm:px-6 py-6 min-h-[300px] flex flex-col justify-center">
-          {messages.length === 0 ? (
+          {messages.length === 0 && !pendingUserMessage ? (
             <div className="mx-auto max-w-lg text-center space-y-4 py-6">
               <div className="mx-auto flex justify-center">
                 <CivicCrest className="h-12 w-12" />
@@ -606,6 +620,29 @@ export default function Module01AssistantRoute({
                   </ViewTransition>
                 );
               })}
+
+              {pendingUserMessage && (
+                <div className="space-y-3" role="status" aria-live="polite">
+                  <div className="flex flex-col items-end gap-1.5">
+                    <div className="max-w-3xl rounded-2xl bg-[#1B4D89] px-4 py-3 text-sm leading-relaxed text-white whitespace-pre-wrap opacity-95">
+                      {pendingUserMessage}
+                    </div>
+                  </div>
+                  <div className="flex flex-col items-start gap-1.5">
+                    <div className="max-w-xl rounded-2xl border border-[#E5DEC9] bg-[#FCFBF7] px-4 py-3 text-xs text-slate-700 flex items-center gap-2.5">
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex h-2 w-2 rounded-full bg-[#D97706] animate-pulse"
+                      />
+                      <span>
+                        Trợ lý AI đang đối chiếu căn cứ pháp lý và tổng hợp nội dung…
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div ref={chatEndRef} />
             </div>
           )}
         </div>

@@ -4,6 +4,7 @@ import {
   Outlet,
   useLocation,
   useNavigate,
+  useNavigation,
   useRevalidator,
   useSearchParams,
 } from "react-router";
@@ -195,10 +196,13 @@ export function WorkspaceShell({
 }: WorkspaceShellProps) {
   const location = useLocation();
   const navigate = useNavigate();
+  const navigation = useNavigation();
   const revalidator = useRevalidator();
   const [searchParams] = useSearchParams();
   const [actorEmail, setActorEmailState] = useState(resolvedActorEmail);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const isRoutePending =
+    navigation.state !== "idle" || revalidator.state !== "idle";
 
   useEffect(() => {
     const synced = ensureBrowserIdentityCookies();
@@ -326,6 +330,7 @@ export function WorkspaceShell({
       <Link
         key={item.id}
         to={buildHref(item.pathname, item.tab)}
+        prefetch="intent"
         viewTransition
         aria-current={active ? "page" : undefined}
         onClick={() => setMobileOpen(false)}
@@ -607,6 +612,12 @@ export function WorkspaceShell({
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Header */}
         <header className="sticky top-0 z-20 flex h-[68px] items-center justify-between gap-3 border-b border-slate-200/90 bg-white/95 backdrop-blur-xs px-4 lg:px-7">
+          {isRoutePending ? (
+            <div
+              aria-hidden="true"
+              className="civic-nav-progress pointer-events-none absolute inset-x-0 top-0 h-[2.5px] overflow-hidden bg-[#EEF4FB]"
+            />
+          ) : null}
           <div className="flex items-center gap-3 min-w-0">
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger asChild>
@@ -670,21 +681,33 @@ export function WorkspaceShell({
               </Button>
             )}
             <Button
+              asChild
               variant="outline"
               size="sm"
               className="hidden sm:inline-flex gap-1.5 border-slate-300 text-slate-700 hover:bg-slate-50"
-              onClick={() => navigate(buildHref("/xu-ly-tai-lieu"))}
             >
-              <Upload aria-hidden="true" className="h-3.5 w-3.5" />
-              Tải tài liệu phiên
+              <Link
+                to={buildHref("/xu-ly-tai-lieu")}
+                prefetch="intent"
+                viewTransition
+              >
+                <Upload aria-hidden="true" className="h-3.5 w-3.5" />
+                Tải tài liệu phiên
+              </Link>
             </Button>
             <Button
+              asChild
               size="sm"
               className="bg-[#1B4D89] hover:bg-[#153E70] text-white gap-1.5"
-              onClick={() => navigate(buildHref("/soan-thao-kiem-tra"))}
             >
-              <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-              Soạn & kiểm tra NĐ30
+              <Link
+                to={buildHref("/soan-thao-kiem-tra")}
+                prefetch="intent"
+                viewTransition
+              >
+                <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+                Soạn & kiểm tra NĐ30
+              </Link>
             </Button>
           </div>
         </header>
@@ -695,7 +718,16 @@ export function WorkspaceShell({
           tabIndex={-1}
           className="flex-1 p-4 lg:p-6 min-w-0 scroll-mt-20 focus:outline-none"
         >
-          <Outlet context={outletContext} />
+          <ViewTransition
+            key={location.pathname}
+            enter="fade-in"
+            exit="fade-out"
+            default="none"
+          >
+            <div className="min-w-0">
+              <Outlet context={outletContext} />
+            </div>
+          </ViewTransition>
         </main>
 
         {/* Verbatim Legal Accountability Footer */}
