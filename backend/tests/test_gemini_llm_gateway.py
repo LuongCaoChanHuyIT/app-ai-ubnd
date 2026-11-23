@@ -93,8 +93,10 @@ class GeminiLlmGatewayTask1Tests(unittest.TestCase):
         self.assertEqual(res.provider, "google-gemini")
 
     def test_m07_connector_defaults_to_google_gemini_and_probe_scrubs_api_keys(self) -> None:
+        import contextlib
+
         # Also verify legacy untouched gpt-4o-mini row upgrades on init_db
-        with sqlite3.connect(self.db_path) as conn:
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute(
                 """
                 UPDATE api_connectors

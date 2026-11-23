@@ -317,6 +317,23 @@ class LiveVerifyTests(unittest.TestCase):
             fe_srv.shutdown()
             fe_srv.server_close()
 
+    def test_ipv4_force_context_restricts_getaddrinfo_to_af_inet(self) -> None:
+        import socket
+        from unittest.mock import patch
+
+        mod = _load_verifier_module()
+        original_getaddrinfo = socket.getaddrinfo
+        fake_entries = [
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 443, 0, 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443)),
+        ]
+        with patch("socket.getaddrinfo", return_value=fake_entries):
+            with mod._force_ipv4_context():
+                filtered = socket.getaddrinfo("example.com", 443)
+                self.assertEqual(len(filtered), 1)
+                self.assertEqual(filtered[0][0], socket.AF_INET)
+        self.assertIs(socket.getaddrinfo, original_getaddrinfo)
+
 
 if __name__ == "__main__":
     unittest.main()

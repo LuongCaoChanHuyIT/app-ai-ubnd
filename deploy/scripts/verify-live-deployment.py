@@ -4,13 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import socket
 import sys
 import time
 import urllib.error
 import urllib.request
-from typing import Mapping
+from typing import Iterator, Mapping
 
 
 class VerificationError(RuntimeError):
@@ -18,6 +19,23 @@ class VerificationError(RuntimeError):
 
 
 TRANSIENT_HTTP_CODES = {502, 503, 504}
+
+
+@contextlib.contextmanager
+def _force_ipv4_context() -> Iterator[None]:
+    """Restrict DNS resolution to AF_INET to bypass broken host IPv6 routes."""
+    orig_getaddrinfo = socket.getaddrinfo
+
+    def _ipv4_getaddrinfo(*args: object, **kwargs: object):
+        results = orig_getaddrinfo(*args, **kwargs)  # type: ignore[arg-type]
+        ipv4_only = [entry for entry in results if entry[0] == socket.AF_INET]
+        return ipv4_only if ipv4_only else results
+
+    socket.getaddrinfo = _ipv4_getaddrinfo  # type: ignore[assignment]
+    try:
+        yield
+    finally:
+        socket.getaddrinfo = orig_getaddrinfo  # type: ignore[assignment]
 
 
 def _request_with_retry(
@@ -29,6 +47,7 @@ def _request_with_retry(
     timeout_sec: float = 20.0,
     max_attempts: int = 4,
     retry_delay_sec: float = 2.0,
+    force_ipv4: bool = False,
 ) -> tuple[int, dict[str, str], str]:
     req_headers = {
         "User-Agent": "ubnd-ai-live-verifier/1.0",
@@ -44,12 +63,15 @@ def _request_with_retry(
         req = urllib.request.Request(
             url, data=data, method=method, headers=req_headers
         )
+        use_ipv4 = force_ipv4 or attempt >= 2
+        ctx = _force_ipv4_context() if use_ipv4 else contextlib.nullcontext()
         try:
-            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-                status = int(resp.status)
-                resp_headers = {k.lower(): v for k, v in resp.headers.items()}
-                body = resp.read().decode("utf-8", errors="replace")
-                return status, resp_headers, body
+            with ctx:
+                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                    status = int(resp.status)
+                    resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+                    body = resp.read().decode("utf-8", errors="replace")
+                    return status, resp_headers, body
         except urllib.error.HTTPError as exc:
             try:
                 body_preview = exc.read().decode("utf-8", errors="replace")[:240]
@@ -84,6 +106,7 @@ def verify_deployment(
     timeout_sec: float = 20.0,
     max_attempts: int = 4,
     retry_delay_sec: float = 2.0,
+    force_ipv4: bool = False,
 ) -> dict[str, object]:
     be = backend_url.strip().rstrip("/")
     fe = frontend_url.strip().rstrip("/")
@@ -94,6 +117,7 @@ def verify_deployment(
         "timeout_sec": timeout_sec,
         "max_attempts": max_attempts,
         "retry_delay_sec": retry_delay_sec,
+        "force_ipv4": force_ipv4,
     }
 
     # 1. Backend /api/health
@@ -277,6 +301,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=25.0)
     parser.add_argument("--max-attempts", type=int, default=4)
     parser.add_argument("--retry-delay", type=float, default=3.0)
+    parser.add_argument(
+        "--ipv4",
+        action="store_true",
+        help="Force IPv4 (AF_INET) resolution on all HTTP checks",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -286,6 +315,7 @@ def main(argv: list[str] | None = None) -> int:
             timeout_sec=args.timeout,
             max_attempts=args.max_attempts,
             retry_delay_sec=args.retry_delay,
+            force_ipv4=args.ipv4,
         )
     except VerificationError as exc:
         print(f"[FAIL] {exc}", file=sys.stderr)

@@ -10,6 +10,7 @@ DEST_DIR="${BACKUP_ROOT}/${STAMP}"
 mkdir -p "${DEST_DIR}/tenants"
 
 python3 - "${DATA_DIR}" "${DEST_DIR}" <<'PY'
+import contextlib
 import pathlib
 import sqlite3
 import sys
@@ -19,7 +20,7 @@ dest_dir = pathlib.Path(sys.argv[2])
 
 def online_backup(src_path: pathlib.Path, dst_path: pathlib.Path) -> None:
     dst_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(src_path)) as src, sqlite3.connect(str(dst_path)) as dst:
+    with contextlib.closing(sqlite3.connect(str(src_path))) as src, contextlib.closing(sqlite3.connect(str(dst_path))) as dst:
         src.backup(dst)
 
 root_db = data_dir / "ubnd_ai.db"
