@@ -137,3 +137,16 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Enabled SQLite WAL + busy_timeout=15000; deep-copied EphemeralSessionStore snapshots; passed 16-thread multi-tenant stress
 
+
+## Wave 6 — End-to-End Cross-Module Stateful Chains & M04 kho_rieng IDOR Fix
+- **Timestamp:** `2026-11-23 10:08:20 UTC` | **Status:** **PASS** | **Total Duration:** `22.62s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `12.40s` | Ran 109 tests in 11.501s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.48s` | pass 56 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.74s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Fixed cross-department kho_rieng IDOR in GET /api/m04/update-requests and PATCH /api/m04/update-requests/{id}/review; verified full M05->M01->M02->M03->M06 and M04->M01->M07 chains
+

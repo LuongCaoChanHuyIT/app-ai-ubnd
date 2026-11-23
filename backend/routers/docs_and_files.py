@@ -444,15 +444,37 @@ def list_doc_update_requests(
         )
 
     with get_conn(actor.db_path) as conn:
-        if effective_dept:
-            rows = conn.execute(
-                "SELECT * FROM doc_update_requests WHERE department_id = ? ORDER BY id DESC",
-                (effective_dept,),
-            ).fetchall()
+        if actor.role == "owner":
+            if effective_dept:
+                rows = conn.execute(
+                    "SELECT * FROM doc_update_requests WHERE department_id = ? ORDER BY id DESC",
+                    (effective_dept,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM doc_update_requests ORDER BY id DESC"
+                ).fetchall()
         else:
-            rows = conn.execute(
-                "SELECT * FROM doc_update_requests ORDER BY id DESC"
-            ).fetchall()
+            priv_flag = 1 if actor.private_repo_access else 0
+            if effective_dept:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM doc_update_requests
+                    WHERE department_id = ?
+                      AND (tier != 'kho_rieng' OR (department_id = ? AND ? = 1))
+                    ORDER BY id DESC
+                    """,
+                    (effective_dept, actor.department_id, priv_flag),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM doc_update_requests
+                    WHERE tier != 'kho_rieng' OR (department_id = ? AND ? = 1)
+                    ORDER BY id DESC
+                    """,
+                    (actor.department_id, priv_flag),
+                ).fetchall()
     return {"requests": [dict(r) for r in rows]}
 
 
@@ -516,6 +538,13 @@ def review_doc_update_request(
         ).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="Không tìm thấy đề nghị cập nhật.")
+        if str(existing["tier"]) == "kho_rieng":
+            enforce_dept_scope(actor, str(existing["department_id"]))
+            if actor.role != "owner" and not actor.private_repo_access:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Tài khoản không được cấp quyền thao tác Kho dữ liệu riêng của phòng.",
+                )
         if existing["status"] != "cho_duyet":
             raise HTTPException(
                 status_code=409,
