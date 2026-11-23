@@ -412,3 +412,16 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Added FastAPI security-headers middleware (nosniff, SAMEORIGIN, strict-origin-when-cross-origin, Cache-Control: no-store on /api/auth & /api/m07) and preserved security headers across app/app/routes/api-proxy.ts
 
+
+## Wave 23 — Reserved 'default' Tenant Slug Collision Guard (409) & Bidirectional M06 Progress/Status Sync
+- **Timestamp:** `2026-11-23 11:26:03 UTC` | **Status:** **PASS** | **Total Duration:** `33.93s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `21.34s` | Ran 147 tests in 20.321s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.45s` | pass 62 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `8.14s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Blocked cloning reserved 'default' tenant slug (409) that duplicated keys in available_tenants, and synchronized M06 status='hoan_thanh' <-> progress=100 bidirectionally
+

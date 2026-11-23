@@ -197,8 +197,17 @@ def patch_task(
 
         progress = req.progress if req.progress is not None else existing["progress"]
         status = req.status if req.status is not None else existing["status"]
-        if progress == 100 and req.status is None:
+        if req.status == "hoan_thanh" and req.progress is None:
+            progress = 100
+        elif progress == 100 and req.status is None:
             status = "hoan_thanh"
+        elif (
+            req.progress is not None
+            and req.progress < 100
+            and req.status is None
+            and existing["status"] == "hoan_thanh"
+        ):
+            status = "dang_thuc_hien"
         reminder_count = existing["reminder_count"] + (1 if req.remind else 0)
 
         conn.execute(
@@ -728,6 +737,11 @@ def clone_commune_tenant(
     actor: ActorContext = Depends(require_owner_actor),
 ) -> dict[str, Any]:
     slug = slugify_commune(req.commune_name)
+    if slug == "default":
+        raise HTTPException(
+            status_code=409,
+            detail="Mã định danh 'default' thuộc về đơn vị gốc của hệ thống; vui lòng nhập tên xã/phường cụ thể.",
+        )
     root_db = get_db_path()
     tenants_dir = (root_db.parent / "tenants").resolve()
     tenants_dir.mkdir(parents=True, exist_ok=True)
