@@ -124,7 +124,7 @@ export default function Module06TasksRoute({ loaderData }: Route.ComponentProps)
   const [assignee, setAssignee] = useState("");
   const [dueDate, setDueDate] = useState("2026-11-28");
   const [priority, setPriority] = useState<TaskItem["priority"]>("cao");
-  const [refDoc, setRefDoc] = useState("399/2026/NĐ-CP");
+  const [refDoc, setRefDoc] = useState("61/2018/NĐ-CP");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{
     tone: "ok" | "err";
@@ -140,7 +140,7 @@ export default function Module06TasksRoute({ loaderData }: Route.ComponentProps)
     if (searchParams.get("newTask") === "1") {
       const incomingTitle = searchParams.get("title") ?? "";
       const incomingDesc = searchParams.get("desc") ?? "";
-      const incomingRef = searchParams.get("ref") ?? "399/2026/NĐ-CP";
+      const incomingRef = searchParams.get("ref") ?? "61/2018/NĐ-CP";
 
       if (incomingTitle) setTitle(incomingTitle);
       if (incomingDesc) setDescription(incomingDesc);
@@ -407,7 +407,7 @@ export default function Module06TasksRoute({ loaderData }: Route.ComponentProps)
                     id="m06-task-ref"
                     value={refDoc}
                     onChange={(e) => setRefDoc(e.target.value)}
-                    placeholder="VD: 399/2026/NĐ-CP hoặc Dự thảo Kế hoạch…"
+                    placeholder="VD: 61/2018/NĐ-CP hoặc Dự thảo Kế hoạch…"
                   />
                 </div>
 

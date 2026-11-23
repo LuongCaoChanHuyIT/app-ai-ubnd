@@ -40,7 +40,7 @@ export const DEPARTMENT_STARTERS: Record<
       label: "Xử lý hồ sơ",
       mode: "nghiep_vu",
       prompt:
-        "Hướng dẫn quy trình tiếp nhận, số hóa hồ sơ hộ tịch và tái sử dụng dữ liệu theo Nghị định 399/2026/NĐ-CP.",
+        "Hướng dẫn quy trình tiếp nhận, số hóa hồ sơ hộ tịch và tái sử dụng dữ liệu theo Nghị định 61/2018/NĐ-CP và Nghị định 107/2021/NĐ-CP.",
     },
     {
       label: "Soạn văn bản",

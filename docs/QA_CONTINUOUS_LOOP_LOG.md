@@ -466,3 +466,16 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Added _score_shorthand_doc_number in legal_kb.py resolving accented & unaccented '<doc_kind> [số] <number>' and pure numeric doc_number prefix lookups across M04 & M01 without weakening off-topic guardrails
 
+
+## Wave 27 — Eliminate Fictional Decree 399/2026/NĐ-CP & Lock 12 M01 Starters + 4 M02 Sample Topics Grounding
+- **Timestamp:** `2026-11-23 11:41:38 UTC` | **Status:** **PASS** | **Total Duration:** `36.46s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `25.59s` | Ran 151 tests in 24.383s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.61s` | pass 64 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `6.26s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Replaced leftover fictional 399/2026/NĐ-CP in VP starter chip and M06 refDoc defaults with real Decree 61/2018/NĐ-CP & 107/2021/NĐ-CP; verified all 12 M01 starters and 4 M02 sample topics return grounded citations
+
