@@ -51,13 +51,20 @@ export async function proxyApiRequest(request: Request): Promise<Response> {
     });
 
     const responseHeaders = new Headers();
-    const contentType = upstream.headers.get("content-type");
-    if (contentType) {
-      responseHeaders.set("content-type", contentType);
-    }
-    const contentDisposition = upstream.headers.get("content-disposition");
-    if (contentDisposition) {
-      responseHeaders.set("content-disposition", contentDisposition);
+    const forwardedResponseHeaders = [
+      "content-type",
+      "content-disposition",
+      "x-content-type-options",
+      "content-security-policy",
+      "cache-control",
+      "x-frame-options",
+      "referrer-policy",
+    ] as const;
+    for (const hdr of forwardedResponseHeaders) {
+      const val = upstream.headers.get(hdr);
+      if (val) {
+        responseHeaders.set(hdr, val);
+      }
     }
     const setCookies =
       typeof upstream.headers.getSetCookie === "function"

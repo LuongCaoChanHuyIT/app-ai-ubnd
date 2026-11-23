@@ -397,3 +397,18 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Fixed IndexError/AttributeError on OpenAI-compatible choices=[] or content=null responses, enforced follow_redirects=False, and validated GEMINI_BASE_URL/LLM_BASE_URL env vars against SSRF
 
+
+## Wave 22 — Global Security Headers, Auth/Admin Cache-Control no-store, Proxy Header Forwarding & Full SSR Build
+- **Timestamp:** `2026-11-23 11:23:39 UTC` | **Status:** **PASS** | **Total Duration:** `39.15s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `22.31s` | Ran 145 tests in 21.279s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.57s` | pass 62 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `8.06s` | > react-router typegen && tsc |
+| Frontend Production SSR Build (npm run build) | `PASS` | `3.90s` | ✓ built in 794ms |
+| Vercel Node SSR Entrypoint Smoke (api/ssr.js) | `PASS` | `0.31s` | SSR /hello-check HTTP 200 OK |
+
+**Wave Notes:**
+- Added FastAPI security-headers middleware (nosniff, SAMEORIGIN, strict-origin-when-cross-origin, Cache-Control: no-store on /api/auth & /api/m07) and preserved security headers across app/app/routes/api-proxy.ts
+

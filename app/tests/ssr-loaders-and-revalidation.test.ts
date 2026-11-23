@@ -310,6 +310,11 @@ test("proxyApiRequest preserves multiple upstream Set-Cookie headers containing 
         "Set-Cookie",
         "ubnd_tenant_slug=default; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; SameSite=Lax",
       ],
+      ["X-Content-Type-Options", "nosniff"],
+      ["Content-Security-Policy", "default-src 'none'"],
+      ["Cache-Control", "no-store"],
+      ["X-Frame-Options", "SAMEORIGIN"],
+      ["Referrer-Policy", "strict-origin-when-cross-origin"],
     ]);
     res.end(JSON.stringify({ ok: true }));
   });
@@ -324,6 +329,14 @@ test("proxyApiRequest preserves multiple upstream Set-Cookie headers containing 
     assert.equal(cookies.length, 2);
     assert.match(cookies[0], /^ubnd_auth_token=tok\.abc/);
     assert.match(cookies[1], /^ubnd_tenant_slug=default/);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(res.headers.get("content-security-policy"), "default-src 'none'");
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.equal(res.headers.get("x-frame-options"), "SAMEORIGIN");
+    assert.equal(
+      res.headers.get("referrer-policy"),
+      "strict-origin-when-cross-origin",
+    );
   } finally {
     if (prevApiBase === undefined) {
       delete process.env.API_BASE_URL;

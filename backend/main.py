@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import os
 from typing import AsyncIterator
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.db import init_db
@@ -58,6 +58,16 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @application.middleware("http")
+    async def attach_security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if request.url.path.startswith(("/api/auth", "/api/m07")):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
 
     application.include_router(auth_router)
     application.include_router(workspace_router)
