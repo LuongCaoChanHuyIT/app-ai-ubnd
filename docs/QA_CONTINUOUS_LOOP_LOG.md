@@ -219,3 +219,29 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Blocked non-http(s), AWS/GCP/Alibaba cloud metadata IPs and prod loopback SSRF on M07 connectors + DB read path; capped uncompressed DOCX XML at 15 MB returning HTTP 413
 
+
+## Wave 11 — Unaccented M01 Multi-Turn Grounding, 16-Mode Sample Dossier Matrix & DB SSRF Guard
+- **Timestamp:** `2026-11-23 10:33:09 UTC` | **Status:** **FAIL** | **Total Duration:** `28.56s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `FAIL` | `18.57s` | FAILED (errors=2) |
+| Frontend Node Tests (npm test) | `PASS` | `4.46s` | pass 60 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.53s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Fixed unaccented/NFD M01 follow-up turn grounding via folded_followup_markers; verified all 4 departments x 4 M05 process modes (16 runs) & DB-level SSRF fail-closed config
+
+
+## Wave 11 — Unaccented M01 Multi-Turn Grounding, 16-Mode Sample Dossier Matrix & DB SSRF Guard (GREEN)
+- **Timestamp:** `2026-11-23 10:35:38 UTC` | **Status:** **PASS** | **Total Duration:** `31.39s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `19.49s` | Ran 119 tests in 18.674s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.45s` | pass 60 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `7.45s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Fixed unaccented/NFD M01 follow-up turn grounding via folded_followup_markers; verified all 4 departments x 4 M05 process modes (16 runs) & DB-level SSRF fail-closed config
+

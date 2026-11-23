@@ -20,6 +20,7 @@ from backend.services.dossier_diff import (
 )
 from backend.services.legal_kb import (
     decompose_question_clauses,
+    fold_vietnamese,
     search_official_docs_smart,
 )
 from backend.services.llm_gateway import (
@@ -229,8 +230,27 @@ def run_assistant_turn(
             "như vậy",
             "chi tiết",
         )
+        folded_followup_markers = (
+            "buoc thu",
+            "o buoc",
+            "vua neu",
+            "tiep theo",
+            "cu the",
+            "truong hop",
+            "thoi han",
+            "tham quyen",
+            "ho so",
+            "nhu vay",
+            "chi tiet",
+            "the nao",
+            "ra sao",
+        )
         msg_lower = message.lower()
-        if has_prior_grounding and any(mk in msg_lower for mk in followup_markers):
+        msg_folded = fold_vietnamese(message)
+        if has_prior_grounding and (
+            any(mk in msg_lower for mk in followup_markers)
+            or any(mk in msg_folded for mk in folded_followup_markers)
+        ):
             prior_user_text = " ".join(
                 str(m.get("content", ""))
                 for m in prior_messages
