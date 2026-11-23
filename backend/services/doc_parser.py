@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import unicodedata
 from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 import zipfile
@@ -173,14 +174,14 @@ def parse_uploaded_bytes(filename: str, content: bytes) -> tuple[str, str]:
         )
 
     if ext in {".txt", ".md", ".csv"}:
-        text = content.decode("utf-8-sig", errors="replace").strip()
+        text = unicodedata.normalize("NFC", content.decode("utf-8-sig", errors="replace")).strip()
         return (
             text or f"[Tệp {clean_name} không có nội dung văn bản]",
             f"Đã đọc tệp văn bản ({ext})",
         )
 
     if ext == ".json":
-        raw_text = content.decode("utf-8-sig", errors="replace").strip()
+        raw_text = unicodedata.normalize("NFC", content.decode("utf-8-sig", errors="replace")).strip()
         try:
             parsed = json.loads(raw_text)
             pretty = json.dumps(parsed, ensure_ascii=False, indent=2)
@@ -190,9 +191,11 @@ def parse_uploaded_bytes(filename: str, content: bytes) -> tuple[str, str]:
 
     if ext == ".docx":
         text, note = _extract_docx_text(content)
+        text = unicodedata.normalize("NFC", text)
         if not text:
             text = f"[Tệp DOCX: {clean_name} — không có đoạn văn bản trích xuất được]"
         return (text, note)
 
-    return _extract_pdf_text(clean_name, content)
+    pdf_text, pdf_note = _extract_pdf_text(clean_name, content)
+    return (unicodedata.normalize("NFC", pdf_text), pdf_note)
 

@@ -342,3 +342,16 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Bound password_hash fingerprint (pvh) into HMAC session tokens so admin password resets immediately revoke pre-existing tokens (401); verified 16-step seeded RBAC state machine & split-and-push-repos export
 
+
+## Wave 18 — Dossier Diff 1000x Currency Thousand-Separator Fix, ASCII VND & NFC Parser Normalization
+- **Timestamp:** `2026-11-23 11:12:10 UTC` | **Status:** **PASS** | **Total Duration:** `50.46s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `35.92s` | Ran 139 tests in 34.326s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.60s` | pass 61 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `9.94s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Fixed _normalize_field_value('so_tien') treating '1.250 triệu đồng' (1.25B) as '1,25 triệu đồng' (1.25M), added ASCII VND currency extraction, and normalized all parsed uploads & dossier fields to NFC
+

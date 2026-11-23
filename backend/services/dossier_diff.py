@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 STRUCTURED_FIELD_SPECS: list[tuple[str, str]] = [
@@ -46,7 +47,7 @@ def _dedup_keep_order(items: list[str]) -> list[str]:
 
 
 def extract_structured_fields(text: str) -> dict[str, list[str]]:
-    raw = text or ""
+    raw = unicodedata.normalize("NFC", text or "")
     result: dict[str, list[str]] = {k: [] for k, _ in STRUCTURED_FIELD_SPECS}
 
     # 1. Họ tên / Chủ hộ
@@ -103,18 +104,18 @@ def extract_structured_fields(text: str) -> dict[str, list[str]]:
     areas = [
         f"{m.group(1)} m2"
         for m in re.finditer(
-            r"\b(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)\s*(?:m2|m²|mét\s+vuông)\b",
+            r"\b(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)\s*(?:m2(?![A-Za-z0-9])|m²(?![A-Za-z0-9])|mét\s+vuông\b)",
             raw,
             flags=re.IGNORECASE,
         )
     ]
     result["dien_tich"] = _dedup_keep_order(areas)
 
-    # 6. Số tiền / Kinh phí (đồng)
+    # 6. Số tiền / Kinh phí (đồng / VNĐ / VND)
     moneys = [
         m.group(0)
         for m in re.finditer(
-            r"\b(?:\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?\s*(?:triệu|tỷ|nghìn|ngàn))\s*(?:đồng|vnđ|đ)\b",
+            r"\b(?:\d{1,3}(?:[.,]\d{3})+(?:,\d+)?(?:\s*(?:triệu|tỷ|nghìn|ngàn))?|\d+(?:[.,]\d+)?\s*(?:triệu|tỷ|nghìn|ngàn))\s*(?:đồng|vnđ|vnd|đ)(?!\w)",
             raw,
             flags=re.IGNORECASE,
         )
@@ -154,11 +155,11 @@ def extract_structured_fields(text: str) -> dict[str, list[str]]:
 
 
 def _normalize_field_value(field_key: str, val: str) -> str:
-    v = " ".join(val.lower().split()).strip()
+    v = " ".join(unicodedata.normalize("NFC", val).lower().split()).strip()
     if field_key in {"thua_dat", "to_ban_do"}:
         return v.lstrip("0") or "0"
     if field_key == "dien_tich":
-        v_without_unit = re.sub(r"\s*(?:m2|m²|mét\s+vuông)\b.*$", "", v)
+        v_without_unit = re.sub(r"\s*(?:m2|m²|mét\s+vuông).*$", "", v)
         m_num = re.search(r"\d[\d.,]*", v_without_unit)
         num_s = m_num.group(0) if m_num else ""
         if "," in num_s and "." in num_s:
@@ -172,9 +173,19 @@ def _normalize_field_value(field_key: str, val: str) -> str:
         except ValueError:
             return v
     if field_key == "so_tien":
-        m_unit = re.search(r"(\d+(?:[.,]\d+)?)\s*(triệu|tỷ|nghìn|ngàn)", v)
+        m_unit = re.search(
+            r"(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)\s*(triệu|tỷ|nghìn|ngàn)",
+            v,
+        )
         if m_unit:
-            base = float(m_unit.group(1).replace(",", "."))
+            num_s = m_unit.group(1)
+            if "," in num_s and "." in num_s:
+                num_s = num_s.replace(".", "").replace(",", ".")
+            elif re.fullmatch(r"\d{1,3}(?:\.\d{3})+", num_s):
+                num_s = num_s.replace(".", "")
+            else:
+                num_s = num_s.replace(",", ".")
+            base = float(num_s)
             mult = {"nghìn": 1_000, "ngàn": 1_000, "triệu": 1_000_000, "tỷ": 1_000_000_000}[m_unit.group(2)]
             return str(int(round(base * mult)))
         digits = re.sub(r"\D", "", v)
