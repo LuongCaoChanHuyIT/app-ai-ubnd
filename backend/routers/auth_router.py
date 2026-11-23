@@ -116,6 +116,7 @@ def login_user(
         row["email"],
         ttl_seconds=COOKIE_MAX_AGE,
         tenant_slug=target_slug,
+        password_hash=str(row["password_hash"]),
     )
     user_payload = serialize_rbac_user(row)
     is_secure = os.environ.get("UBND_ENV", "").strip().lower() == "production"

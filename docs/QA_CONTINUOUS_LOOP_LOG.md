@@ -329,3 +329,16 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Capped PDF zlib stream inflation at 15 MB (HTTP 413), decoded .txt/.md/.csv/.json via utf-8-sig to strip UTF-8 BOM, and added PDF TJ kerning array + escaped parenthesis extraction
 
+
+## Wave 17 — Immediate Token Revocation on Password Reset (CWE-613), Stateful RBAC Fuzzing & Standalone Repo Export
+- **Timestamp:** `2026-11-23 11:08:34 UTC` | **Status:** **PASS** | **Total Duration:** `31.14s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `20.92s` | Ran 137 tests in 20.098s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.46s` | pass 61 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.76s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Bound password_hash fingerprint (pvh) into HMAC session tokens so admin password resets immediately revoke pre-existing tokens (401); verified 16-step seeded RBAC state machine & split-and-push-repos export
+

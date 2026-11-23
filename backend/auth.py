@@ -103,10 +103,15 @@ def _b64url_decode(segment: str) -> bytes:
     return base64.urlsafe_b64decode(segment + padding)
 
 
+def _password_fingerprint(password_hash: str) -> str:
+    return hashlib.sha256((password_hash or "").encode("utf-8")).hexdigest()[:16]
+
+
 def create_auth_token(
     email: str,
     ttl_seconds: int = 604800,
     tenant_slug: str | None = None,
+    password_hash: str | None = None,
 ) -> str:
     clean_email = email.strip().lower()
     if not clean_email:
@@ -117,6 +122,8 @@ def create_auth_token(
     }
     if tenant_slug and tenant_slug.strip():
         payload["tid"] = tenant_slug.strip().lower()
+    if password_hash and password_hash.strip():
+        payload["pvh"] = _password_fingerprint(password_hash.strip())
     payload_b64 = _b64url_encode(
         json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     )
@@ -128,7 +135,7 @@ def create_auth_token(
     return f"{payload_b64}.{_b64url_encode(sig_bytes)}"
 
 
-def verify_auth_token_claims(token: str) -> tuple[str, str | None]:
+def verify_auth_token_full_claims(token: str) -> tuple[str, str | None, str | None]:
     cleaned = (token or "").strip()
     parts = cleaned.split(".")
     if len(parts) != 2 or not parts[0] or not parts[1]:
@@ -155,6 +162,8 @@ def verify_auth_token_claims(token: str) -> tuple[str, str | None]:
         exp = int(payload.get("exp", 0))
         raw_tid = payload.get("tid")
         tid = str(raw_tid).strip().lower() if raw_tid else None
+        raw_pvh = payload.get("pvh")
+        pvh = str(raw_pvh).strip() if raw_pvh else None
     except Exception as exc:
         raise HTTPException(
             status_code=401,
@@ -166,6 +175,11 @@ def verify_auth_token_claims(token: str) -> tuple[str, str | None]:
             status_code=401,
             detail="Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
         )
+    return email, tid, pvh
+
+
+def verify_auth_token_claims(token: str) -> tuple[str, str | None]:
+    email, tid, _ = verify_auth_token_full_claims(token)
     return email, tid
 
 
@@ -260,6 +274,7 @@ def get_actor(
         require_token = is_prod
 
     token_tid: str | None = None
+    token_pvh: str | None = None
     if trust_cf:
         raw_email = cf_access_authenticated_user_email.strip().lower()
         if not raw_email:
@@ -270,7 +285,7 @@ def get_actor(
     else:
         raw_token = extract_bearer_or_cookie_token(request, authorization, x_auth_token)
         if raw_token:
-            raw_email, token_tid = verify_auth_token_claims(raw_token)
+            raw_email, token_tid, token_pvh = verify_auth_token_full_claims(raw_token)
         elif require_token:
             raise HTTPException(
                 status_code=401,
@@ -293,7 +308,7 @@ def get_actor(
             """
             SELECT email, full_name, position, role, department_id,
                    private_repo_access, can_manage_docs, can_approve_doc_requests,
-                   can_manage_tasks, active
+                   can_manage_tasks, active, password_hash
             FROM users_rbac
             WHERE lower(email) = ?
             """,
@@ -312,6 +327,32 @@ def get_actor(
             status_code=403,
             detail="Phiên đăng nhập của cán bộ chỉ có hiệu lực tại đơn vị đã đăng nhập.",
         )
+
+    if token_pvh:
+        if not token_tid or token_tid == tenant_slug:
+            expected_pvh = _password_fingerprint(str(row["password_hash"]))
+            if not hmac.compare_digest(token_pvh, expected_pvh):
+                raise HTTPException(
+                    status_code=401,
+                    detail="Phiên đăng nhập đã hết hiệu lực do mật khẩu thay đổi. Vui lòng đăng nhập lại.",
+                )
+        elif is_owner and token_tid == "default":
+            with get_conn(get_db_path()) as rconn:
+                root_row = rconn.execute(
+                    "SELECT password_hash, active FROM users_rbac WHERE lower(email) = ?",
+                    (raw_email,),
+                ).fetchone()
+            if (
+                not root_row
+                or not root_row["active"]
+                or not hmac.compare_digest(
+                    token_pvh, _password_fingerprint(str(root_row["password_hash"]))
+                )
+            ):
+                raise HTTPException(
+                    status_code=401,
+                    detail="Phiên đăng nhập của Chủ sở hữu đã hết hiệu lực. Vui lòng đăng nhập lại.",
+                )
     return ActorContext(
         email=row["email"],
         full_name=row["full_name"],
