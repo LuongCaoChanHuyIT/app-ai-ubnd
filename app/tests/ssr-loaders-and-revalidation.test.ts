@@ -242,16 +242,20 @@ test("SSR runtime (api/ssr.js): unauthenticated redirect, fail-closed /api/auth/
       "/dang-nhap?next=%2Fsoan-thao-kiem-tra%3Fdept%3DKT",
     );
 
-    // 2. Fail-closed on /api/auth/me 401 -> clears ubnd_auth_token cookie
+    // 2. Fail-closed on /api/auth/me 401 -> clears ubnd_auth_token cookie (and honors X-Forwarded-Proto: https)
     meMode = "err_401";
     const fail401 = await fetch(`${ssr.baseUrl}/?dept=VP`, {
       redirect: "manual",
-      headers: { Cookie: "ubnd_auth_token=bad.tok; ubnd_tenant_slug=default" },
+      headers: {
+        Cookie: "ubnd_auth_token=bad.tok; ubnd_tenant_slug=default",
+        "X-Forwarded-Proto": "https",
+      },
     });
     assert.equal(fail401.status, 302);
     assert.equal(fail401.headers.get("location"), "/dang-nhap?next=%2F%3Fdept%3DVP");
     const cookies401 = fail401.headers.getSetCookie().join(" | ");
     assert.match(cookies401, /ubnd_auth_token=;\s*Path=\/;\s*Max-Age=0/i);
+    assert.match(cookies401, /;\s*Secure\b/);
 
     // 3. Fail-closed on /api/auth/me 404 (deleted/unknown tenant) -> also resets ubnd_tenant_slug=default
     meMode = "err_404";

@@ -438,3 +438,18 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Appended '; Secure' to browser cookies on https: origins, cleared all 3 session cookies (ubnd_auth_token/ubnd_actor_email/ubnd_tenant_slug) with production Secure flag on /api/auth/logout, and normalized M07 tab in workspace-shell
 
+
+## Wave 25 — Public /api/bootstrap Enumeration Guard (CWE-200), SSR HTTPS Cookie Clear, Full Build & Chrome CDP E2E
+- **Timestamp:** `2026-11-23 11:34:42 UTC` | **Status:** **PASS** | **Total Duration:** `35.25s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `21.98s` | Ran 149 tests in 20.814s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.45s` | pass 63 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.66s` | > react-router typegen && tsc |
+| Frontend Production SSR Build (npm run build) | `PASS` | `2.86s` | ✓ built in 532ms |
+| Vercel Node SSR Entrypoint Smoke (api/ssr.js) | `PASS` | `0.30s` | SSR /hello-check HTTP 200 OK |
+
+**Wave Notes:**
+- Enforced UBND_SHOW_DEMO_ACCOUNTS on /api/bootstrap to block public RBAC user enumeration, added X-Forwarded-Proto HTTPS Secure flag to SSR fail-closed Set-Cookie, and re-verified 12/12 Chrome CDP E2E
+

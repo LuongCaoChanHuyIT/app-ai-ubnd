@@ -107,15 +107,21 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   // Fail closed on ANY /api/auth/me failure — never fall back to unsigned X-Actor-Email or Owner
   if (!verifiedUser) {
+    const forwardedProto = (request.headers.get("x-forwarded-proto") ?? "")
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
+    const secureSuffix =
+      url.protocol === "https:" || forwardedProto === "https" ? "; Secure" : "";
     const clearHeaders = new Headers();
     clearHeaders.append(
       "Set-Cookie",
-      `${AUTH_TOKEN_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`,
+      `${AUTH_TOKEN_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax${secureSuffix}`,
     );
     if (meStatus === 400 || meStatus === 404) {
       clearHeaders.append(
         "Set-Cookie",
-        `${TENANT_COOKIE_NAME}=default; Path=/; Max-Age=604800; SameSite=Lax`,
+        `${TENANT_COOKIE_NAME}=default; Path=/; Max-Age=604800; SameSite=Lax${secureSuffix}`,
       );
     }
     return redirect(loginRedirectUrl, { headers: clearHeaders });

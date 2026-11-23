@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Any
 from fastapi import APIRouter, Depends, Header, Query, Request
 
@@ -70,19 +71,28 @@ def get_workspace_bootstrap(
                 """
             ).fetchall()
         ]
-        demo_accounts = [
-            serialize_rbac_user(r)
-            for r in conn.execute(
-                """
-                SELECT id, email, full_name, position, role, department_id,
-                       private_repo_access, can_manage_docs, can_approve_doc_requests,
-                       can_manage_tasks, active, created_at
-                FROM users_rbac
-                WHERE active = 1
-                ORDER BY CASE WHEN role = 'owner' THEN 0 ELSE 1 END, id ASC
-                """
-            ).fetchall()
-        ]
+        show_demo = os.environ.get("UBND_SHOW_DEMO_ACCOUNTS", "1").strip().lower() not in {
+            "0",
+            "false",
+            "no",
+        }
+        demo_accounts = (
+            [
+                serialize_rbac_user(r)
+                for r in conn.execute(
+                    """
+                    SELECT id, email, full_name, position, role, department_id,
+                           private_repo_access, can_manage_docs, can_approve_doc_requests,
+                           can_manage_tasks, active, created_at
+                    FROM users_rbac
+                    WHERE active = 1
+                    ORDER BY CASE WHEN role = 'owner' THEN 0 ELSE 1 END, id ASC
+                    """
+                ).fetchall()
+            ]
+            if show_demo
+            else []
+        )
 
     return {
         "commune_name": commune_name,
