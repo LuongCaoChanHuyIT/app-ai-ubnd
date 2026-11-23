@@ -519,3 +519,57 @@ test("fetchBackendHello supports configurable cold-start timeoutMs and vercel.js
   assert.equal(vercelCfg.functions?.["api/ssr.js"]?.maxDuration, 60);
   assert.equal(vercelCfg.functions?.["api/ssr.js"]?.includeFiles, "build/server/**");
 });
+
+test("Wave 8 chaos: apiRequest wraps corrupt 200 HTML/truncated bodies as localized ApiError(502) and localizes 429/502/503/504 errors", async () => {
+  const chaosServer = http.createServer((req, res) => {
+    if (req.url === "/api/html-200") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end("<html><body>502 Bad Gateway Captive Portal</body></html>");
+      return;
+    }
+    if (req.url === "/api/rate-429") {
+      res.writeHead(429, { "Content-Type": "text/plain" });
+      res.end("Too Many Requests");
+      return;
+    }
+    res.writeHead(503, { "Content-Type": "text/html" });
+    res.end("<html>Service Unavailable</html>");
+  });
+  await new Promise<void>((r) => chaosServer.listen(0, "127.0.0.1", r));
+  const port = (chaosServer.address() as { port: number }).port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    await assert.rejects(
+      () => apiRequest("/api/html-200", { baseUrl }),
+      (err: unknown) => {
+        assert.ok(err instanceof ApiError, `Expected ApiError, got ${err}`);
+        assert.equal(err.status, 502);
+        assert.match(err.message, /JSON|phản hồi|máy chủ/i);
+        return true;
+      },
+    );
+
+    await assert.rejects(
+      () => apiRequest("/api/rate-429", { baseUrl }),
+      (err: unknown) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.status, 429);
+        assert.match(err.message, /tần suất|giới hạn|429/i);
+        return true;
+      },
+    );
+
+    await assert.rejects(
+      () => apiRequest("/api/down-503", { baseUrl }),
+      (err: unknown) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.status, 503);
+        assert.match(err.message, /khởi động|gián đoạn|503/i);
+        return true;
+      },
+    );
+  } finally {
+    chaosServer.close();
+  }
+});

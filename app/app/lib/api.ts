@@ -437,8 +437,25 @@ export function formatHttpErrorMessage(
       return "Dữ liệu bị trùng lặp hoặc xung đột trạng thái trên hệ thống (HTTP 409).";
     case 413:
       return "Kích thước tệp tải lên vượt quá giới hạn cho phép 10 MB (HTTP 413).";
+    case 429:
+      return "Yêu cầu vượt quá giới hạn tần suất tạm thời (HTTP 429). Vui lòng thử lại sau ít giây.";
+    case 502:
+    case 503:
+    case 504:
+      return `Máy chủ xử lý đang khởi động hoặc tạm thời gián đoạn kết nối (HTTP ${status}). Vui lòng thử lại.`;
     default:
       return `Lỗi kết nối dịch vụ nội bộ (HTTP ${status}).`;
+  }
+}
+
+async function parseJsonOrThrow502<T>(response: Response): Promise<T> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ApiError(
+      502,
+      "Máy chủ trả về phản hồi không đúng định dạng JSON chuẩn (HTTP 502).",
+    );
   }
 }
 
@@ -504,7 +521,7 @@ export async function apiRequest<T>(
     );
   }
 
-  return (await response.json()) as T;
+  return parseJsonOrThrow502<T>(response);
 }
 
 export async function uploadSessionFile(
@@ -562,7 +579,7 @@ export async function uploadSessionFile(
     );
   }
 
-  return (await response.json()) as SessionState;
+  return parseJsonOrThrow502<SessionState>(response);
 }
 
 export async function getSessionState(
@@ -663,7 +680,7 @@ export async function uploadOfficialDocAttachment(
       formatHttpErrorMessage(response.status, rawDetail),
     );
   }
-  return (await response.json()) as OfficialDoc;
+  return parseJsonOrThrow502<OfficialDoc>(response);
 }
 
 export async function fetchBinaryBlob(

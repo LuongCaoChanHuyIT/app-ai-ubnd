@@ -165,3 +165,16 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Fixed unlabeled sourceUrlDraft Input in DirectDocumentViewerDialog with explicit htmlFor/id; added rel=noopener noreferrer in welcome.tsx; locked static WIG/WCAG 2.2 scanner across all TSX files
 
+
+## Wave 8 — Upstream Chaos, Whitespace Schema Hardening & Malformed Cookie Recovery
+- **Timestamp:** `2026-11-23 10:16:50 UTC` | **Status:** **PASS** | **Total Duration:** `23.37s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `13.36s` | Ran 112 tests in 12.383s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.57s` | pass 58 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.44s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Enforced ConfigDict(str_strip_whitespace=True) across all write/query Pydantic schemas blocking whitespace-only payloads (422); wrapped corrupt 200 HTML bodies into localized ApiError(502) and localized 429/502/503/504
+

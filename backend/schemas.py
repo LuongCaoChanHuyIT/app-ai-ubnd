@@ -1,5 +1,9 @@
 from typing import Literal
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class TrimmedModel(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
 
 
 def _validate_safe_source_url(val: str) -> str:
@@ -18,14 +22,14 @@ TaskStatus = Literal["cho_xu_ly", "dang_thuc_hien", "sap_den_han", "hoan_thanh"]
 PriorityLevel = Literal["thap", "trung_binh", "cao", "khan"]
 
 
-class ChatRequest(BaseModel):
+class ChatRequest(TrimmedModel):
     session_id: str = Field(..., min_length=1, max_length=128)
     department_id: DepartmentId = "VP"
     mode: AssistantMode = "nghiep_vu"
     message: str = Field(..., min_length=1, max_length=10000)
 
 
-class ExtendedAnalyzeRequest(BaseModel):
+class ExtendedAnalyzeRequest(TrimmedModel):
     department_id: DepartmentId = "VP"
     topic: str = Field(..., min_length=3, max_length=1000)
     context: str = Field(default="", max_length=4000)
@@ -71,7 +75,7 @@ class M02StructuredResponse(BaseModel):
 AuthorityMode = Literal["auto", "ubnd", "chu_tich"]
 
 
-class DraftRequest(BaseModel):
+class DraftRequest(TrimmedModel):
     department_id: DepartmentId = "VP"
     doc_type: str = Field(default="Công văn", min_length=2, max_length=64)
     title: str = Field(..., min_length=3, max_length=500)
@@ -80,13 +84,13 @@ class DraftRequest(BaseModel):
     authority_mode: AuthorityMode = "auto"
 
 
-class AuditRequest(BaseModel):
+class AuditRequest(TrimmedModel):
     department_id: DepartmentId = "VP"
     doc_type: str = Field(default="Công văn", min_length=2, max_length=64)
     draft_text: str = Field(..., min_length=5, max_length=50000)
 
 
-class CreateDocRequest(BaseModel):
+class CreateDocRequest(TrimmedModel):
     doc_number: str = Field(..., min_length=2, max_length=120)
     title: str = Field(..., min_length=3, max_length=500)
     doc_type: str = Field(default="Văn bản hướng dẫn", max_length=100)
@@ -105,7 +109,7 @@ class CreateDocRequest(BaseModel):
         return _validate_safe_source_url(v)
 
 
-class PatchDocRequest(BaseModel):
+class PatchDocRequest(TrimmedModel):
     title: str | None = Field(default=None, min_length=3, max_length=500)
     doc_type: str | None = Field(default=None, max_length=100)
     issuer: str | None = Field(default=None, max_length=200)
@@ -123,7 +127,7 @@ class PatchDocRequest(BaseModel):
         return _validate_safe_source_url(v)
 
 
-class DocUpdateRequestCreate(BaseModel):
+class DocUpdateRequestCreate(TrimmedModel):
     doc_number: str = Field(..., min_length=2, max_length=120)
     title: str = Field(..., min_length=3, max_length=500)
     tier: DocTier = "trung_uong"
@@ -152,7 +156,7 @@ class ProcessSessionRequest(BaseModel):
     department_id: DepartmentId = "VP"
 
 
-class TaskCreateRequest(BaseModel):
+class TaskCreateRequest(TrimmedModel):
     title: str = Field(..., min_length=3, max_length=400)
     description: str = Field(default="", max_length=3000)
     department_id: DepartmentId = "VP"
@@ -174,7 +178,7 @@ class LoginRequest(BaseModel):
     tenant_slug: str = Field(default="default", max_length=120)
 
 
-class UserCreateRequest(BaseModel):
+class UserCreateRequest(TrimmedModel):
     email: str = Field(..., min_length=5, max_length=200)
     full_name: str = Field(..., min_length=2, max_length=200)
     position: str = Field(default="Công chức chuyên môn", max_length=200)
@@ -197,11 +201,11 @@ class UserPatchRequest(BaseModel):
     new_password: str | None = Field(default=None, max_length=200)
 
 
-class InstructionUpdateRequest(BaseModel):
+class InstructionUpdateRequest(TrimmedModel):
     instruction: str = Field(..., min_length=5, max_length=8000)
 
 
-class ConnectorUpdateRequest(BaseModel):
+class ConnectorUpdateRequest(TrimmedModel):
     name: str = Field(..., min_length=2, max_length=200)
     provider: str = Field(default="google-gemini", max_length=64)
     base_url: str = Field(
@@ -221,7 +225,7 @@ class ConnectorProbeRequest(BaseModel):
     api_key: str | None = Field(default=None, max_length=500)
 
 
-class CloneTenantRequest(BaseModel):
+class CloneTenantRequest(TrimmedModel):
     commune_name: str = Field(..., min_length=3, max_length=200)
     admin_email: str = Field(..., min_length=5, max_length=200)
 
