@@ -10,6 +10,7 @@ import {
   formatAuditStatusLabel,
   formatTierLabel,
 } from "../app/lib/m03-m05-helpers.ts";
+import { parseNd30PreviewSections } from "../app/lib/nd30-paper-helpers.ts";
 
 test("ADMIN_DOC_TYPES covers all 6 standard commune administrative document types including Tờ trình", () => {
   assert.ok(ADMIN_DOC_TYPES.includes("Tờ trình"));
@@ -81,4 +82,90 @@ test("formatTierLabel and formatAuditStatusLabel map backend codes to Vietnamese
   assert.equal(formatAuditStatusLabel("can_ra_soat"), "Cần rà soát");
   assert.equal(formatAuditStatusLabel("khong_dat"), "Không đạt");
   assert.equal(SESSION_PROCESS_TABS.length, 4);
+});
+
+test("Wave 13: applyAuthoritySignerOverride preserves recipient/signer columns and body authority across repeated toggles", () => {
+  // 1. Interleaved recipient + signer lines must NOT merge recipient into Nơi nhận/signer column
+  const interleavedCollective = [
+    "ỦY BAN NHÂN DÂN                 CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM",
+    "PHƯỜNG TRUNG TÂM                Độc lập - Tự do - Hạnh phúc",
+    "Số: .../QĐ-UBND                 Trung Tâm, ngày 18 tháng 11 năm 2026",
+    "",
+    "QUYẾT ĐỊNH",
+    "Về việc khen thưởng đột xuất",
+    "",
+    "ỦY BAN NHÂN DÂN PHƯỜNG TRUNG TÂM",
+    "Căn cứ Luật Tổ chức chính quyền địa phương;",
+    "",
+    "Nơi nhận:                              TM. ỦY BAN NHÂN DÂN",
+    "- Các Phó Chủ tịch UBND phường;        CHỦ TỊCH",
+    "- Lưu: VT, VP.",
+  ].join("\n");
+
+  const asChairman = applyAuthoritySignerOverride(interleavedCollective, "chu_tich");
+  assert.match(asChairman, /CHỦ TỊCH ỦY BAN NHÂN DÂN PHƯỜNG TRUNG TÂM/);
+  const parsedChairman = parseNd30PreviewSections(asChairman);
+  assert.deepEqual(parsedChairman.recipientLines, [
+    "Nơi nhận:",
+    "- Các Phó Chủ tịch UBND phường;",
+    "- Lưu: VT, VP.",
+  ]);
+  assert.deepEqual(parsedChairman.signerLines, ["CHỦ TỊCH"]);
+
+  // Toggle back to ubnd and back to chu_tich (idempotence & column stability)
+  const backToUbnd = applyAuthoritySignerOverride(asChairman, "ubnd");
+  assert.match(backToUbnd, /\nỦY BAN NHÂN DÂN PHƯỜNG TRUNG TÂM\nCăn cứ /);
+  const parsedUbnd = parseNd30PreviewSections(backToUbnd);
+  assert.deepEqual(parsedUbnd.recipientLines, [
+    "Nơi nhận:",
+    "- Các Phó Chủ tịch UBND phường;",
+    "- Lưu: VT, VP.",
+  ]);
+  assert.deepEqual(parsedUbnd.signerLines, ["TM. ỦY BAN NHÂN DÂN", "CHỦ TỊCH"]);
+  assert.equal(
+    applyAuthoritySignerOverride(applyAuthoritySignerOverride(backToUbnd, "chu_tich"), "ubnd"),
+    backToUbnd,
+  );
+
+  // 2. Công văn body subject sync ("Ủy ban nhân dân ... đề nghị" <-> "Chủ tịch Ủy ban nhân dân ... đề nghị")
+  const congVanUbnd = [
+    "ỦY BAN NHÂN DÂN                 CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM",
+    "PHƯỜNG NGUYỄN THÁI BÌNH         Độc lập - Tự do - Hạnh phúc",
+    "Số: .../UBND-VP                 Nguyễn Thái Bình, ngày 18 tháng 11 năm 2026",
+    "V/v rà soát kỷ luật hành chính",
+    "",
+    "Kính gửi: Các bộ phận chuyên môn",
+    "",
+    "Thực hiện nhiệm vụ quản lý nhà nước, Ủy ban nhân dân phường Nguyễn Thái Bình đề nghị triển khai các nội dung sau:",
+    "1. Rà soát hồ sơ.",
+    "",
+    "Nơi nhận:                        TM. ỦY BAN NHÂN DÂN",
+    "                                 CHỦ TỊCH",
+    "- Như trên;",
+    "- Lưu: VT, VP.",
+  ].join("\n");
+
+  const congVanChairman = applyAuthoritySignerOverride(congVanUbnd, "chu_tich");
+  assert.match(
+    congVanChairman,
+    /Chủ tịch Ủy ban nhân dân phường Nguyễn Thái Bình đề nghị triển khai/,
+  );
+  assert.doesNotMatch(congVanChairman, /TM\. ỦY BAN NHÂN DÂN/);
+
+  const congVanBackToUbnd = applyAuthoritySignerOverride(congVanChairman, "ubnd");
+  assert.equal(congVanBackToUbnd, congVanUbnd);
+
+  // 3. Standalone indented CHỦ TỊCH line after Nơi nhận bullets still upgrades to TM. ỦY BAN NHÂN DÂN
+  const standaloneSigner = [
+    "Nơi nhận:",
+    "- Như trên;",
+    "- Lưu: VT, VP.",
+    "                                 CHỦ TỊCH",
+  ].join("\n");
+  const standaloneUpgraded = applyAuthoritySignerOverride(standaloneSigner, "ubnd");
+  const parsedStandalone = parseNd30PreviewSections(standaloneUpgraded);
+  assert.deepEqual(parsedStandalone.signerLines, [
+    "TM. ỦY BAN NHÂN DÂN",
+    "CHỦ TỊCH",
+  ]);
 });

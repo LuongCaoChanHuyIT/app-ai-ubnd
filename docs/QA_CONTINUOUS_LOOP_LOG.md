@@ -258,3 +258,33 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Fixed NFD/unaccented doc_type symbol corruption ('QuyếT ĐịNh' -> 'Quyết định' QĐ-UBND), unaccented Chairman personal authority triggers, unaccented M02 theme classification, and unaccented M01 soan_thao genre inference
 
+
+## Wave 13 — M03 Authority Signer Toggle Idempotence, Full SSR Build & Expanded Chrome CDP E2E (M05/M06/M07)
+- **Timestamp:** `2026-11-23 10:49:54 UTC` | **Status:** **FAIL** | **Total Duration:** `31.93s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `FAIL` | `18.76s` | ResourceWarning detected in output (exit=1) |
+| Frontend Node Tests (npm test) | `FAIL` | `4.47s` | pass 60 / fail 1 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.56s` | > react-router typegen && tsc |
+| Frontend Production SSR Build (npm run build) | `PASS` | `2.84s` | ✓ built in 397ms |
+| Vercel Node SSR Entrypoint Smoke (api/ssr.js) | `PASS` | `0.30s` | SSR /hello-check HTTP 200 OK |
+
+**Wave Notes:**
+- Fixed applyAuthoritySignerOverride newline-eating footer bug + Unicode lookahead for Công văn/Quyết định toggles; expanded e2e_cdp_audit.mjs across M05 sample dossier/viewer, M06 task creation/search, and M07 5-tab tenant clone/switch
+
+
+## Wave 13 — M03 Authority Signer Toggle Idempotence, Full SSR Build & Expanded Chrome CDP E2E (GREEN)
+- **Timestamp:** `2026-11-23 10:51:50 UTC` | **Status:** **PASS** | **Total Duration:** `39.82s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `23.67s` | Ran 124 tests in 22.631s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.69s` | pass 61 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `7.49s` | > react-router typegen && tsc |
+| Frontend Production SSR Build (npm run build) | `PASS` | `3.63s` | ✓ built in 700ms |
+| Vercel Node SSR Entrypoint Smoke (api/ssr.js) | `PASS` | `0.34s` | SSR /hello-check HTTP 200 OK |
+
+**Wave Notes:**
+- Fixed applyAuthoritySignerOverride newline-eating footer bug + blank-line guard + Unicode lookahead for Công văn/Quyết định toggles; expanded e2e_cdp_audit.mjs across M05 sample dossier/viewer, M06 task creation/search, and M07 5-tab tenant clone/switch
+

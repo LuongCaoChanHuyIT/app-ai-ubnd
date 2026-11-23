@@ -210,40 +210,73 @@ export function applyAuthoritySignerOverride(
     return draftText;
   }
   if (authorityMode === "ubnd") {
-    let updated = draftText.replace(
-      /\nCHỦ TỊCH ỦY BAN NHÂN DÂN ([^\n]+)\n\nCăn cứ /g,
-      "\nỦY BAN NHÂN DÂN $1\n\nCăn cứ ",
-    );
+    let updated = draftText
+      .replace(
+        /(\r?\n[ \t]*)CHỦ TỊCH ỦY BAN NHÂN DÂN ([^\r\n]+?)([ \t]*\r?\n(?:\r?\n)?[ \t]*Căn cứ(?=\s))/g,
+        "$1ỦY BAN NHÂN DÂN $2$3",
+      )
+      .replace(
+        /Chủ tịch\s+(Ủy ban nhân dân\s+[^\r\n]{1,70}?\s+(?:đề nghị|yêu cầu|thông báo)(?=\s|[,.;:!?]|$))/g,
+        "$1",
+      );
     if (/TM\.\s*ỦY BAN NHÂN DÂN/.test(updated)) {
       return updated;
     }
     if (/KT\.\s*CHỦ TỊCH/.test(updated)) {
       return updated
         .replace(/KT\.\s*CHỦ TỊCH/g, "TM. ỦY BAN NHÂN DÂN")
-        .replace(/(^|\n)(\s*)PHÓ CHỦ TỊCH(\s*(?:\n|$))/g, "$1$2CHỦ TỊCH$3");
+        .replace(
+          /(^|\r?\n)([ \t]*)PHÓ CHỦ TỊCH([ \t]*(?=\r?\n|$))/g,
+          "$1$2CHỦ TỊCH$3",
+        );
+    }
+    if (/^(Nơi nhận:[ \t]+)CHỦ TỊCH([ \t]*)$/m.test(updated)) {
+      return updated.replace(
+        /^(Nơi nhận:[ \t]+)CHỦ TỊCH([ \t]*)$/m,
+        (_full, prefix: string, trailing: string) =>
+          `${prefix}TM. ỦY BAN NHÂN DÂN\n${" ".repeat(prefix.length)}CHỦ TỊCH${trailing}`,
+      );
+    }
+    if (/^([ \t]{12,})CHỦ TỊCH([ \t]*)$/m.test(updated)) {
+      return updated.replace(
+        /^([ \t]{12,})CHỦ TỊCH([ \t]*)$/m,
+        "$1TM. ỦY BAN NHÂN DÂN\n$1CHỦ TỊCH$2",
+      );
     }
     return updated.replace(
-      /(Nơi nhận:\s+)(CHỦ TỊCH)/g,
-      "$1TM. ỦY BAN NHÂN DÂN\n                                       CHỦ TỊCH",
+      /(Nơi nhận:[ \t]+)(CHỦ TỊCH)/g,
+      (_full, prefix: string) =>
+        `${prefix}TM. ỦY BAN NHÂN DÂN\n${" ".repeat(prefix.length)}CHỦ TỊCH`,
     );
   }
   // authorityMode === "chu_tich"
-  let updated = draftText.replace(
-    /\nỦY BAN NHÂN DÂN ([^\n]+)\n\nCăn cứ /g,
-    "\nCHỦ TỊCH ỦY BAN NHÂN DÂN $1\n\nCăn cứ ",
-  );
+  let updated = draftText
+    .replace(
+      /(\r?\n[ \t]*)(?!CHỦ TỊCH\s)ỦY BAN NHÂN DÂN ([^\r\n]+?)([ \t]*\r?\n(?:\r?\n)?[ \t]*Căn cứ(?=\s))/g,
+      "$1CHỦ TỊCH ỦY BAN NHÂN DÂN $2$3",
+    )
+    .replace(
+      /(?<!Chủ tịch\s)(Ủy ban nhân dân\s+[^\r\n]{1,70}?\s+(?:đề nghị|yêu cầu|thông báo)(?=\s|[,.;:!?]|$))/g,
+      "Chủ tịch $1",
+    );
   return updated
     .replace(
-      /TM\.\s*ỦY BAN NHÂN DÂN\s*\r?\n\s*CHỦ TỊCH/g,
+      /^(Nơi nhận:[ \t]{3,})TM\.\s*ỦY BAN NHÂN DÂN[ \t]*\r?\n([ \t]*\S[^\r\n]*?[ \t]{3,})CHỦ TỊCH[ \t]*$/gm,
+      (_full, noiNhanPrefix: string, recipientPart: string) =>
+        `${noiNhanPrefix}CHỦ TỊCH\n${recipientPart.trimEnd()}`,
+    )
+    .replace(
+      /TM\.\s*ỦY BAN NHÂN DÂN[ \t]*\r?\n[ \t]*CHỦ TỊCH/g,
       "CHỦ TỊCH",
     )
-    .replace(/TM\.\s*ỦY BAN NHÂN DÂN\s*/g, "")
+    .replace(/\r?\n[ \t]*TM\.\s*ỦY BAN NHÂN DÂN[ \t]*(?=\r?\n|$)/g, "")
+    .replace(/TM\.\s*ỦY BAN NHÂN DÂN[ \t]*/g, "")
     .replace(
-      /KT\.\s*CHỦ TỊCH\s*\r?\n\s*PHÓ CHỦ TỊCH/g,
+      /KT\.\s*CHỦ TỊCH[ \t]*\r?\n[ \t]*PHÓ CHỦ TỊCH/g,
       "CHỦ TỊCH",
     )
     .replace(/KT\.\s*CHỦ TỊCH/g, "CHỦ TỊCH")
-    .replace(/\r?\n[ \t]*PHÓ CHỦ TỊCH(?=\s*(?:\r?\n|$))/g, "");
+    .replace(/\r?\n[ \t]*PHÓ CHỦ TỊCH(?=[ \t]*(?:\r?\n|$))/g, "");
 }
 
 export function buildM06TaskHandoffUrl(opts: {

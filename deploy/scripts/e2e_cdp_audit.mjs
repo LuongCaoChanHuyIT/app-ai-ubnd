@@ -407,29 +407,78 @@ async function main() {
     ]);
     checks.push("Phase 2.4 M04 official docs, dialog Escape close & responsive layout: PASS");
 
-    // M05
+    // M05: Load built-in sample dossier, verify discrepancy highlights & DirectDocumentViewerDialog
     await cdp.navigate(`${BASE_URL}/xu-ly-tai-lieu?dept=NNMT`);
     await cdp.waitFor("document.querySelector('h1')");
+    await clickByText(cdp, "button", "Tải bộ hồ sơ mẫu");
+    await cdp.waitFor(
+      "document.body.innerText.includes('Đã nạp bộ hồ sơ mẫu') && Array.from(document.querySelectorAll('button')).some((b) => !b.disabled && (b.innerText || '').includes('Xem trực tiếp'))",
+      15000,
+    );
+    await clickByText(cdp, "button", "Xem trực tiếp");
+    await cdp.waitFor("Boolean(document.querySelector('[role=\"dialog\"]'))", 6000);
+    await cdp.pressEscape();
+    await cdp.waitFor("!document.querySelector('[role=\"dialog\"]')", 6000);
     await auditDomA11yAndLayout(cdp, "M05 /xu-ly-tai-lieu?dept=NNMT", [
       [1440, 900, false],
       [1280, 850, false],
       [375, 812, true],
     ]);
-    checks.push("Phase 2.5 M05 document session workspace & responsive a11y: PASS");
+    checks.push("Phase 2.5 M05 sample dossier diff, DirectDocumentViewerDialog Escape & responsive a11y: PASS");
 
-    // M06
+    // M06: Create task via Dialog & filter with unaccented Vietnamese query
     await cdp.navigate(`${BASE_URL}/dieu-hanh-cong-viec?dept=VP`);
     await cdp.waitFor("document.querySelector('h1')");
+    await clickByText(cdp, "button", "Giao nhiệm vụ mới");
+    await cdp.waitFor("Boolean(document.querySelector('#m06-task-title'))", 6000);
+    await setInputValue(
+      cdp,
+      "#m06-task-title",
+      "Kiểm tra thực địa thửa đất số 45 tờ bản đồ 12",
+    );
+    await setInputValue(cdp, "#m06-task-assignee", "Trần Minh Tuấn");
+    await clickByText(cdp, 'button[type="submit"]', "Xác nhận giao việc");
+    await cdp.waitFor(
+      "document.body.innerText.includes('Đã giao nhiệm vụ mới') || document.body.innerText.includes('thửa đất số 45')",
+      10000,
+    );
+    await setInputValue(
+      cdp,
+      'input[aria-label="Tìm kiếm nhiệm vụ có dấu hoặc không dấu"]',
+      "thua dat so 45",
+    );
+    await sleep(250);
+    await cdp.waitFor(
+      "document.body.innerText.includes('Kiểm tra thực địa thửa đất số 45')",
+      6000,
+    );
     await auditDomA11yAndLayout(cdp, "M06 /dieu-hanh-cong-viec?dept=VP", [
       [1440, 900, false],
       [1280, 850, false],
       [375, 812, true],
     ]);
-    checks.push("Phase 2.6 M06 task operations MetricStrip & responsive a11y: PASS");
+    checks.push("Phase 2.6 M06 task creation dialog, unaccented search filter & responsive a11y: PASS");
 
-    // M07 + 5 tabs + Clone tenant "UBND Phường Đa Kao"
-    await cdp.navigate(`${BASE_URL}/quan-tri-he-thong?dept=VP`);
-    await cdp.waitFor("document.querySelector('h1')");
+    // M07 + 5 tabs + Clone tenant "UBND Phường Đa Kao" + Switch & Return to default
+    for (const tabId of ["phan-quyen", "instruction", "api", "nhat-ky", "nhan-ban"]) {
+      await cdp.navigate(`${BASE_URL}/quan-tri-he-thong?dept=VP&tab=${tabId}`);
+      await cdp.waitFor("document.querySelector('h1')");
+    }
+    await cdp.waitFor("Boolean(document.querySelector('#m07-clone-commune'))", 6000);
+    const alreadyCloned = await cdp.eval(
+      "document.body.innerText.includes('UBND Phường Đa Kao')",
+    );
+    if (!alreadyCloned) {
+      await setInputValue(cdp, "#m07-clone-commune", "UBND Phường Đa Kao");
+      await setInputValue(cdp, "#m07-clone-admin", "admin@dakao.gov.vn");
+      await clickByText(cdp, 'button[type="submit"]', "Nhân bản hệ thống độc lập");
+      await cdp.waitFor("document.body.innerText.includes('UBND Phường Đa Kao')", 10000);
+    }
+    await clickByText(cdp, "button", "Chuyển sang vận hành đơn vị này");
+    await cdp.waitFor("document.body.innerText.includes('Đang vận hành')", 8000);
+    await clickByText(cdp, "button", "Quay về đơn vị gốc");
+    await cdp.waitFor("document.body.innerText.includes('Đang ở đơn vị gốc')", 8000);
+
     await auditDomA11yAndLayout(cdp, "M07 /quan-tri-he-thong?dept=VP", [
       [1440, 900, false],
       [1280, 850, false],
@@ -449,7 +498,7 @@ async function main() {
     );
     assert.ok(hasMainLandmark, "Accessibility tree missing <main> landmark");
     assert.ok(hasHeading1, "Accessibility tree missing level-1 heading");
-    checks.push("Phase 2.7 M07 admin workspace + CDP Accessibility.getFullAXTree landmarks: PASS");
+    checks.push("Phase 2.7 M07 5-tab walk, Đa Kao tenant clone/switch/return + AXTree landmarks: PASS");
 
     // =========================================================================
     // PHASE 3: Officer (canbo.nnmt@ubnd.vn) RBAC, ?dept= Lock & Mobile Sheet
