@@ -92,3 +92,28 @@ test("parseMarkdownBlocks parses fenced code blocks without leaking triple backt
     ),
   );
 });
+
+test("Wave 19: parseMarkdownBlocks supports outer-pipeless 2-col tables, escaped/code pipes inside cells, and h5/h6 headings", () => {
+  const md = [
+    "##### Chi tiết đối chiếu phụ lục",
+    "Tiêu chí | Kết quả thẩm tra",
+    "--- | ---",
+    "Mã thửa | `45 | Tờ 12`",
+    "Địa chỉ | Số 12 \\| Tổ dân phố 4",
+  ].join("\n");
+
+  const blocks = parseMarkdownBlocks(md);
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[0].type, "heading");
+  assert.equal(blocks[0].level, 4);
+  assert.equal(blocks[0].spans[0].text, "Chi tiết đối chiếu phụ lục");
+
+  const table = blocks[1];
+  assert.equal(table.type, "table");
+  assert.equal(table.headers?.length, 2);
+  assert.equal(table.rows?.length, 2);
+  assert.equal(table.rows?.[0].length, 2);
+  assert.ok(table.rows?.[0][1].some((s) => s.code && s.text === "45 | Tờ 12"));
+  assert.equal(table.rows?.[1].length, 2);
+  assert.equal(table.rows?.[1][1][0].text, "Số 12 | Tổ dân phố 4");
+});

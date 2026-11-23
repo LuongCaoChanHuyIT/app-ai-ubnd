@@ -92,17 +92,46 @@ function isTableSeparatorLine(trimmed: string): boolean {
   return /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(trimmed);
 }
 
+function splitRawTableCells(trimmed: string): string[] {
+  if (!trimmed.includes("|")) return [trimmed];
+  let clean = trimmed;
+  if (clean.startsWith("|")) clean = clean.slice(1);
+  if (clean.endsWith("|") && !clean.endsWith("\\|")) clean = clean.slice(0, -1);
+
+  const cells: string[] = [];
+  let buf = "";
+  let inCode = false;
+
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean[i];
+    if (ch === "\\" && i + 1 < clean.length && clean[i + 1] === "|" && !inCode) {
+      buf += "|";
+      i += 1;
+      continue;
+    }
+    if (ch === "`") {
+      inCode = !inCode;
+      buf += ch;
+      continue;
+    }
+    if (ch === "|" && !inCode) {
+      cells.push(buf);
+      buf = "";
+      continue;
+    }
+    buf += ch;
+  }
+  cells.push(buf);
+  return cells;
+}
+
 function isPotentialTableRow(trimmed: string): boolean {
   if (!trimmed.includes("|")) return false;
-  const pipeCount = (trimmed.match(/\|/g) ?? []).length;
-  return pipeCount >= 2;
+  return splitRawTableCells(trimmed).length >= 2;
 }
 
 function splitTableCells(trimmed: string): InlineSpan[][] {
-  let clean = trimmed;
-  if (clean.startsWith("|")) clean = clean.slice(1);
-  if (clean.endsWith("|")) clean = clean.slice(0, -1);
-  return clean.split("|").map((cell) => parseInlineSpans(cell.trim()));
+  return splitRawTableCells(trimmed).map((cell) => parseInlineSpans(cell.trim()));
 }
 
 function computeIndentLevel(rawLine: string): number {
@@ -183,8 +212,8 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
       continue;
     }
 
-    // Heading (# to ####)
-    const headingMatch = /^(#{1,4})\s+(.*)$/.exec(trimmed);
+    // Heading (# to ######, clamped to 1..4)
+    const headingMatch = /^(#{1,6})\s+(.*)$/.exec(trimmed);
     if (headingMatch) {
       const level = Math.min(4, Math.max(1, headingMatch[1].length)) as 1 | 2 | 3 | 4;
       blocks.push({

@@ -355,3 +355,19 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Fixed _normalize_field_value('so_tien') treating '1.250 triệu đồng' (1.25B) as '1,25 triệu đồng' (1.25M), added ASCII VND currency extraction, and normalized all parsed uploads & dossier fields to NFC
 
+
+## Wave 19 — GFM Pipeless/Escaped Table Parser, h5/h6 Clamping, M05 Pipe Escaping, Full SSR Build & Live Prod Verify
+- **Timestamp:** `2026-11-23 11:15:07 UTC` | **Status:** **PASS** | **Total Duration:** `66.68s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `20.29s` | Ran 140 tests in 19.340s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.54s` | pass 62 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `7.84s` | > react-router typegen && tsc |
+| Frontend Production SSR Build (npm run build) | `PASS` | `4.18s` | ✓ built in 945ms |
+| Vercel Node SSR Entrypoint Smoke (api/ssr.js) | `PASS` | `0.38s` | SSR /hello-check HTTP 200 OK |
+| Live Vercel + Render E2E Verification (--ipv4) | `PASS` | `29.45s` | } |
+
+**Wave Notes:**
+- Fixed splitRawTableCells in markdown-helpers.ts for outer-pipeless 2-col tables, \| escapes & inline-code pipes; clamped h5/h6 headings; escaped '|' in M05 Markdown tables; verified full SSR build & live Vercel<->Render
+

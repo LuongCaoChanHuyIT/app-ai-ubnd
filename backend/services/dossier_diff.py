@@ -35,6 +35,10 @@ def build_ocr_warning_banner(files: list[dict[str, Any]]) -> str:
     )
 
 
+def _escape_md_cell(text: str) -> str:
+    return (text or "").replace("|", "\\|").replace("\n", " ")
+
+
 def _dedup_keep_order(items: list[str]) -> list[str]:
     seen: set[str] = set()
     out: list[str] = []
@@ -254,7 +258,7 @@ def run_structured_session_processing(
 
         for field_key, field_label in STRUCTURED_FIELD_SPECS:
             vals_per_file = [
-                "; ".join(fields[field_key]) if fields[field_key] else "*(Không ghi nhận)*"
+                _escape_md_cell("; ".join(fields[field_key])) if fields[field_key] else "*(Không ghi nhận)*"
                 for _, fields in per_file_extracted
             ]
             for _, fields in per_file_extracted:
@@ -299,7 +303,7 @@ def run_structured_session_processing(
                 norm_sets: list[tuple[str, set[str], str]] = []
                 for f, fields in per_file_extracted:
                     vals = fields[field_key]
-                    cell = "; ".join(vals) if vals else "—"
+                    cell = _escape_md_cell("; ".join(vals)) if vals else "—"
                     raw_cells.append(cell)
                     if vals:
                         norm_sets.append(
