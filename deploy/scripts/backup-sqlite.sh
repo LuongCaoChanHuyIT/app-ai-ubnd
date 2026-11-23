@@ -4,6 +4,10 @@ set -euo pipefail
 DATA_DIR="${UBND_DATA_DIR:-/var/lib/ubnd-ai}"
 BACKUP_ROOT="${UBND_BACKUP_DIR:-/var/backups/ubnd-ai}"
 RETENTION_DAYS="${RETENTION_DAYS:-30}"
+if ! [[ "${RETENTION_DAYS}" =~ ^[0-9]+$ ]]; then
+  echo "[backup-sqlite] Invalid RETENTION_DAYS='${RETENTION_DAYS}' (must be non-negative integer)" >&2
+  exit 2
+fi
 STAMP="$(date -u +%Y-%m-%d_%H%M%S)"
 DEST_DIR="${BACKUP_ROOT}/${STAMP}"
 

@@ -13,7 +13,7 @@ from backend.auth import (
     extract_bearer_or_cookie_token,
     get_actor,
     resolve_tenant_from_request,
-    verify_auth_token,
+    verify_auth_token_claims,
     verify_password,
 )
 from backend.db import (
@@ -172,16 +172,20 @@ def logout_user(
     raw_token = extract_bearer_or_cookie_token(request, authorization, x_auth_token)
     if raw_token:
         try:
-            email = verify_auth_token(raw_token)
-            _, db_path, commune_name = resolve_tenant_from_request(
+            email, token_tid = verify_auth_token_claims(raw_token)
+            active_slug, db_path, commune_name = resolve_tenant_from_request(
                 request, x_tenant_slug
             )
             with get_conn(db_path) as conn:
                 row = conn.execute(
-                    "SELECT email, department_id FROM users_rbac WHERE lower(email) = ?",
+                    "SELECT email, role, department_id FROM users_rbac WHERE lower(email) = ?",
                     (email,),
                 ).fetchone()
-            if row:
+            if row and (
+                str(row["role"]) == "owner"
+                or not token_tid
+                or token_tid == active_slug
+            ):
                 log_audit(
                     actor_email=row["email"],
                     department_id=row["department_id"],

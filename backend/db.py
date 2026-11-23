@@ -5,6 +5,7 @@ import copy
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -1318,6 +1319,23 @@ def can_access_private_docs(
         return bool(row["private_repo_access"]) and row["department_id"] == target_dept_id
 
 
+_AUDIT_SECRET_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"AIza[0-9A-Za-z_-]{4,}"), "AIza***REDACTED***"),
+    (re.compile(r"sk-[0-9A-Za-z_-]{4,}"), "sk-***REDACTED***"),
+    (re.compile(r"(?i)(key=)[^&\s\"']+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(bearer\s+)[0-9A-Za-z._-]+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(password\s*[:=]\s*)[^\s\"']+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(ubnd_auth_token=)[^;\s\"']+"), r"\1[REDACTED]"),
+)
+
+
+def _redact_audit_detail(detail: str) -> str:
+    cleaned = str(detail or "")
+    for pattern, repl in _AUDIT_SECRET_RULES:
+        cleaned = pattern.sub(repl, cleaned)
+    return cleaned
+
+
 def log_audit(
     actor_email: str,
     department_id: str,
@@ -1326,13 +1344,14 @@ def log_audit(
     detail: str,
     db_path: Path | str | None = None,
 ) -> None:
+    safe_detail = _redact_audit_detail(detail)
     with get_conn(db_path) as conn:
         conn.execute(
             """
             INSERT INTO audit_logs(actor_email, department_id, module_code, action, detail, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (actor_email, department_id, module_code, action, detail, utc_now_iso()),
+            (actor_email, department_id, module_code, action, safe_detail, utc_now_iso()),
         )
         conn.commit()
 

@@ -288,3 +288,16 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Fixed applyAuthoritySignerOverride newline-eating footer bug + blank-line guard + Unicode lookahead for Công văn/Quyết định toggles; expanded e2e_cdp_audit.mjs across M05 sample dossier/viewer, M06 task creation/search, and M07 5-tab tenant clone/switch
 
+
+## Wave 14 — Audit Log Secret Redaction, Cross-Tenant Logout Guard & SQLite WAL Online Backup
+- **Timestamp:** `2026-11-23 10:58:30 UTC` | **Status:** **PASS** | **Total Duration:** `30.27s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `19.98s` | Ran 127 tests in 19.052s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.48s` | pass 61 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.81s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Centralized _redact_audit_detail in db.log_audit (AIza/sk-/Bearer/key=/password=/cookie), enforced token_tid check on POST /api/auth/logout, and verified online WAL multi-tenant backup + retention pruning
+
