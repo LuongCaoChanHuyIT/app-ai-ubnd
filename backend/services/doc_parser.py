@@ -11,6 +11,7 @@ from pathlib import Path
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_DOCX_XML_BYTES = 15 * 1024 * 1024
+MAX_PDF_STREAM_BYTES = 15 * 1024 * 1024
 ALLOWED_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".docx", ".pdf"}
 
 
@@ -64,7 +65,64 @@ def _extract_docx_text(content: bytes) -> tuple[str, str]:
         )
 
 
+def _unescape_pdf_literal(raw_lit: bytes) -> str:
+    unescaped = (
+        raw_lit.replace(b"\\(", b"(")
+        .replace(b"\\)", b")")
+        .replace(b"\\n", b"\n")
+        .replace(b"\\r", b"\r")
+        .replace(b"\\t", b"\t")
+        .replace(b"\\\\", b"\\")
+    )
+    if unescaped.startswith(b"\xfe\xff"):
+        return unescaped[2:].decode("utf-16-be", errors="ignore")
+    return unescaped.decode("utf-8", errors="ignore")
+
+
 def _extract_pdf_text(filename: str, content: bytes) -> tuple[str, str]:
+    # Lightweight PDF stream inspection & decompression-bomb guard (runs before & alongside pypdf)
+    chunks: list[str] = []
+    total_decoded = 0
+    lit_pattern = re.compile(rb"\(((?:\\.|[^\\()]){1,600})\)")
+
+    for stream_match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", content, re.DOTALL):
+        raw = stream_match.group(1)
+        decoded_bytes = raw
+        try:
+            decomp = zlib.decompressobj()
+            inflated = decomp.decompress(raw, MAX_PDF_STREAM_BYTES + 1)
+            if len(inflated) > MAX_PDF_STREAM_BYTES or decomp.unconsumed_tail:
+                raise FileTooLargeError(
+                    "Nội dung giải nén luồng PDF vượt quá giới hạn an toàn 15 MB."
+                )
+            decoded_bytes = inflated
+        except FileTooLargeError:
+            raise
+        except zlib.error:
+            decoded_bytes = raw
+
+        total_decoded += len(decoded_bytes)
+        if total_decoded > MAX_PDF_STREAM_BYTES:
+            raise FileTooLargeError(
+                "Tổng dung lượng giải nén PDF vượt quá giới hạn an toàn 15 MB."
+            )
+
+        # Extract kerning array strings [(...) -20 (...)] TJ
+        for tj_arr in re.finditer(rb"\[(.*?)\]\s*TJ", decoded_bytes, re.DOTALL):
+            parts = [
+                _unescape_pdf_literal(m.group(1))
+                for m in lit_pattern.finditer(tj_arr.group(1))
+            ]
+            combined_tj = "".join(parts).strip()
+            if combined_tj and any(ch.isalpha() for ch in combined_tj):
+                chunks.append(combined_tj)
+
+        # Extract standalone (...) Tj strings
+        for tj_single in re.finditer(rb"\(((?:\\.|[^\\()]){2,600})\)\s*Tj", decoded_bytes):
+            txt = _unescape_pdf_literal(tj_single.group(1)).strip()
+            if txt and any(ch.isalpha() for ch in txt):
+                chunks.append(txt)
+
     try:
         import pypdf  # type: ignore
 
@@ -73,25 +131,10 @@ def _extract_pdf_text(filename: str, content: bytes) -> tuple[str, str]:
         joined = "\n\n".join(p for p in pages if p)
         if joined.strip():
             return (joined, f"Đã trích xuất văn bản PDF ({len(reader.pages)} trang)")
+    except FileTooLargeError:
+        raise
     except Exception:
         pass
-
-    # Lightweight PDF stream inspection fallback (handles uncompressed & FlateDecode text blocks)
-    chunks: list[str] = []
-    for stream_match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", content, re.DOTALL):
-        raw = stream_match.group(1)
-        decoded_bytes = raw
-        try:
-            decoded_bytes = zlib.decompress(raw)
-        except Exception:
-            pass
-        for literal in re.findall(rb"\(([^()]{2,400})\)\s*Tj", decoded_bytes):
-            try:
-                txt = literal.decode("utf-8", errors="ignore").strip()
-                if txt and any(ch.isalpha() for ch in txt):
-                    chunks.append(txt)
-            except Exception:
-                continue
 
     joined_fallback = " ".join(chunks).strip()
     if len(joined_fallback) >= 12:
@@ -130,14 +173,14 @@ def parse_uploaded_bytes(filename: str, content: bytes) -> tuple[str, str]:
         )
 
     if ext in {".txt", ".md", ".csv"}:
-        text = content.decode("utf-8", errors="replace").strip()
+        text = content.decode("utf-8-sig", errors="replace").strip()
         return (
             text or f"[Tệp {clean_name} không có nội dung văn bản]",
             f"Đã đọc tệp văn bản ({ext})",
         )
 
     if ext == ".json":
-        raw_text = content.decode("utf-8", errors="replace").strip()
+        raw_text = content.decode("utf-8-sig", errors="replace").strip()
         try:
             parsed = json.loads(raw_text)
             pretty = json.dumps(parsed, ensure_ascii=False, indent=2)

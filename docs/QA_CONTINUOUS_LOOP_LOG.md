@@ -314,3 +314,18 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Fixed parse_commune_identity (NFD, Đặc khu, Roman-numeral wards), clean_subject_title (NFD & unaccented Ve viec/doc_type), format_legal_basis_line (duplicate số doc_num), and audit_nd30_draft NFD/unaccented expired laws
 
+
+## Wave 16 — PDF FlateDecode Zlib-Bomb Guard (413), UTF-8 BOM JSON/CSV Support & PDF TJ Array Extraction
+- **Timestamp:** `2026-11-23 11:05:11 UTC` | **Status:** **PASS** | **Total Duration:** `39.93s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `21.08s` | Ran 134 tests in 20.013s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.42s` | pass 61 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `9.08s` | > react-router typegen && tsc |
+| Frontend Production SSR Build (npm run build) | `PASS` | `4.96s` | ✓ built in 989ms |
+| Vercel Node SSR Entrypoint Smoke (api/ssr.js) | `PASS` | `0.39s` | SSR /hello-check HTTP 200 OK |
+
+**Wave Notes:**
+- Capped PDF zlib stream inflation at 15 MB (HTTP 413), decoded .txt/.md/.csv/.json via utf-8-sig to strip UTF-8 BOM, and added PDF TJ kerning array + escaped parenthesis extraction
+
