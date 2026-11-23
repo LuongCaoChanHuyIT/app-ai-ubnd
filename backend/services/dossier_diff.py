@@ -99,11 +99,11 @@ def extract_structured_fields(text: str) -> dict[str, list[str]]:
     ]
     result["to_ban_do"] = _dedup_keep_order(tbds)
 
-    # 5. Diện tích (m2)
+    # 5. Diện tích (m2) — supports Vietnamese thousand separators ("1.250 m2", "1.250,5 m2") and decimals ("120,5 m2")
     areas = [
         f"{m.group(1)} m2"
         for m in re.finditer(
-            r"(\d+(?:[.,]\d+)?)\s*(?:m2|m²|mét\s+vuông)\b",
+            r"\b(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)\s*(?:m2|m²|mét\s+vuông)\b",
             raw,
             flags=re.IGNORECASE,
         )
@@ -158,7 +158,15 @@ def _normalize_field_value(field_key: str, val: str) -> str:
     if field_key in {"thua_dat", "to_ban_do"}:
         return v.lstrip("0") or "0"
     if field_key == "dien_tich":
-        num_s = re.sub(r"[^\d.,]", "", v).replace(",", ".")
+        v_without_unit = re.sub(r"\s*(?:m2|m²|mét\s+vuông)\b.*$", "", v)
+        m_num = re.search(r"\d[\d.,]*", v_without_unit)
+        num_s = m_num.group(0) if m_num else ""
+        if "," in num_s and "." in num_s:
+            num_s = num_s.replace(".", "").replace(",", ".")
+        elif re.fullmatch(r"\d{1,3}(?:\.\d{3})+", num_s):
+            num_s = num_s.replace(".", "")
+        else:
+            num_s = num_s.replace(",", ".")
         try:
             return f"{float(num_s):.2f}"
         except ValueError:

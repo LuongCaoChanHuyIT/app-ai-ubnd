@@ -293,11 +293,15 @@ def sanitize_llm_nd30_body(raw_text: str) -> list[str]:
         "PHÓ CHỦ TỊCH",
     }
 
+    in_kinh_gui_block = False
     for raw_ln in cleaned_block.splitlines():
         ln = raw_ln.strip()
         if not ln:
+            in_kinh_gui_block = False
             continue
-        ln_no_md = re.sub(r"[*_`#]+", "", ln).strip()
+        # Convert markdown links [Label](https://...) -> Label before stripping markdown tokens
+        ln_unlinked = re.sub(r"\[([^\]]+)\]\(\s*https?://[^)]+\)", r"\1", ln)
+        ln_no_md = re.sub(r"[*_`#]+", "", ln_unlinked).strip()
         if not ln_no_md:
             continue
         upper = ln_no_md.upper()
@@ -305,13 +309,26 @@ def sanitize_llm_nd30_body(raw_text: str) -> list[str]:
 
         if any(lower.startswith(sp) for sp in stop_prefixes) or upper in {"CHỦ TỊCH", "PHÓ CHỦ TỊCH"}:
             break
+        if re.match(r"^kính\s+gửi\s*:", lower):
+            # If "Kính gửi:" has no inline recipient, skip subsequent bullet recipients until blank line or Căn cứ/Điều
+            after_colon = re.sub(r"^kính\s+gửi\s*:\s*", "", ln_no_md, flags=re.IGNORECASE).strip()
+            in_kinh_gui_block = (not after_colon) or after_colon.endswith(";")
+            continue
+        if in_kinh_gui_block:
+            if re.match(r"^[-•+]\s*", ln_no_md) and not re.match(
+                r"^[-•+]\s*(?:căn\s+cứ|điều\s+\d+)", lower
+            ):
+                if ln_no_md.endswith("."):
+                    in_kinh_gui_block = False
+                continue
+            in_kinh_gui_block = False
         if upper in skip_exact_upper:
             continue
         if "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM" in upper or "ĐỘC LẬP - TỰ DO - HẠNH PHÚC" in upper:
             continue
         if upper.startswith("ỦY BAN NHÂN DÂN") or upper.startswith("CHỦ TỊCH ỦY BAN NHÂN DÂN"):
             continue
-        if re.match(r"^(?:số\s*:|kính\s+gửi\s*:|về\s+việc\b|v/v\b|căn\s+cứ\b|theo\s+đề\s+nghị\s+của\b)", lower):
+        if re.match(r"^(?:số\s*:|về\s+việc\b|v/v\b|căn\s+cứ\b|theo\s+đề\s+nghị\s+của\b)", lower):
             continue
         if re.search(r"ngày\s+(?:\d{1,2}|\.{2,})\s+tháng\s+(?:\d{1,2}|\.{2,})\s+năm\s+\d{4}", lower):
             continue
@@ -329,7 +346,7 @@ def sanitize_llm_nd30_body(raw_text: str) -> list[str]:
         stripped = re.sub(r"\[[^\]]*\]", "", stripped)
         stripped = stripped.replace("...", "").replace("…", "")
         stripped = re.sub(r"\./\.$", ".", stripped).strip()
-        stripped = " ".join(stripped.split())
+        stripped = re.sub(r"\s+([.,;:!?])", r"\1", " ".join(stripped.split()))
         if len(stripped) >= 12:
             lines.append(stripped)
 

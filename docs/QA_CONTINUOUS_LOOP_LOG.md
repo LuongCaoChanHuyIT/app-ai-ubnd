@@ -54,3 +54,29 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 | Frontend Node Tests (npm test) | `PASS` | `4.37s` | pass 53 / fail 0 |
 | Frontend Typecheck (react-router typegen && tsc) | `PASS` | `4.47s` | > react-router typegen && tsc |
 
+
+## Wave 2 — 72-Matrix ND30, Gemini 4 Cascade & Dossier Diff Fuzz
+- **Timestamp:** `2026-11-23 09:47:44 UTC` | **Status:** **FAIL** | **Total Duration:** `20.52s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `FAIL` | `10.35s` | FAILED (failures=1) |
+| Frontend Node Tests (npm test) | `PASS` | `4.40s` | pass 53 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.77s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Fixed multiline Kính gửi recipient leakage & markdown link deletion in sanitize_llm_nd30_body; fixed Vietnamese thousand-separator area parsing (1.250 m2 / 1.250,5 m2) in dossier_diff.py
+
+
+## Wave 2 — 72-Matrix ND30, Gemini 4 Cascade & Dossier Diff Fuzz (GREEN)
+- **Timestamp:** `2026-11-23 09:49:18 UTC` | **Status:** **PASS** | **Total Duration:** `30.42s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `17.31s` | Ran 104 tests in 15.491s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.75s` | pass 53 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `8.36s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Fixed m2 unit '2' digit bleed in _normalize_field_value('dien_tich'), thousand-separator area parsing, and multiline Kính gửi / markdown link sanitizer
+
