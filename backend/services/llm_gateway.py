@@ -271,24 +271,36 @@ def resolve_active_llm_config(db_path: Path | str | None = None) -> LlmConfig | 
         or os.getenv("GOOGLE_API_KEY", "").strip()
     )
     if gemini_env_key:
-        return LlmConfig(
-            provider="google-gemini",
-            base_url=os.getenv("GEMINI_BASE_URL", DEFAULT_GEMINI_BASE_URL).strip()
-            or DEFAULT_GEMINI_BASE_URL,
-            model_name=normalize_gemini_model(
-                os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
-            ),
-            api_key=gemini_env_key,
+        gem_base = (
+            os.getenv("GEMINI_BASE_URL", DEFAULT_GEMINI_BASE_URL).strip()
+            or DEFAULT_GEMINI_BASE_URL
         )
+        try:
+            validate_safe_connector_base_url(gem_base)
+            return LlmConfig(
+                provider="google-gemini",
+                base_url=gem_base,
+                model_name=normalize_gemini_model(
+                    os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+                ),
+                api_key=gemini_env_key,
+            )
+        except ValueError:
+            pass
 
     openai_env_key = os.getenv("LLM_API_KEY", "").strip()
     if openai_env_key:
-        return LlmConfig(
-            provider="openai-compatible",
-            base_url=os.getenv("LLM_BASE_URL", "https://api.openai.com/v1").strip(),
-            model_name=os.getenv("LLM_MODEL", "gpt-4o-mini").strip(),
-            api_key=openai_env_key,
-        )
+        oai_base = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1").strip() or "https://api.openai.com/v1"
+        try:
+            validate_safe_connector_base_url(oai_base)
+            return LlmConfig(
+                provider="openai-compatible",
+                base_url=oai_base,
+                model_name=os.getenv("LLM_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini",
+                api_key=openai_env_key,
+            )
+        except ValueError:
+            pass
 
     return None
 
@@ -354,15 +366,22 @@ def _call_openai_compatible_text(
             "messages": messages,
         },
         timeout=timeout,
+        follow_redirects=False,
     )
     if resp.status_code == 200:
         data = resp.json()
-        text = (
-            data.get("choices", [{}])[0]
-            .get("message", {})
-            .get("content", "")
-            .strip()
-        )
+        if not isinstance(data, dict):
+            return None
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            return None
+        message_obj = choices[0].get("message")
+        if not isinstance(message_obj, dict):
+            return None
+        raw_content = message_obj.get("content")
+        if not isinstance(raw_content, str):
+            return None
+        text = raw_content.strip()
         return text or None
     return None
 

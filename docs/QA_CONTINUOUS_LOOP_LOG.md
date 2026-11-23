@@ -384,3 +384,16 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Added X-Content-Type-Options: nosniff, Content-Security-Policy on non-PDF inline streams, neutralized text/html & image/svg MIME types, and enforced parsed hostname + safe-char checks in _validate_safe_source_url & isSafeHttpUrl
 
+
+## Wave 21 — LLM Gateway Empty-Choices/Null-Content Crash Fix, Redirect Lock & Env SSRF Guard
+- **Timestamp:** `2026-11-23 11:21:14 UTC` | **Status:** **PASS** | **Total Duration:** `34.46s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `22.32s` | Ran 144 tests in 21.392s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.55s` | pass 62 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `7.59s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Fixed IndexError/AttributeError on OpenAI-compatible choices=[] or content=null responses, enforced follow_redirects=False, and validated GEMINI_BASE_URL/LLM_BASE_URL env vars against SSRF
+
