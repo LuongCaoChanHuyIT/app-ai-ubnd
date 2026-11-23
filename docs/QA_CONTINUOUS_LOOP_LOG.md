@@ -150,3 +150,18 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Fixed cross-department kho_rieng IDOR in GET /api/m04/update-requests and PATCH /api/m04/update-requests/{id}/review; verified full M05->M01->M02->M03->M06 and M04->M01->M07 chains
 
+
+## Wave 7 — Deep WIG & WCAG 2.2 Label, rel=noopener, Button Type & AutoFocus Invariants
+- **Timestamp:** `2026-11-23 10:10:21 UTC` | **Status:** **PASS** | **Total Duration:** `28.94s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `12.72s` | Ran 109 tests in 11.857s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.53s` | pass 57 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `8.42s` | > react-router typegen && tsc |
+| Frontend Production SSR Build (npm run build) | `PASS` | `2.99s` | ✓ built in 557ms |
+| Vercel Node SSR Entrypoint Smoke (api/ssr.js) | `PASS` | `0.28s` | SSR /hello-check HTTP 200 OK |
+
+**Wave Notes:**
+- Fixed unlabeled sourceUrlDraft Input in DirectDocumentViewerDialog with explicit htmlFor/id; added rel=noopener noreferrer in welcome.tsx; locked static WIG/WCAG 2.2 scanner across all TSX files
+

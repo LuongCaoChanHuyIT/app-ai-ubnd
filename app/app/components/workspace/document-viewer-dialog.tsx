@@ -400,11 +400,15 @@ export function DirectDocumentViewerDialog({
                   onSubmit={handleSaveSourceUrl}
                   className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5"
                 >
-                  <span className="text-xs font-semibold text-slate-700 flex items-center gap-1 shrink-0">
+                  <label
+                    htmlFor="viewer-source-url-input"
+                    className="text-xs font-semibold text-slate-700 flex items-center gap-1 shrink-0"
+                  >
                     <Link2 aria-hidden="true" className="h-3.5 w-3.5 text-[#1B4D89]" />
                     Link dẫn nguồn:
-                  </span>
+                  </label>
                   <Input
+                    id="viewer-source-url-input"
                     value={sourceUrlDraft}
                     onChange={(e) => setSourceUrlDraft(e.target.value)}
                     placeholder="https://vbpl.vn/… hoặc cổng văn bản chính thức"
