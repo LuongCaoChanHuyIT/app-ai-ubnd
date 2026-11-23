@@ -111,3 +111,29 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Headless Chrome CDP E2E + Accessibility.getFullAXTree passed 12/12 phases across 1440x900, 1280x850, 375x812 (0 console.error, 0 pageerror, 0 HTTP 5xx); verified live Vercel + Render over IPv4
 
+
+## Wave 5 — Concurrent 16-Thread SQLite WAL & 4D Session Deep-Copy Isolation
+- **Timestamp:** `2026-11-23 10:05:12 UTC` | **Status:** **FAIL** | **Total Duration:** `20.87s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `FAIL` | `10.71s` | FAILED (errors=26) |
+| Frontend Node Tests (npm test) | `PASS` | `4.45s` | pass 56 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.71s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Enabled SQLite WAL + busy_timeout=15000; fixed shallow-copy dict/list mutation leak in EphemeralSessionStore; verified 16-thread multi-tenant stress
+
+
+## Wave 5 — Concurrent 16-Thread SQLite WAL & 4D Session Deep-Copy Isolation (GREEN)
+- **Timestamp:** `2026-11-23 10:06:01 UTC` | **Status:** **PASS** | **Total Duration:** `21.57s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `11.42s` | Ran 107 tests in 10.652s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.48s` | pass 56 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.67s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Enabled SQLite WAL + busy_timeout=15000; deep-copied EphemeralSessionStore snapshots; passed 16-thread multi-tenant stress
+

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import hashlib
 import hmac
 import os
@@ -121,6 +122,8 @@ def get_conn(db_path: Path | str | None = None) -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(str(resolved), timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA busy_timeout = 15000;")
+    conn.execute("PRAGMA journal_mode = WAL;")
     try:
         yield conn
     finally:
@@ -1382,8 +1385,8 @@ class EphemeralSessionStore:
                 "tenant_slug": state["tenant_slug"],
                 "department_id": state["department_id"],
                 "created_at": state["created_at"],
-                "files": list(state["files"]),
-                "messages": list(state["messages"]),
+                "files": copy.deepcopy(state["files"]),
+                "messages": copy.deepcopy(state["messages"]),
             }
 
     def add_file(
@@ -1398,7 +1401,7 @@ class EphemeralSessionStore:
         department_id: str = "VP",
     ) -> dict[str, Any]:
         key = self._compose_key(session_id, tenant_slug, actor_email, department_id)
-        rec = dict(record)
+        rec = copy.deepcopy(record)
         rec["mime_type"] = mime_type
         rec["has_raw"] = bool(raw_bytes)
         with self._lock:
@@ -1463,7 +1466,7 @@ class EphemeralSessionStore:
                     "files": [],
                     "messages": [],
                 }
-            self._sessions[key]["messages"].append(dict(msg))
+            self._sessions[key]["messages"].append(copy.deepcopy(msg))
         return self.get_or_create(
             session_id,
             tenant_slug=tenant_slug,
