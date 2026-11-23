@@ -425,3 +425,16 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Blocked cloning reserved 'default' tenant slug (409) that duplicated keys in available_tenants, and synchronized M06 status='hoan_thanh' <-> progress=100 bidirectionally
 
+
+## Wave 24 — HTTPS Secure Cookie Attribute (CWE-614), Complete 3-Cookie Logout Cleanup & M07 Sidebar aria-current Sync
+- **Timestamp:** `2026-11-23 11:30:31 UTC` | **Status:** **PASS** | **Total Duration:** `33.12s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `21.21s` | Ran 148 tests in 20.312s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.49s` | pass 63 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `7.42s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Appended '; Secure' to browser cookies on https: origins, cleared all 3 session cookies (ubnd_auth_token/ubnd_actor_email/ubnd_tenant_slug) with production Secure flag on /api/auth/logout, and normalized M07 tab in workspace-shell
+

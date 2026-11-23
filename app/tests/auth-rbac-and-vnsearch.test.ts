@@ -176,3 +176,58 @@ test("NFD decomposed Vietnamese strings fold and match identically to NFC, and s
     "/soan-thao-kiem-tra?dept=KT",
   );
 });
+
+test("Wave 24: browser cookies append Secure attribute on HTTPS origins and workspace-shell normalizes M07 active tab", () => {
+  const prevWin = (globalThis as Record<string, unknown>).window;
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  const writtenCookies: string[] = [];
+
+  try {
+    const store = new Map<string, string>();
+    (globalThis as Record<string, unknown>).window = {
+      location: { protocol: "https:" },
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      },
+      dispatchEvent: () => true,
+    };
+    (globalThis as Record<string, unknown>).document = {
+      get cookie() {
+        return "";
+      },
+      set cookie(val: string) {
+        writtenCookies.push(val);
+      },
+    };
+
+    setAuthSession({
+      token: "https-tok.123",
+      actorEmail: "tsh.co@tshorg.vn",
+      tenantSlug: "default",
+    });
+    assert.ok(writtenCookies.length >= 1);
+    for (const c of writtenCookies) {
+      assert.match(c, /;\s*Secure\b/, `Expected Secure attribute on HTTPS cookie: ${c}`);
+    }
+
+    writtenCookies.length = 0;
+    clearAuthSession();
+    assert.ok(writtenCookies.length >= 1);
+    for (const c of writtenCookies) {
+      assert.match(c, /;\s*Secure\b/, `Expected Secure attribute when clearing HTTPS cookie: ${c}`);
+    }
+  } finally {
+    if (prevWin === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = prevWin;
+    if (prevDoc === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = prevDoc;
+  }
+
+  const shellSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/components/layout/workspace-shell.tsx"),
+    "utf-8",
+  );
+  assert.match(shellSrc, /normalizeAdminTab\(activeTabParam\)/);
+});

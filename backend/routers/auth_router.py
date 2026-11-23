@@ -198,7 +198,14 @@ def logout_user(
         except HTTPException:
             pass
 
-    response.delete_cookie(key=AUTH_COOKIE_NAME, path="/")
+    is_secure = os.environ.get("UBND_ENV", "").strip().lower() == "production"
+    for cookie_key in (AUTH_COOKIE_NAME, "ubnd_actor_email", "ubnd_tenant_slug"):
+        response.delete_cookie(
+            key=cookie_key,
+            path="/",
+            samesite="lax",
+            secure=is_secure,
+        )
     return {"logged_out": True}
 
 

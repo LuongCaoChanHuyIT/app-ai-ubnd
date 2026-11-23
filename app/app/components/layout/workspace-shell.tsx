@@ -46,6 +46,7 @@ import {
   canManageDepartmentTasks,
   canManageOfficialDocs,
   isDepartmentLockedForRole,
+  normalizeAdminTab,
   normalizeM04Tab,
   resolveEffectiveDepartmentForUser,
 } from "~/lib/m06-m07-helpers";
@@ -285,7 +286,7 @@ export function WorkspaceShell({
       return m04Tab !== "de_nghi";
     }
     if (item.pathname === "/quan-tri-he-thong") {
-      const effectiveTab = activeTabParam || "phan-quyen";
+      const effectiveTab = normalizeAdminTab(activeTabParam);
       return item.tab === effectiveTab;
     }
     return true;

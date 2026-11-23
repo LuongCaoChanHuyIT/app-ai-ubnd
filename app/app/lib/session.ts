@@ -65,14 +65,21 @@ export function parseServerCookies(cookieHeader: string | null | undefined): {
   return { actorEmail, tenantSlug, authToken };
 }
 
+function resolveSecureCookieSuffix(): string {
+  if (typeof window !== "undefined" && window.location?.protocol === "https:") {
+    return "; Secure";
+  }
+  return "";
+}
+
 function writeBrowserCookie(name: string, value: string): void {
   if (typeof document === "undefined") return;
-  document.cookie = `${name}=${encodeURIComponent(value)}; ${COOKIE_ATTRS}`;
+  document.cookie = `${name}=${encodeURIComponent(value)}; ${COOKIE_ATTRS}${resolveSecureCookieSuffix()}`;
 }
 
 function clearBrowserCookie(name: string): void {
   if (typeof document === "undefined") return;
-  document.cookie = `${name}=; ${CLEAR_COOKIE_ATTRS}`;
+  document.cookie = `${name}=; ${CLEAR_COOKIE_ATTRS}${resolveSecureCookieSuffix()}`;
 }
 
 export function buildScopedSessionKey(
