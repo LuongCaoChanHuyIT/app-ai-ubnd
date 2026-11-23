@@ -453,3 +453,16 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Enforced UBND_SHOW_DEMO_ACCOUNTS on /api/bootstrap to block public RBAC user enumeration, added X-Forwarded-Proto HTTPS Secure flag to SSR fail-closed Set-Cookie, and re-verified 12/12 Chrome CDP E2E
 
+
+## Wave 26 — Shorthand Legal Citation Search ('Nghị định 101', 'Luật 65', 'Thông tư 85', 'Quyết định 24', '101')
+- **Timestamp:** `2026-11-23 11:38:13 UTC` | **Status:** **PASS** | **Total Duration:** `31.34s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `21.06s` | Ran 150 tests in 20.284s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.50s` | pass 63 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.78s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Added _score_shorthand_doc_number in legal_kb.py resolving accented & unaccented '<doc_kind> [số] <number>' and pure numeric doc_number prefix lookups across M04 & M01 without weakening off-topic guardrails
+

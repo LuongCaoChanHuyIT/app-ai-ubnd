@@ -249,6 +249,37 @@ def decompose_question_clauses(message: str) -> list[str]:
     return clauses if clauses else [raw]
 
 
+_SHORTHAND_DOC_KIND_RE = re.compile(
+    r"\b(nghi\s+dinh|bo\s+luat|luat|thong\s+tu|quyet\s+dinh|phap\s+lenh|chi\s+thi|ke\s+hoach)\s+(?:so\s+)?(\d{1,4})(?!/)\b"
+)
+
+
+def _score_shorthand_doc_number(cleaned_q_folded: str, doc: dict[str, Any]) -> int:
+    doc_num_raw = (doc.get("doc_number") or "").strip()
+    if "/" not in doc_num_raw:
+        return 0
+    lead_part = doc_num_raw.split("/", 1)[0].strip()
+    if not lead_part.isdigit():
+        return 0
+    doc_lead_norm = lead_part.lstrip("0") or "0"
+    doc_type_f = fold_vietnamese(doc.get("doc_type") or "")
+
+    for m in _SHORTHAND_DOC_KIND_RE.finditer(cleaned_q_folded):
+        kind_f = " ".join(m.group(1).split())
+        q_num_norm = m.group(2).lstrip("0") or "0"
+        if q_num_norm == doc_lead_norm and (
+            kind_f == doc_type_f or kind_f in doc_type_f or doc_type_f in kind_f
+        ):
+            return 48
+
+    if re.fullmatch(r"(?:so\s+)?\d{1,4}", cleaned_q_folded):
+        digits = re.sub(r"\D", "", cleaned_q_folded)
+        if digits not in {"2024", "2025", "2026", "2027"}:
+            if (digits.lstrip("0") or "0") == doc_lead_norm:
+                return 38
+    return 0
+
+
 def _score_folded_query(
     cleaned_q_folded: str,
     rows: list[dict[str, Any]],
@@ -256,7 +287,7 @@ def _score_folded_query(
     min_score: int = 8,
 ) -> list[tuple[int, dict[str, Any]]]:
     words_f = _tokenize_words(cleaned_q_folded)
-    if not words_f:
+    if not words_f and not cleaned_q_folded.isdigit():
         return []
 
     meaningful_unigrams_f = [
@@ -314,7 +345,7 @@ def _score_folded_query(
         content_f = fold_vietnamese(doc["content"])
         full_f = f"{doc_num_f} {title_f} {summary_f} {content_f}"
 
-        topic_score = 0
+        topic_score = _score_shorthand_doc_number(cleaned_q_folded, doc)
         if cleaned_q_folded == doc_num_f or (
             len(cleaned_q_folded) >= 5 and doc_num_f in cleaned_q_folded
         ):
@@ -396,7 +427,7 @@ def _score_single_query(
         return []
 
     words = _tokenize_words(cleaned_q)
-    if not words:
+    if not words and not cleaned_q.isdigit():
         return []
 
     meaningful_unigrams = [
@@ -437,6 +468,7 @@ def _score_single_query(
 
     is_single_term_lookup = len(words) == 1 and (words[0] not in VIETNAMESE_ADMIN_STOPWORDS)
 
+    cleaned_q_folded_once = fold_vietnamese(cleaned_q)
     scored: list[tuple[int, dict[str, Any]]] = []
     for doc in rows:
         doc_num_l = doc["doc_number"].lower()
@@ -445,7 +477,7 @@ def _score_single_query(
         content_l = doc["content"].lower()
         full_l = f"{doc_num_l} {title_l} {summary_l} {content_l}"
 
-        topic_score = 0
+        topic_score = _score_shorthand_doc_number(cleaned_q_folded_once, doc)
 
         # 1. Exact doc_number or code reference
         if cleaned_q == doc_num_l or (len(cleaned_q) >= 5 and doc_num_l in cleaned_q):
