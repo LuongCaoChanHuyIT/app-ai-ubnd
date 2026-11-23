@@ -95,3 +95,19 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Fixed missing ?dept=VP masking in shouldRevalidate across layout/M04/M07; preserved multiple Set-Cookie headers via getSetCookie() in api-proxy.ts; verified SSR fail-closed auth & dept lock over HTTP
 
+
+## Wave 4 — Full-Story Browser E2E, Accessibility Audit & Live Production Verify
+- **Timestamp:** `2026-11-23 10:03:10 UTC` | **Status:** **PASS** | **Total Duration:** `60.51s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `10.82s` | Ran 104 tests in 10.083s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.44s` | pass 56 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.56s` | > react-router typegen && tsc |
+| Frontend Production SSR Build (npm run build) | `PASS` | `3.01s` | ✓ built in 552ms |
+| Vercel Node SSR Entrypoint Smoke (api/ssr.js) | `PASS` | `0.29s` | SSR /hello-check HTTP 200 OK |
+| Live Vercel + Render E2E Verification (--ipv4) | `PASS` | `36.39s` | } |
+
+**Wave Notes:**
+- Headless Chrome CDP E2E + Accessibility.getFullAXTree passed 12/12 phases across 1440x900, 1280x850, 375x812 (0 console.error, 0 pageerror, 0 HTTP 5xx); verified live Vercel + Render over IPv4
+
