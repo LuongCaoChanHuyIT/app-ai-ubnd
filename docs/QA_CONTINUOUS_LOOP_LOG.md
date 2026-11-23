@@ -80,3 +80,18 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Fixed m2 unit '2' digit bleed in _normalize_field_value('dien_tich'), thousand-separator area parsing, and multiline Kính gửi / markdown link sanitizer
 
+
+## Wave 3 — SSR Loaders, shouldRevalidate & Multi-Set-Cookie Proxy Contracts
+- **Timestamp:** `2026-11-23 09:51:56 UTC` | **Status:** **PASS** | **Total Duration:** `25.14s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `11.22s` | Ran 104 tests in 10.225s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.52s` | pass 56 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.97s` | > react-router typegen && tsc |
+| Frontend Production SSR Build (npm run build) | `PASS` | `3.13s` | ✓ built in 632ms |
+| Vercel Node SSR Entrypoint Smoke (api/ssr.js) | `PASS` | `0.30s` | SSR /hello-check HTTP 200 OK |
+
+**Wave Notes:**
+- Fixed missing ?dept=VP masking in shouldRevalidate across layout/M04/M07; preserved multiple Set-Cookie headers via getSetCookie() in api-proxy.ts; verified SSR fail-closed auth & dept lock over HTTP
+

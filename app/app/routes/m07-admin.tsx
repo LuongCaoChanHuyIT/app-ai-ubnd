@@ -92,26 +92,14 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Textarea } from "~/components/ui/textarea";
 
+import { shouldRevalidateM07 } from "~/lib/route-revalidation";
+
 export function meta({ }: Route.MetaArgs) {
   return [{ title: "Mô-đun 07 · Phân quyền & Quản trị hệ thống — UBND Xã, Phường" }];
 }
 
-export function shouldRevalidate({
-  currentUrl,
-  nextUrl,
-  formMethod,
-  defaultShouldRevalidate,
-}: ShouldRevalidateFunctionArgs): boolean {
-  if (formMethod) return defaultShouldRevalidate;
-  if (currentUrl.href === nextUrl.href) return true;
-  if (
-    currentUrl.pathname === nextUrl.pathname &&
-    (currentUrl.searchParams.get("dept") ?? "VP") ===
-      (nextUrl.searchParams.get("dept") ?? "VP")
-  ) {
-    return false;
-  }
-  return defaultShouldRevalidate;
+export function shouldRevalidate(args: ShouldRevalidateFunctionArgs): boolean {
+  return shouldRevalidateM07(args);
 }
 
 export async function loader({ request }: Route.LoaderArgs) {

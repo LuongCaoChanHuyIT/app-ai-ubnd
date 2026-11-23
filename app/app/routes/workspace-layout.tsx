@@ -17,6 +17,7 @@ import {
   TENANT_COOKIE_NAME,
   parseServerCookies,
 } from "~/lib/session";
+import { shouldRevalidateWorkspaceLayout } from "~/lib/route-revalidation";
 import { WorkspaceShell } from "~/components/layout/workspace-shell";
 
 const FALLBACK_DEPARTMENTS: Department[] = [
@@ -57,24 +58,8 @@ const FALLBACK_DEPARTMENTS: Department[] = [
   },
 ];
 
-export function shouldRevalidate({
-  currentUrl,
-  nextUrl,
-  formMethod,
-  defaultShouldRevalidate,
-}: ShouldRevalidateFunctionArgs): boolean {
-  if (formMethod) return defaultShouldRevalidate;
-  // Explicit revalidator.revalidate() has identical href -> must revalidate (e.g., switchTenant)
-  if (currentUrl.href === nextUrl.href) return true;
-  // Same pathname + same ?dept= means pure in-page tab/search/filter param update -> skip layout roundtrip
-  if (
-    currentUrl.pathname === nextUrl.pathname &&
-    (currentUrl.searchParams.get("dept") ?? "VP") ===
-      (nextUrl.searchParams.get("dept") ?? "VP")
-  ) {
-    return false;
-  }
-  return defaultShouldRevalidate;
+export function shouldRevalidate(args: ShouldRevalidateFunctionArgs): boolean {
+  return shouldRevalidateWorkspaceLayout(args);
 }
 
 export async function loader({ request }: Route.LoaderArgs) {

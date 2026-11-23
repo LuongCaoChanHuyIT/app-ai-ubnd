@@ -59,9 +59,19 @@ export async function proxyApiRequest(request: Request): Promise<Response> {
     if (contentDisposition) {
       responseHeaders.set("content-disposition", contentDisposition);
     }
-    const setCookie = upstream.headers.get("set-cookie");
-    if (setCookie) {
-      responseHeaders.set("set-cookie", setCookie);
+    const setCookies =
+      typeof upstream.headers.getSetCookie === "function"
+        ? upstream.headers.getSetCookie()
+        : [];
+    if (setCookies.length > 0) {
+      for (const cookie of setCookies) {
+        responseHeaders.append("set-cookie", cookie);
+      }
+    } else {
+      const setCookie = upstream.headers.get("set-cookie");
+      if (setCookie) {
+        responseHeaders.set("set-cookie", setCookie);
+      }
     }
 
     return new Response(upstream.body, {
