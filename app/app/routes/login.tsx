@@ -21,7 +21,7 @@ import {
   type RbacUser,
   type TenantSummary,
 } from "~/lib/api";
-import { parseServerCookies } from "~/lib/session";
+import { parseServerCookies, sanitizeLoginNextPath } from "~/lib/session";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -130,7 +130,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   if (authToken) {
     try {
-      await apiRequest("/api/auth/me", {
+      const me = await apiRequest<{ user: RbacUser }>("/api/auth/me", {
         baseUrl,
         headers: {
           Authorization: `Bearer ${authToken}`,
@@ -138,10 +138,9 @@ export async function loader({ request }: Route.LoaderArgs) {
         },
       });
       const url = new URL(request.url);
-      const rawNext = url.searchParams.get("next") ?? "/";
-      const safeNext =
-        rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/";
-      return redirect(safeNext);
+      return redirect(
+        sanitizeLoginNextPath(url.searchParams.get("next"), me.user.department_id),
+      );
     } catch {
       // Token expired or invalid -> render login form
     }
@@ -215,11 +214,7 @@ export default function LoginRoute({ loaderData }: Route.ComponentProps) {
   }, [tenantSlug]);
 
   function resolveDestination(user: RbacUser): string {
-    const rawNext = searchParams.get("next") ?? "";
-    if (rawNext.startsWith("/") && !rawNext.startsWith("//")) {
-      return rawNext;
-    }
-    return `/?dept=${encodeURIComponent(user.department_id)}`;
+    return sanitizeLoginNextPath(searchParams.get("next"), user.department_id);
   }
 
   async function submitCredentials(targetEmail: string, targetPassword: string) {

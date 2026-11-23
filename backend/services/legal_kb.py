@@ -225,7 +225,8 @@ FOLDED_CONCEPT_TRIGGERS: list[tuple[tuple[str, ...], tuple[str, ...], tuple[str,
 
 
 def _tokenize_words(text: str) -> list[str]:
-    cleaned = re.sub(r"[^\w/\-.]+", " ", (text or "").lower())
+    normalized = unicodedata.normalize("NFC", text or "")
+    cleaned = re.sub(r"[^\w/\-.]+", " ", normalized.lower())
     return [tok.strip(".-/") for tok in cleaned.split() if len(tok.strip(".-/")) >= 2]
 
 
@@ -236,7 +237,7 @@ def _word_in_text(word: str, haystack: str) -> bool:
 
 def decompose_question_clauses(message: str) -> list[str]:
     """Split multi-part citizen/officer questions into distinct operational sub-clauses."""
-    raw = " ".join((message or "").split())
+    raw = " ".join(unicodedata.normalize("NFC", message or "").split())
     if not raw:
         return []
     parts = re.split(
@@ -390,7 +391,7 @@ def _score_single_query(
     department_id: str,
     min_score: int = 8,
 ) -> list[tuple[int, dict[str, Any]]]:
-    cleaned_q = " ".join((query or "").lower().split())
+    cleaned_q = " ".join(unicodedata.normalize("NFC", query or "").lower().split())
     if not cleaned_q:
         return []
 
@@ -583,7 +584,7 @@ def search_official_docs_smart(
         params.append(dept_clean)
         rows = [serialize_official_doc(r) for r in conn.execute(sql, params).fetchall()]
 
-    cleaned_q = (query or "").strip()
+    cleaned_q = unicodedata.normalize("NFC", (query or "")).strip()
     if not cleaned_q:
         return rows
 

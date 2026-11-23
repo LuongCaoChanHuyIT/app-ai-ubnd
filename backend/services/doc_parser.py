@@ -90,7 +90,12 @@ def _extract_pdf_text(filename: str, content: bytes) -> tuple[str, str]:
 
 
 def parse_uploaded_bytes(filename: str, content: bytes) -> tuple[str, str]:
-    clean_name = Path(filename or "tai_lieu").name
+    raw_name = filename if filename is not None else "tai_lieu"
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_name):
+        raise UnsupportedFileError(
+            "Tên tệp chứa ký tự điều khiển hoặc ký tự rỗng không hợp lệ."
+        )
+    clean_name = Path(raw_name or "tai_lieu").name
     ext = Path(clean_name).suffix.lower()
 
     if ext not in ALLOWED_EXTENSIONS:

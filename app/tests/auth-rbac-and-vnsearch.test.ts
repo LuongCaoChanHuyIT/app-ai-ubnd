@@ -15,6 +15,7 @@ import {
   clearAuthSession,
   getActiveAuthToken,
   parseServerCookies,
+  sanitizeLoginNextPath,
   setAuthSession,
 } from "../app/lib/session.ts";
 import {
@@ -144,5 +145,31 @@ test("DirectDocumentViewerDialog keys PDF blob effect on primitive IDs instead o
   assert.doesNotMatch(
     viewerSrc,
     /\},\s*\[open,\s*target,\s*isPdfBinary/,
+  );
+});
+
+test("NFD decomposed Vietnamese strings fold and match identically to NFC, and sanitizeLoginNextPath blocks open redirects", () => {
+  const nfc = "Nghị định 30/2020/NĐ-CP — Hộ tịch & Đất đai";
+  const nfd = nfc.normalize("NFD");
+  assert.notEqual(nfc, nfd);
+  assert.equal(foldVietnamese(nfd), foldVietnamese(nfc));
+  assert.equal(
+    matchesVietnameseQuery(nfd, "nghi dinh 30 ho tich dat dai"),
+    true,
+  );
+  assert.equal(
+    matchesVietnameseQuery(nfc, "Nghi\u0323 \u0111i\u0323nh 30 h\u00f4\u0323 ti\u0323ch".normalize("NFD")),
+    true,
+  );
+
+  assert.equal(sanitizeLoginNextPath("//evil.com", "VP"), "/?dept=VP");
+  assert.equal(sanitizeLoginNextPath("/\\evil.com", "KT"), "/?dept=KT");
+  assert.equal(sanitizeLoginNextPath("https://evil.com/phish", "VHXH"), "/?dept=VHXH");
+  assert.equal(sanitizeLoginNextPath("javascript:alert(1)", "NNMT"), "/?dept=NNMT");
+  assert.equal(sanitizeLoginNextPath("/path\r\nSet-Cookie: bad=1", "VP"), "/?dept=VP");
+  assert.equal(sanitizeLoginNextPath("", "KT"), "/?dept=KT");
+  assert.equal(
+    sanitizeLoginNextPath("/soan-thao-kiem-tra?dept=KT", "VP"),
+    "/soan-thao-kiem-tra?dept=KT",
   );
 });

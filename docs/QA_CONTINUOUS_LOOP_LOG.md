@@ -18,3 +18,16 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Closed raw sqlite3 connections with contextlib.closing; added IPv4 fallback to verify-live-deployment.py
 
+
+## Wave 1 — Security, Cross-Tenant Replay, Binary RBAC & NFD Unicode
+- **Timestamp:** `2026-11-23 09:41:53 UTC` | **Status:** **FAIL** | **Total Duration:** `21.66s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `FAIL` | `11.78s` | FAILED (failures=2) |
+| Frontend Node Tests (npm test) | `PASS` | `4.50s` | pass 53 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.38s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Fixed NFD Vietnamese query tokenization bug in legal_kb.py; blocked null/control-char filenames (CWE-158) + pre-parse RBAC check on M04 attachments; hardened login SSR & client ?next= open-redirect guard
+

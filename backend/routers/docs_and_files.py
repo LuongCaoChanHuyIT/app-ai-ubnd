@@ -334,7 +334,22 @@ async def upload_official_document_attachment(
     file: UploadFile = File(...),
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
-    filename = Path(file.filename or "van_ban.pdf").name
+    with get_conn(actor.db_path) as conn:
+        existing = conn.execute(
+            "SELECT id, doc_number, tier, department_id FROM official_documents WHERE id = ?",
+            (doc_id,),
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Không tìm thấy văn bản.")
+        _assert_can_write_doc(actor, existing)
+
+    raw_filename = file.filename or "van_ban.pdf"
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_filename):
+        raise HTTPException(
+            status_code=400,
+            detail="Tên tệp chứa ký tự điều khiển hoặc ký tự rỗng không hợp lệ.",
+        )
+    filename = Path(raw_filename).name
     raw_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
     try:
         parse_uploaded_bytes(filename, raw_bytes)
@@ -345,14 +360,6 @@ async def upload_official_document_attachment(
 
     mime_type = _infer_mime_type(filename, file.content_type)
     with get_conn(actor.db_path) as conn:
-        existing = conn.execute(
-            "SELECT id, doc_number, tier, department_id FROM official_documents WHERE id = ?",
-            (doc_id,),
-        ).fetchone()
-        if not existing:
-            raise HTTPException(status_code=404, detail="Không tìm thấy văn bản.")
-        _assert_can_write_doc(actor, existing)
-
         conn.execute(
             """
             UPDATE official_documents
@@ -590,7 +597,13 @@ async def upload_session_document(
     effective_dept = (department_id or actor.department_id).strip().upper()
     enforce_dept_scope(actor, effective_dept)
 
-    filename = Path(file.filename or "tai_lieu.txt").name
+    raw_filename = file.filename or "tai_lieu.txt"
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_filename):
+        raise HTTPException(
+            status_code=400,
+            detail="Tên tệp chứa ký tự điều khiển hoặc ký tự rỗng không hợp lệ.",
+        )
+    filename = Path(raw_filename).name
     raw_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
 
     try:
