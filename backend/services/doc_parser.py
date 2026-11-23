@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import re
+from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -89,9 +90,16 @@ def _extract_pdf_text(filename: str, content: bytes) -> tuple[str, str]:
     )
 
 
+def has_unsafe_filename_chars(raw_name: str) -> bool:
+    decoded = unquote(raw_name)
+    return any(
+        ord(ch) < 32 or ord(ch) == 127 for ch in raw_name
+    ) or any(ord(ch) < 32 or ord(ch) == 127 for ch in decoded)
+
+
 def parse_uploaded_bytes(filename: str, content: bytes) -> tuple[str, str]:
     raw_name = filename if filename is not None else "tai_lieu"
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_name):
+    if has_unsafe_filename_chars(raw_name):
         raise UnsupportedFileError(
             "Tên tệp chứa ký tự điều khiển hoặc ký tự rỗng không hợp lệ."
         )

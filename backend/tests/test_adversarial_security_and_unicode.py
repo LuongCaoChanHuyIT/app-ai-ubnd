@@ -45,20 +45,30 @@ class AdversarialSecurityAndUnicodeTests(unittest.TestCase):
     def test_cross_tenant_token_replay_blocked_on_all_modules_and_binary_attachment_stream(
         self,
     ) -> None:
+        # Attach a binary PDF to doc #1 in 'default' tenant first
+        pdf_default = b"%PDF-1.4\ndefault-tenant-secret-attachment\n%%EOF"
+        att_res = self.client.post(
+            "/api/m04/documents/1/attachment",
+            headers=self.owner_headers,
+            files={"file": ("default_doc1.pdf", pdf_default, "application/pdf")},
+        )
+        self.assertEqual(att_res.status_code, 200)
+
         clone_res = self.client.post(
             "/api/m07/clone-tenant",
             headers=self.owner_headers,
             json={
                 "commune_name": "UBND Phường Đa Kao",
-                "admin_email": "tsh.co@tshorg.vn",
+                "admin_email": "admin@dakao.gov.vn",
             },
         )
         self.assertIn(clone_res.status_code, (200, 201))
         cloned_slug = clone_res.json()["slug"]
         self.assertEqual(cloned_slug, "ubnd-phuong-da-kao")
 
-        replay_headers = {
-            "Authorization": f"Bearer {self.owner_token}",
+        # 1. Officer token minted for 'default' replayed against 'ubnd-phuong-da-kao' -> 403 across all endpoints
+        officer_replay_headers = {
+            "Authorization": f"Bearer {self.vp_token}",
             "X-Tenant-Slug": cloned_slug,
         }
         for endpoint in (
@@ -67,12 +77,42 @@ class AdversarialSecurityAndUnicodeTests(unittest.TestCase):
             "/api/m04/documents/1/file",
             "/api/m07/users",
         ):
-            res = self.client.get(endpoint, headers=replay_headers)
-            self.assertEqual(
+            res = self.client.get(endpoint, headers=officer_replay_headers)
+            self.assertIn(
                 res.status_code,
-                401,
-                msg=f"Expected 401 on cross-tenant replay for {endpoint}, got {res.status_code}",
+                (401, 403),
+                msg=f"Expected 401/403 on cross-tenant officer replay for {endpoint}, got {res.status_code}",
             )
+
+        # 2. Cloned-tenant admin token replayed back against 'default' -> 403
+        dakao_login = self.client.post(
+            "/api/auth/login",
+            json={
+                "email": "admin@dakao.gov.vn",
+                "password": "Ubnd@2026",
+                "tenant_slug": cloned_slug,
+            },
+        )
+        self.assertEqual(dakao_login.status_code, 200)
+        dakao_tok = dakao_login.json()["token"]
+        for endpoint in (
+            "/api/auth/me",
+            "/api/m04/documents/1/file",
+            "/api/m07/users",
+        ):
+            res_back = self.client.get(
+                endpoint,
+                headers={"Authorization": f"Bearer {dakao_tok}", "X-Tenant-Slug": "default"},
+            )
+            self.assertIn(res_back.status_code, (401, 403))
+            self.assertNotIn(b"default-tenant-secret-attachment", res_back.content)
+
+        # 3. Binary attachment on doc #1 in 'default' does NOT bleed into 'ubnd-phuong-da-kao'
+        isolated_file = self.client.get(
+            "/api/m04/documents/1/file",
+            headers={"Authorization": f"Bearer {dakao_tok}", "X-Tenant-Slug": cloned_slug},
+        )
+        self.assertEqual(isolated_file.status_code, 404)
 
     def test_mid_session_rbac_revocation_immediately_blocks_private_attachment_and_mutations(
         self,

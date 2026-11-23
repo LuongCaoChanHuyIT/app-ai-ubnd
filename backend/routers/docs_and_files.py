@@ -38,6 +38,7 @@ from backend.services.doc_parser import (
     MAX_UPLOAD_BYTES,
     FileTooLargeError,
     UnsupportedFileError,
+    has_unsafe_filename_chars,
     parse_uploaded_bytes,
 )
 
@@ -344,7 +345,7 @@ async def upload_official_document_attachment(
         _assert_can_write_doc(actor, existing)
 
     raw_filename = file.filename or "van_ban.pdf"
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_filename):
+    if has_unsafe_filename_chars(raw_filename):
         raise HTTPException(
             status_code=400,
             detail="Tên tệp chứa ký tự điều khiển hoặc ký tự rỗng không hợp lệ.",
@@ -598,7 +599,7 @@ async def upload_session_document(
     enforce_dept_scope(actor, effective_dept)
 
     raw_filename = file.filename or "tai_lieu.txt"
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_filename):
+    if has_unsafe_filename_chars(raw_filename):
         raise HTTPException(
             status_code=400,
             detail="Tên tệp chứa ký tự điều khiển hoặc ký tự rỗng không hợp lệ.",
