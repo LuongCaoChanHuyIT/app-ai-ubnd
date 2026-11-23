@@ -24,5 +24,14 @@ export function matchesVietnameseQuery(
 export function isSafeHttpUrl(url: string | null | undefined): boolean {
   const cleaned = (url ?? "").trim();
   if (!cleaned) return false;
-  return /^https?:\/\/\S+$/i.test(cleaned);
+  if (/[\u0000-\u0020\u007f<>"']/.test(cleaned)) return false;
+  try {
+    const parsed = new URL(cleaned);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      Boolean(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
 }

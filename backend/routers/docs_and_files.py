@@ -55,12 +55,39 @@ MIME_BY_EXT: dict[str, str] = {
 }
 
 
+_UNSAFE_INLINE_MIME_PREFIXES = (
+    "text/html",
+    "application/xhtml",
+    "image/svg",
+    "text/xml",
+    "application/xml",
+    "text/javascript",
+    "application/javascript",
+)
+
+
 def _infer_mime_type(filename: str, content_type: str | None = None) -> str:
     ext = Path(filename).suffix.lower()
     if ext in MIME_BY_EXT:
         return MIME_BY_EXT[ext]
     guessed, _ = mimetypes.guess_type(filename)
-    return guessed or content_type or "application/octet-stream"
+    candidate = (guessed or content_type or "application/octet-stream").strip()
+    if candidate.lower().startswith(_UNSAFE_INLINE_MIME_PREFIXES):
+        return "application/octet-stream"
+    return candidate
+
+
+def _safe_inline_stream_headers(filename: str, mime_type: str) -> tuple[str, dict[str, str]]:
+    clean_mime = (mime_type or "").strip()
+    if not clean_mime or clean_mime.lower().startswith(_UNSAFE_INLINE_MIME_PREFIXES):
+        clean_mime = _infer_mime_type(filename)
+    headers: dict[str, str] = {
+        "Content-Disposition": _content_disposition_inline(filename),
+        "X-Content-Type-Options": "nosniff",
+    }
+    if not clean_mime.lower().startswith("application/pdf"):
+        headers["Content-Security-Policy"] = "default-src 'none'"
+    return clean_mime, headers
 
 
 def _content_disposition_inline(filename: str) -> str:
@@ -416,11 +443,12 @@ def stream_official_document_attachment(
             status_code=404,
             detail="Văn bản này chưa có tệp gốc đính kèm.",
         )
-    mime_type = str(row["attachment_mime"] or _infer_mime_type(filename))
+    raw_mime = str(row["attachment_mime"] or _infer_mime_type(filename))
+    safe_mime, stream_headers = _safe_inline_stream_headers(filename, raw_mime)
     return Response(
         content=bytes(blob),
-        media_type=mime_type,
-        headers={"Content-Disposition": _content_disposition_inline(filename)},
+        media_type=safe_mime,
+        headers=stream_headers,
     )
 
 
@@ -698,11 +726,12 @@ def stream_session_uploaded_file(
             detail="Tệp phiên không tồn tại hoặc đã được xóa khỏi bộ nhớ tạm.",
         )
     filename = str(blob_info["filename"])
-    mime_type = str(blob_info["mime_type"])
+    raw_mime = str(blob_info["mime_type"])
+    safe_mime, stream_headers = _safe_inline_stream_headers(filename, raw_mime)
     return Response(
         content=bytes(blob_info["bytes"]),
-        media_type=mime_type,
-        headers={"Content-Disposition": _content_disposition_inline(filename)},
+        media_type=safe_mime,
+        headers=stream_headers,
     )
 
 

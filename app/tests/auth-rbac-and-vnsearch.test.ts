@@ -40,12 +40,15 @@ test("foldVietnamese and matchesVietnameseQuery handle đ/Đ and multi-tone stri
   assert.equal(matchesVietnameseQuery("Báo cáo thu chi", ""), true);
 });
 
-test("isSafeHttpUrl allows http/https and rejects javascript/data schemes", () => {
+test("isSafeHttpUrl allows http/https and rejects javascript/data schemes and hostless/angle-bracket URLs", () => {
   assert.equal(isSafeHttpUrl("https://vbpl.vn/tw/Pages/home.aspx"), true);
   assert.equal(isSafeHttpUrl("http://chinhphu.vn/van-ban"), true);
   assert.equal(isSafeHttpUrl(""), false);
   assert.equal(isSafeHttpUrl("javascript:alert(1)"), false);
   assert.equal(isSafeHttpUrl("data:text/html,<script>alert(1)</script>"), false);
+  assert.equal(isSafeHttpUrl("https://"), false);
+  assert.equal(isSafeHttpUrl("http:///"), false);
+  assert.equal(isSafeHttpUrl("https://example.com/<script>alert(1)</script>"), false);
 });
 
 test("parseServerCookies, auth token session helpers, and granular RBAC helpers evaluate permissions", () => {

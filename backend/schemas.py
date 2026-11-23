@@ -1,5 +1,6 @@
 import re
 from typing import Literal
+from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -18,8 +19,11 @@ def _validate_safe_source_url(val: str) -> str:
     cleaned = (val or "").strip()
     if not cleaned:
         return ""
-    if not (cleaned.startswith("http://") or cleaned.startswith("https://")):
-        raise ValueError("source_url phải bắt đầu bằng http:// hoặc https://")
+    if any(ord(ch) <= 32 or ord(ch) == 127 or ch in {"<", ">", '"', "'"} for ch in cleaned):
+        raise ValueError("source_url chứa ký tự khoảng trắng hoặc ký tự không an toàn.")
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("source_url phải là đường dẫn http:// hoặc https:// có tên miền hợp lệ.")
     return cleaned
 
 DepartmentId = Literal["VP", "KT", "VHXH", "NNMT"]
