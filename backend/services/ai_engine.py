@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -162,17 +163,28 @@ def _build_authority_guidance(
 
 
 def _infer_draft_type_and_subject(message: str) -> tuple[str, str]:
-    msg = " ".join((message or "").split()).strip()
-    for candidate in ("Quyết định", "Kế hoạch", "Báo cáo", "Thông báo", "Tờ trình", "Công văn"):
-        m = re.search(
-            r"(?:soạn(?:\s+thảo)?|dự\s+thảo|lập|viết)?\s*" + re.escape(candidate) + r"\s*(.+)$",
-            msg,
-            flags=re.IGNORECASE,
-        )
-        if m and len(m.group(1).strip()) >= 4:
-            return candidate, m.group(1).strip(" :.-")
+    msg = " ".join(unicodedata.normalize("NFC", message or "").split()).strip()
+    candidates = (
+        ("Quyết định", "quyet dinh"),
+        ("Kế hoạch", "ke hoach"),
+        ("Báo cáo", "bao cao"),
+        ("Thông báo", "thong bao"),
+        ("Tờ trình", "to trinh"),
+        ("Công văn", "cong van"),
+    )
+    for canonical, unaccented in candidates:
+        for pat_kw in (re.escape(canonical), re.escape(unaccented)):
+            m = re.search(
+                r"(?:soạn(?:\s+thảo)?|soan(?:\s+thao)?|dự\s+thảo|du\s+thao|lập|lap|viết|viet)?\s*\b"
+                + pat_kw
+                + r"\b\s*(.+)$",
+                msg,
+                flags=re.IGNORECASE,
+            )
+            if m and len(m.group(1).strip()) >= 4:
+                return canonical, m.group(1).strip(" :.-")
     cleaned = re.sub(
-        r"^(?:hãy\s+|vui\s+lòng\s+|nhờ\s+ai\s+)?(?:soạn(?:\s+thảo)?(?:\s+nhanh)?|dự\s+thảo|viết)\s*",
+        r"^(?:hãy\s+|hay\s+|vui\s+lòng\s+|vui\s+long\s+|nhờ\s+ai\s+|nho\s+ai\s+)?(?:soạn(?:\s+thảo)?(?:\s+nhanh)?|soan(?:\s+thao)?(?:\s+nhanh)?|dự\s+thảo|du\s+thao|viết|viet)\s*",
         "",
         msg,
         flags=re.IGNORECASE,
@@ -509,16 +521,27 @@ def run_assistant_turn(
 
 
 def _classify_m02_theme(topic: str, context: str, department_id: str) -> str:
-    blob = f"{topic} {context}".lower()
-    if any(k in blob for k in ("rác", "chất thải", "môi trường", "phân loại", "vệ sinh", "nước thải", "xanh sạch")):
+    blob = unicodedata.normalize("NFC", f"{topic} {context}").lower()
+    folded = fold_vietnamese(blob)
+    if any(k in blob for k in ("rác", "chất thải", "môi trường", "phân loại", "vệ sinh", "nước thải", "xanh sạch")) or any(
+        fk in folded for fk in ("rac thai", "phan loai rac", "chat thai", "moi truong", "ve sinh moi truong", "nuoc thai", "xanh sach")
+    ):
         return "moi_truong"
-    if any(k in blob for k in ("đất", "tranh chấp", "ranh giới", "lấn chiếm", "sổ đỏ", "xây dựng", "quy hoạch", "trật tự xây dựng")):
+    if any(k in blob for k in ("đất", "tranh chấp", "ranh giới", "lấn chiếm", "sổ đỏ", "xây dựng", "quy hoạch", "trật tự xây dựng")) or any(
+        fk in folded for fk in ("dat dai", "thua dat", "tranh chap", "ranh gioi", "lan chiem", "so do", "trat tu xay dung", "quy hoach")
+    ):
         return "dat_dai_xd"
-    if any(k in blob for k in ("ngân sách", "dự toán", "tài sản công", "nhà văn hóa", "chợ", "hộ kinh doanh", "tiểu thương", "thuế", "đầu tư công")):
+    if any(k in blob for k in ("ngân sách", "dự toán", "tài sản công", "nhà văn hóa", "chợ", "hộ kinh doanh", "tiểu thương", "thuế", "đầu tư công")) or any(
+        fk in folded for fk in ("ngan sach", "du toan", "tai san cong", "nha van hoa", "cho truyen thong", "ho kinh doanh", "tieu thuong", "dau tu cong")
+    ):
         return "ngan_sach_kinh_te"
-    if any(k in blob for k in ("bảo trợ", "trợ cấp", "người có công", "hộ nghèo", "cận nghèo", "gia đình văn hóa", "lễ hội", "trẻ em", "an sinh")):
+    if any(k in blob for k in ("bảo trợ", "trợ cấp", "người có công", "hộ nghèo", "cận nghèo", "gia đình văn hóa", "lễ hội", "trẻ em", "an sinh")) or any(
+        fk in folded for fk in ("bao tro", "tro cap", "nguoi co cong", "ho ngheo", "can ngheo", "gia dinh van hoa", "le hoi", "tre em", "an sinh")
+    ):
         return "van_hoa_xa_hoi"
-    if any(k in blob for k in ("một cửa", "trực tuyến", "số hóa", "tthc", "thủ tục hành chính", "hộ tịch", "khai sinh", "chứng thực", "tiếp công dân", "khiếu nại")):
+    if any(k in blob for k in ("một cửa", "trực tuyến", "số hóa", "tthc", "thủ tục hành chính", "hộ tịch", "khai sinh", "chứng thực", "tiếp công dân", "khiếu nại")) or any(
+        fk in folded for fk in ("mot cua", "truc tuyen", "so hoa", "tthc", "thu tuc hanh chinh", "ho tich", "khai sinh", "chung thuc", "tiep cong dan", "khieu nai")
+    ):
         return "cai_cach_tthc"
     return {
         "NNMT": "dat_dai_xd",

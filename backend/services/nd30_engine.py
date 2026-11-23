@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 from backend.db import can_access_private_docs, get_commune_name
-from backend.services.legal_kb import search_official_docs_smart
+from backend.services.legal_kb import fold_vietnamese, search_official_docs_smart
 
 APPENDIX_I_SYMBOLS: dict[str, tuple[str, str]] = {
     "quyết định": ("Quyết định", "QĐ-UBND"),
@@ -22,6 +23,9 @@ APPENDIX_I_SYMBOLS: dict[str, tuple[str, str]] = {
 }
 
 NO_VE_VIEC_TYPES: set[str] = {"Kế hoạch", "Báo cáo", "Chương trình", "Phương án", "Quy chế"}
+FOLDED_APPENDIX_I_SYMBOLS: dict[str, tuple[str, str]] = {
+    fold_vietnamese(k): v for k, v in APPENDIX_I_SYMBOLS.items()
+}
 
 CANONICAL_LEGAL_CITATIONS: dict[str, str] = {
     "65/2025/QH15": "Căn cứ Luật Tổ chức chính quyền địa phương số 65/2025/QH15 ngày 19 tháng 6 năm 2025;",
@@ -96,6 +100,9 @@ CHU_TICH_PERSONAL_TRIGGERS: tuple[str, ...] = (
     "cách ly trẻ em",
     "can thiệp khẩn cấp",
 )
+FOLDED_CHU_TICH_PERSONAL_TRIGGERS: tuple[str, ...] = tuple(
+    fold_vietnamese(t) for t in CHU_TICH_PERSONAL_TRIGGERS
+)
 
 COLLOQUIAL_WORDS_REGEX = re.compile(
     r"(?<!\w)(ko|dc|đc|ok|okay|thanks|thank|nhé|nha|lun|bik|ntn|j)(?!\w)",
@@ -144,12 +151,16 @@ def parse_commune_identity(commune_name: str) -> tuple[str, str, str]:
 
 
 def resolve_doc_symbol_and_kind(doc_type: str, dept_code: str) -> tuple[str, str]:
-    key = " ".join((doc_type or "Công văn").strip().lower().split())
+    raw_norm = unicodedata.normalize("NFC", doc_type or "Công văn")
+    key = " ".join(raw_norm.strip().lower().split())
     if key in APPENDIX_I_SYMBOLS:
         return APPENDIX_I_SYMBOLS[key]
-    if key == "công văn":
+    folded = fold_vietnamese(raw_norm)
+    if folded in FOLDED_APPENDIX_I_SYMBOLS:
+        return FOLDED_APPENDIX_I_SYMBOLS[folded]
+    if key == "công văn" or folded == "cong van":
         return ("Công văn", f"UBND-{dept_code}")
-    return (doc_type.strip().title(), f"UBND-{dept_code}")
+    return (raw_norm.strip().title(), f"UBND-{dept_code}")
 
 
 def _lower_first_unless_acronym(text: str) -> str:
@@ -246,10 +257,17 @@ def resolve_issuing_authority(
     if canonical_doc_type in {"Công văn", "Kế hoạch", "Báo cáo", "Tờ trình", "Chương trình", "Quy chế"}:
         return "ubnd"
 
-    combined = f"{title} {key_points}".lower()
-    if any(trig in combined for trig in CHU_TICH_PERSONAL_TRIGGERS):
+    combined = unicodedata.normalize("NFC", f"{title} {key_points}").lower()
+    combined_folded = fold_vietnamese(combined)
+    if any(trig in combined for trig in CHU_TICH_PERSONAL_TRIGGERS) or any(
+        trig in combined_folded for trig in FOLDED_CHU_TICH_PERSONAL_TRIGGERS
+    ):
         return "chu_tich"
-    if canonical_doc_type == "Thông báo" and "lịch tiếp công dân" in combined and "chủ tịch" in combined:
+    if (
+        canonical_doc_type == "Thông báo"
+        and ("lịch tiếp công dân" in combined or "lich tiep cong dan" in combined_folded)
+        and ("chủ tịch" in combined or "chu tich" in combined_folded)
+    ):
         return "chu_tich"
     return "ubnd"
 

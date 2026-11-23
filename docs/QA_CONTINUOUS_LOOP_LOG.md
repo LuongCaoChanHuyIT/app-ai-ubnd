@@ -245,3 +245,16 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Fixed unaccented/NFD M01 follow-up turn grounding via folded_followup_markers; verified all 4 departments x 4 M05 process modes (16 runs) & DB-level SSRF fail-closed config
 
+
+## Wave 12 — Unaccented & NFD Parity Across M02 Theme Classifier, M01 Draft Genre & M03 ND30 Engine
+- **Timestamp:** `2026-11-23 10:40:54 UTC` | **Status:** **PASS** | **Total Duration:** `38.95s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `25.51s` | Ran 123 tests in 24.609s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.46s` | pass 60 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `8.98s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Fixed NFD/unaccented doc_type symbol corruption ('QuyếT ĐịNh' -> 'Quyết định' QĐ-UBND), unaccented Chairman personal authority triggers, unaccented M02 theme classification, and unaccented M01 soan_thao genre inference
+
