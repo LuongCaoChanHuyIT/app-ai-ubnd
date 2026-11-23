@@ -301,3 +301,16 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Centralized _redact_audit_detail in db.log_audit (AIza/sk-/Bearer/key=/password=/cookie), enforced token_tid check on POST /api/auth/logout, and verified online WAL multi-tenant backup + retention pruning
 
+
+## Wave 15 — ND30 Clerical Fuzzing: Đặc khu (Luật 65/2025/QH15), Roman Wards, Duplicate Số Strip & NFD/Unaccented Expired Laws
+- **Timestamp:** `2026-11-23 11:01:49 UTC` | **Status:** **PASS** | **Total Duration:** `34.67s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `22.82s` | Ran 131 tests in 21.536s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.64s` | pass 61 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `7.21s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Fixed parse_commune_identity (NFD, Đặc khu, Roman-numeral wards), clean_subject_title (NFD & unaccented Ve viec/doc_type), format_legal_basis_line (duplicate số doc_num), and audit_nd30_draft NFD/unaccented expired laws
+

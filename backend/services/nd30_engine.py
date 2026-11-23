@@ -119,9 +119,10 @@ COLLOQUIAL_PHRASES: tuple[str, ...] = (
 
 def parse_commune_identity(commune_name: str) -> tuple[str, str, str]:
     """Return (unit_upper_line, unit_display, place_name) per Nghị định 30/2020/NĐ-CP."""
-    raw = " ".join((commune_name or "UBND Phường Trung Tâm").split()).strip()
+    norm = unicodedata.normalize("NFC", commune_name or "UBND Phường Trung Tâm")
+    raw = " ".join(norm.split()).strip()
     stripped = re.sub(
-        r"^(?:ủy\s+ban\s+nhân\s+dân|ubnd)\s+",
+        r"^(?:ủy\s+ban\s+nhân\s+dân|uy\s+ban\s+nhan\s+dan|ubnd)\s+",
         "",
         raw,
         flags=re.IGNORECASE,
@@ -131,13 +132,19 @@ def parse_commune_identity(commune_name: str) -> tuple[str, str, str]:
 
     unit_upper = stripped.upper()
 
-    # Extract dateline place_name per Phụ lục I NĐ 30/2020/NĐ-CP:
-    # "Phường Bến Nghé" -> "Bến Nghé"; "Phường 1" or "Phường X" keeps "Phường 1" / "Phường X"
+    # Extract dateline place_name per Phụ lục I NĐ 30/2020/NĐ-CP & Luật 65/2025/QH15:
+    # "Phường Bến Nghé" -> "Bến Nghé"; "Đặc khu Phú Quốc" -> "Phú Quốc";
+    # "Phường 1" or Roman-numeral "Phường IV" keeps "Phường 1" / "Phường IV"
     place_candidate = stripped
-    m = re.match(r"^(?:phường|xã|thị\s+trấn)\s+(.+)$", stripped, flags=re.IGNORECASE)
+    m = re.match(
+        r"^(?:phường|xã|thị\s+trấn|đặc\s+khu)\s+(.+)$",
+        stripped,
+        flags=re.IGNORECASE,
+    )
     if m:
         tail = m.group(1).strip()
-        if not tail.isdigit() and len(tail) > 1:
+        is_roman = bool(re.fullmatch(r"[IVXLCDM]+", tail, flags=re.IGNORECASE))
+        if not tail.isdigit() and not is_roman and len(tail) > 1:
             place_candidate = tail
     elif "xã, phường" in stripped.lower():
         place_candidate = re.sub(
@@ -177,14 +184,21 @@ def _lower_first_unless_acronym(text: str) -> str:
 
 def clean_subject_title(raw_title: str, canonical_doc_type: str) -> str:
     """Strip duplicate 'Về việc' / 'V/v' prefixes and format subject per Phụ lục I NĐ 30/2020/NĐ-CP."""
-    cleaned = " ".join((raw_title or "").split()).strip()
-    prefix_re = re.compile(r"^\s*(?:về\s+việc|v\s*/\s*v)\s*[:\-–]?\s*", flags=re.IGNORECASE)
+    cleaned = " ".join(unicodedata.normalize("NFC", raw_title or "").split()).strip()
+    prefix_re = re.compile(
+        r"^\s*(?:về\s+việc|ve\s+viec|v\s*/\s*v)\s*[:\-–]?\s*",
+        flags=re.IGNORECASE,
+    )
     while prefix_re.match(cleaned):
         cleaned = prefix_re.sub("", cleaned, count=1).strip()
 
-    # Strip redundant leading doc_type name (e.g., "Kế hoạch triển khai..." inside a Kế hoạch)
+    # Strip redundant leading doc_type name (accented or unaccented, e.g., "Kế hoạch..." / "Ke hoach...")
+    folded_dtype = fold_vietnamese(canonical_doc_type)
+    dtype_patterns = [re.escape(canonical_doc_type)]
+    if folded_dtype and folded_dtype != canonical_doc_type.lower():
+        dtype_patterns.append(re.escape(folded_dtype))
     dtype_prefix_re = re.compile(
-        r"^\s*" + re.escape(canonical_doc_type) + r"\s+",
+        r"^\s*(?:" + "|".join(dtype_patterns) + r")\s*[:\-–]?\s+",
         flags=re.IGNORECASE,
     )
     if dtype_prefix_re.match(cleaned):
@@ -216,23 +230,41 @@ def _format_vn_date(iso_date: str) -> str:
 
 def format_legal_basis_line(doc: dict[str, Any]) -> str:
     """Render 100% grammatical Vietnamese clerical 'Căn cứ ...;' clause."""
-    doc_num = (doc.get("doc_number") or "").strip()
+    doc_num = unicodedata.normalize("NFC", doc.get("doc_number") or "").strip()
     if doc_num in CANONICAL_LEGAL_CITATIONS:
         return CANONICAL_LEGAL_CITATIONS[doc_num]
 
-    doc_type = (doc.get("doc_type") or "Văn bản").strip()
-    raw_title = re.sub(r"\s*\([^)]*\)\s*", " ", doc.get("title") or "").strip()
+    doc_type = unicodedata.normalize("NFC", doc.get("doc_type") or "Văn bản").strip()
+    raw_title = re.sub(
+        r"\s*\([^)]*\)\s*",
+        " ",
+        unicodedata.normalize("NFC", doc.get("title") or ""),
+    ).strip()
     raw_title = " ".join(raw_title.split())
-    issuer = (doc.get("issuer") or "").strip()
+    issuer = unicodedata.normalize("NFC", doc.get("issuer") or "").strip()
     date_phrase = _format_vn_date(doc.get("issued_date") or "")
     date_part = f" {date_phrase}" if date_phrase else ""
 
     if doc_type.lower() in {"luật", "bộ luật", "pháp lệnh"} or raw_title.lower().startswith(("luật ", "pháp lệnh ")):
         law_name = raw_title if raw_title.lower().startswith(("luật ", "bộ luật ", "pháp lệnh ")) else f"{doc_type} {raw_title}"
+        if doc_num:
+            law_name = re.sub(
+                r"\s+(?:số\s+)?" + re.escape(doc_num) + r"$",
+                "",
+                law_name,
+                flags=re.IGNORECASE,
+            ).strip()
         return f"Căn cứ {law_name} số {doc_num}{date_part};"
 
-    # Strip duplicate leading doc_type in title (e.g., "Nghị định quy định về...")
+    # Strip duplicate leading doc_type and optional repeated doc_number in title
     topic = re.sub(r"^\s*" + re.escape(doc_type) + r"\s+", "", raw_title, flags=re.IGNORECASE).strip()
+    if doc_num:
+        topic = re.sub(
+            r"^(?:số\s+)?" + re.escape(doc_num) + r"\s*",
+            "",
+            topic,
+            flags=re.IGNORECASE,
+        ).strip()
     if not topic.lower().startswith(("về ", "quy định ", "ban hành ", "hướng dẫn ", "sửa đổi ")):
         topic = f"về {topic[0].lower() + topic[1:]}" if topic else ""
     else:
@@ -555,9 +587,10 @@ def audit_nd30_draft(
     draft_text: str,
     db_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    text = draft_text or ""
+    text = unicodedata.normalize("NFC", draft_text or "")
     text_upper = text.upper()
     text_lower = text.lower()
+    text_folded = fold_vietnamese(text)
     canonical_type, expected_symbol = resolve_doc_symbol_and_kind(doc_type, department_id)
 
     score = 100
@@ -723,9 +756,10 @@ def audit_nd30_draft(
             "Bổ sung các dòng 'Căn cứ ...;' đối với văn bản pháp quy đang còn hiệu lực thi hành.",
         )
 
-    # Check (d1): Expired laws
+    # Check (d1): Expired laws (NFC + unaccented ASCII parity)
     for expired_token, expired_label, replacement_law in EXPIRED_LAWS_REGISTRY:
-        if expired_token.lower() in text_lower:
+        folded_tok = fold_vietnamese(expired_token)
+        if expired_token.lower() in text_lower or (folded_tok and folded_tok in text_folded):
             can_cu_fail = True
             can_cu_notes.append(f"Viện dẫn văn bản đã hết hiệu lực: {expired_label}.")
             add_issue(
