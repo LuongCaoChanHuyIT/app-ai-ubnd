@@ -191,3 +191,31 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Fixed tight <3-space Số:/date-place column split in parseNd30PreviewSections; added strict email format validator on UserCreateRequest & CloneTenantRequest; passed 160 seeded PRNG property checks
 
+
+## Wave 10 — SSRF Cloud Metadata/Loopback Defense & DOCX Decompression Bomb Protection
+- **Timestamp:** `2026-11-23 10:27:31 UTC` | **Status:** **FAIL** | **Total Duration:** `41.51s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `FAIL` | `22.13s` | FAILED (failures=1) |
+| Frontend Node Tests (npm test) | `PASS` | `4.57s` | pass 60 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `9.35s` | > react-router typegen && tsc |
+| Frontend Production SSR Build (npm run build) | `PASS` | `5.01s` | ✓ built in 913ms |
+| Vercel Node SSR Entrypoint Smoke (api/ssr.js) | `PASS` | `0.45s` | SSR /hello-check HTTP 200 OK |
+
+**Wave Notes:**
+- Blocked non-http(s), AWS/GCP/Alibaba cloud metadata IPs (169.254.169.254, ::ffff:169.254.169.254, metadata.google.internal) and prod loopback SSRF on M07 connectors; capped uncompressed DOCX XML at 15 MB returning HTTP 413
+
+
+## Wave 10 — SSRF Cloud Metadata/Loopback Defense & DOCX Decompression Bomb Protection (GREEN)
+- **Timestamp:** `2026-11-23 10:29:43 UTC` | **Status:** **PASS** | **Total Duration:** `29.53s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `18.64s` | Ran 116 tests in 17.626s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.47s` | pass 60 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `6.42s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Blocked non-http(s), AWS/GCP/Alibaba cloud metadata IPs and prod loopback SSRF on M07 connectors + DB read path; capped uncompressed DOCX XML at 15 MB returning HTTP 413
+

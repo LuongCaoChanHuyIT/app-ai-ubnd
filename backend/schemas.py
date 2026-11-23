@@ -230,12 +230,28 @@ class ConnectorUpdateRequest(TrimmedModel):
     api_key: str | None = Field(default=None, max_length=500)
     active: bool = False
 
+    @field_validator("base_url")
+    @classmethod
+    def check_base_url(cls, v: str) -> str:
+        from backend.services.llm_gateway import validate_safe_connector_base_url
+
+        return validate_safe_connector_base_url(v)
+
 
 class ConnectorProbeRequest(BaseModel):
     provider: str | None = Field(default=None, max_length=64)
     base_url: str | None = Field(default=None, max_length=500)
     model_name: str | None = Field(default=None, max_length=120)
     api_key: str | None = Field(default=None, max_length=500)
+
+    @field_validator("base_url")
+    @classmethod
+    def check_probe_base_url(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return v
+        from backend.services.llm_gateway import validate_safe_connector_base_url
+
+        return validate_safe_connector_base_url(v)
 
 
 class CloneTenantRequest(TrimmedModel):

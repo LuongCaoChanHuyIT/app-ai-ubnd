@@ -1,9 +1,11 @@
+import ipaddress
 import os
 import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
+from urllib.parse import urlparse
 
 import httpx
 from google import genai
@@ -15,6 +17,59 @@ TModel = TypeVar("TModel", bound=BaseModel)
 
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
 DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
+
+_BLOCKED_METADATA_HOSTS = {
+    "metadata.google.internal",
+    "metadata",
+    "169.254.169.254",
+    "100.100.100.200",
+    "fd00:ec2::254",
+}
+
+
+def validate_safe_connector_base_url(raw_url: str) -> str:
+    cleaned = (raw_url or "").strip()
+    if not cleaned:
+        raise ValueError("Base URL không được để trống.")
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("Base URL phải sử dụng giao thức http:// hoặc https:// hợp lệ.")
+
+    host = parsed.hostname.strip().lower()
+    if host in _BLOCKED_METADATA_HOSTS or host.endswith(".internal"):
+        raise ValueError("Base URL trỏ vào dịch vụ siêu dữ liệu đám mây nội bộ bị từ chối (SSRF).")
+
+    is_prod = os.environ.get("UBND_ENV", "").strip().lower() == "production"
+    allow_private = os.environ.get("UBND_ALLOW_PRIVATE_LLM_URL", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+
+    if ip_obj is not None:
+        mapped = getattr(ip_obj, "ipv4_mapped", None) or ip_obj
+        if (
+            mapped.is_link_local
+            or mapped.is_unspecified
+            or mapped.is_multicast
+            or str(mapped) in _BLOCKED_METADATA_HOSTS
+        ):
+            raise ValueError("Base URL trỏ vào địa chỉ link-local/metadata bị từ chối (SSRF).")
+        if is_prod and not allow_private and (mapped.is_loopback or mapped.is_private):
+            raise ValueError(
+                "Môi trường Production chặn kết nối cổng LLM tới địa chỉ mạng nội bộ/loopback."
+            )
+    elif is_prod and not allow_private and host in {"localhost", "ip6-localhost"}:
+        raise ValueError(
+            "Môi trường Production chặn kết nối cổng LLM tới địa chỉ mạng nội bộ/localhost."
+        )
+
+    return cleaned
 
 GEMINI_MODEL_CASCADE: tuple[str, ...] = (
     "gemini-4-carbon",
@@ -191,6 +246,8 @@ def resolve_active_llm_config(db_path: Path | str | None = None) -> LlmConfig | 
             if row and (row["api_key"] or "").strip():
                 raw_provider = (row["provider"] or "google-gemini").strip()
                 raw_base = (row["base_url"] or "").strip()
+                if raw_base:
+                    validate_safe_connector_base_url(raw_base)
                 raw_key = row["api_key"].strip()
                 raw_model = (row["model_name"] or "").strip()
                 if is_gemini_provider(raw_provider, raw_base, raw_key):
@@ -468,6 +525,19 @@ def probe_llm_connector(
             "sample_reply": "",
             "detail": "Chưa cung cấp khóa API (API Key) để kiểm tra kết nối.",
         }
+
+    if base_url and base_url.strip():
+        try:
+            validate_safe_connector_base_url(base_url)
+        except ValueError as exc:
+            return {
+                "ok": False,
+                "provider": normalized_provider,
+                "resolved_model": normalized_model,
+                "latency_ms": 0,
+                "sample_reply": "",
+                "detail": str(exc),
+            }
 
     started = time.perf_counter()
     probe_system = "Bạn là trợ lý kiểm tra kết nối kỹ thuật cho Hệ thống AI UBND cấp xã."

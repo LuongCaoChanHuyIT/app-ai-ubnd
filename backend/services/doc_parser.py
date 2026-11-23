@@ -10,6 +10,7 @@ import zlib
 from pathlib import Path
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_DOCX_XML_BYTES = 15 * 1024 * 1024
 ALLOWED_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".docx", ".pdf"}
 
 
@@ -29,10 +30,20 @@ def _extract_docx_text(content: bytes) -> tuple[str, str]:
                     "",
                     "Tệp DOCX không có cấu trúc word/document.xml chuẩn; đã ghi nhận siêu dữ liệu tệp.",
                 )
-            xml_bytes = zf.read("word/document.xml")
+            info = zf.getinfo("word/document.xml")
+            if info.file_size > MAX_DOCX_XML_BYTES:
+                raise FileTooLargeError(
+                    f"Nội dung giải nén DOCX vượt quá giới hạn an toàn ({info.file_size} bytes)."
+                )
+            with zf.open("word/document.xml") as xf:
+                xml_bytes = xf.read(MAX_DOCX_XML_BYTES + 1)
+            if len(xml_bytes) > MAX_DOCX_XML_BYTES:
+                raise FileTooLargeError(
+                    "Nội dung giải nén DOCX vượt quá giới hạn an toàn 15 MB."
+                )
         root = ET.fromstring(xml_bytes)
         paragraphs: list[str] = []
-        for para in root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"):
+        for para in root.iter("{http://schemas.openxmlformats.org/wordprocessingml/main}p" if False else "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"):
             runs = [
                 node.text
                 for node in para.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t")
@@ -44,6 +55,8 @@ def _extract_docx_text(content: bytes) -> tuple[str, str]:
         if not extracted.strip():
             return ("", "Tệp DOCX rỗng hoặc chỉ chứa hình ảnh/biểu mẫu quét.")
         return (extracted, "Đã trích xuất văn bản DOCX")
+    except FileTooLargeError:
+        raise
     except Exception:
         return (
             "",
