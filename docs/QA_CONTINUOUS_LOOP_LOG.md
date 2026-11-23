@@ -178,3 +178,16 @@ Tệp này ghi nhận tự động kết quả kiểm chứng thực tế qua t�
 **Wave Notes:**
 - Enforced ConfigDict(str_strip_whitespace=True) across all write/query Pydantic schemas blocking whitespace-only payloads (422); wrapped corrupt 200 HTML bodies into localized ApiError(502) and localized 429/502/503/504
 
+
+## Wave 9 — Property Fuzzing (seed=20261132): ND30 Tight Symbol/Date Split, Markdown XSS/ReDoS & Email Guards
+- **Timestamp:** `2026-11-23 10:20:51 UTC` | **Status:** **PASS** | **Total Duration:** `27.97s`
+
+| Gate Step | Status | Duration | Summary |
+| :--- | :---: | :---: | :--- |
+| Backend Strict Unittest (-W error::ResourceWarning) | `PASS` | `18.22s` | Ran 114 tests in 17.484s — OK (0 ResourceWarning) |
+| Frontend Node Tests (npm test) | `PASS` | `4.45s` | pass 60 / fail 0 |
+| Frontend Typecheck (react-router typegen && tsc) | `PASS` | `5.30s` | > react-router typegen && tsc |
+
+**Wave Notes:**
+- Fixed tight <3-space Số:/date-place column split in parseNd30PreviewSections; added strict email format validator on UserCreateRequest & CloneTenantRequest; passed 160 seeded PRNG property checks
+

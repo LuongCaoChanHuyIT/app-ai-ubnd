@@ -51,6 +51,23 @@ function splitSecondHeaderLine(line: string): [string, string] | null {
   return null;
 }
 
+function splitThirdSymbolDateLine(line: string): [string, string] | null {
+  const std = splitTwoColumnLine(line);
+  if (
+    std &&
+    (/^Số:/i.test(std[0]) || /ngày\s+(?:\d+|\.{2,}|…)/i.test(std[1]))
+  ) {
+    return std;
+  }
+  const tightMatch = line
+    .trim()
+    .match(/^(Số:\s*\S+)\s+(.+?,\s*ngày\s+(?:\d+|\.{2,}|…)[\s\S]*)$/i);
+  if (tightMatch) {
+    return [tightMatch[1].trim(), tightMatch[2].trim()];
+  }
+  return null;
+}
+
 function extractFooterColumns(lines: string[]): {
   bodyLines: string[];
   recipientLines: string[];
@@ -137,8 +154,8 @@ export function parseNd30PreviewSections(rawText: string): Nd30PreviewSections {
   let symbolLine = "";
   let datePlaceLine = "";
   if (cursor < lines.length) {
-    const thirdSplit = splitTwoColumnLine(lines[cursor]);
-    if (thirdSplit && (/^Số:/i.test(thirdSplit[0]) || /ngày\s+\d+/i.test(thirdSplit[1]))) {
+    const thirdSplit = splitThirdSymbolDateLine(lines[cursor]);
+    if (thirdSplit) {
       symbolLine = thirdSplit[0];
       datePlaceLine = thirdSplit[1];
       cursor += 1;

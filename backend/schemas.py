@@ -1,9 +1,17 @@
+import re
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class TrimmedModel(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
+
+
+def _validate_email_format(val: str) -> str:
+    cleaned = (val or "").strip().lower()
+    if not re.fullmatch(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", cleaned):
+        raise ValueError("Địa chỉ email không đúng định dạng chuẩn (ví dụ: canbo@ubnd.vn).")
+    return cleaned
 
 
 def _validate_safe_source_url(val: str) -> str:
@@ -190,6 +198,11 @@ class UserCreateRequest(TrimmedModel):
     can_manage_tasks: bool = True
     password: str = Field(default="", max_length=200)
 
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: str) -> str:
+        return _validate_email_format(v)
+
 
 class UserPatchRequest(BaseModel):
     private_repo_access: bool | None = None
@@ -228,4 +241,9 @@ class ConnectorProbeRequest(BaseModel):
 class CloneTenantRequest(TrimmedModel):
     commune_name: str = Field(..., min_length=3, max_length=200)
     admin_email: str = Field(..., min_length=5, max_length=200)
+
+    @field_validator("admin_email")
+    @classmethod
+    def check_admin_email(cls, v: str) -> str:
+        return _validate_email_format(v)
 
