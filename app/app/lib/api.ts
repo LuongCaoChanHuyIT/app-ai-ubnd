@@ -1003,3 +1003,102 @@ export interface Nd30DraftItem {
   created_at: string;
   updated_at: string;
 }
+
+export interface SocioEconomicIndicator {
+  id: number;
+  code: string;
+  group_slug: string;
+  group_title: string;
+  name: string;
+  target_text: string;
+  actual_text: string;
+  progress_pct: number;
+  status: "vuot_ke_hoach" | "dat_ke_hoach" | "dang_thuc_hien" | "chua_co_so_lieu";
+  is_hero: boolean;
+  city_value_text: string;
+  ward_share_text: string;
+  note: string;
+  updated_at: string;
+}
+
+export interface OfficerWorkloadItem {
+  email: string;
+  full_name: string;
+  position: string;
+  rbac_role: string;
+  department_id: string;
+  agency_id: string;
+  active_tasks: number;
+  overdue_tasks: number;
+  sla_pct: number;
+  weekly_done: number;
+  load_status: "qua_tai" | "co_qua_han" | "on_dinh";
+}
+
+export interface CitizenFeedbackItem {
+  id: number;
+  code: string;
+  title: string;
+  neighborhood: string;
+  field_code: string;
+  severity: "khan" | "cao" | "trung_binh" | "thap";
+  status: "tiep_nhan" | "dang_xu_ly" | "da_xu_ly";
+  svg_x: number;
+  svg_y: number;
+  agency_id: string;
+  department_id: string;
+  satisfaction_score?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WardMeetingItem {
+  id: number;
+  title: string;
+  host_name: string;
+  room_name: string;
+  agency_id: string;
+  starts_at: string;
+  urgency_bucket: string;
+  status: string;
+  created_at: string;
+}
+
+export interface CommandCenterSnapshot {
+  period: string;
+  commune_name: string;
+  ai_briefing: string;
+  live_alerts: { severity: string; title: string; href: string }[];
+  north_star_kpis: {
+    key: string;
+    label: string;
+    display_value: string;
+    numeric_value: number;
+    trend_text: string;
+  }[];
+  hotspots: CitizenFeedbackItem[];
+  sla_trend_30d: { date: string; sla_pct: number }[];
+  pipeline_funnel: { stage: string; count: number }[];
+  field_volume: { field: string; count: number }[];
+  status_distribution: { name: string; value: number }[];
+  agency_matrix: {
+    agency_id: string;
+    agency_name: string;
+    total_tasks: number;
+    completed_tasks: number;
+    overdue_tasks: number;
+    sla_pct: number;
+  }[];
+  department_matrix: {
+    department_id: string;
+    department_name: string;
+    agency_id: string;
+    total_tasks: number;
+    completed_tasks: number;
+    overdue_tasks: number;
+    sla_pct: number;
+  }[];
+  top_workload_officers: OfficerWorkloadItem[];
+  trending_feedbacks: CitizenFeedbackItem[];
+  upcoming_meetings: WardMeetingItem[];
+}

@@ -11,6 +11,10 @@ export default [
     route("admin/ai/kho-du-lieu-noi-bo", "routes/kb-data-center.tsx"),
     route("admin/ai/kho-du-lieu-noi-bo/cho-duyet", "routes/kb-review-queue.tsx"),
 
+    // Group 2: Điều hành
+    route("dashboard/kinh-te-xa-hoi", "routes/exec-kt-xh.tsx"),
+    route("dieu-hanh/can-bo", "routes/exec-officer-workload.tsx"),
+
     // Group 3: Văn bản & Công việc
     route("van-ban/cong-viec", "routes/vb-cong-viec.tsx"),
     route("van-ban/den", "routes/vb-den-list.tsx"),
