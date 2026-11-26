@@ -413,3 +413,33 @@ class MessageFeedbackRequest(TrimmedModel):
     rating: Literal["helpful", "unhelpful"]
     comment: str = Field(default="", max_length=2000)
 
+
+class NotebookCreateRequest(TrimmedModel):
+    title: str = Field(..., min_length=2, max_length=240)
+    description: str = Field(default="", max_length=1000)
+    is_shared: bool = False
+
+
+class NotebookPatchRequest(TrimmedModel):
+    title: str | None = Field(default=None, min_length=2, max_length=240)
+    description: str | None = Field(default=None, max_length=1000)
+    is_shared: bool | None = None
+
+
+class NotebookAskRequest(TrimmedModel):
+    question: str = Field(default="", max_length=8000)
+    quick_action: Literal[
+        "tom_tat", "cau_hoi_thuong_gap", "dong_thoi_gian", "viec_can_lam"
+    ] | None = None
+
+
+class KbFolderCreateRequest(TrimmedModel):
+    name: str = Field(..., min_length=2, max_length=160)
+    parent_id: int | None = None
+
+
+class DocValidityPatchRequest(TrimmedModel):
+    validity_status: Literal["con_hieu_luc", "sap_het_hieu_luc", "het_hieu_luc"]
+    superseded_by: str = Field(default="", max_length=160)
+    expiry_date: str = Field(default="", max_length=32)
+
