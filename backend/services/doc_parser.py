@@ -8,12 +8,26 @@ from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+import os
 from pathlib import Path
+from typing import Any
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_DOCX_XML_BYTES = 15 * 1024 * 1024
 MAX_PDF_STREAM_BYTES = 15 * 1024 * 1024
-ALLOWED_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".docx", ".pdf"}
+MAX_XLSX_XML_BYTES = 50 * 1024 * 1024
+ALLOWED_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".docx", ".pdf", ".xlsx"}
+EXTENDED_ALLOWED_EXTENSIONS = ALLOWED_EXTENSIONS | {".png", ".jpg", ".jpeg"}
+
+
+def get_max_upload_bytes() -> int:
+    raw = os.environ.get("UBND_MAX_UPLOAD_MB", "25").strip()
+    try:
+        mb = int(raw)
+    except ValueError:
+        mb = 25
+    clamped_mb = min(max(mb, 1), 50)
+    return clamped_mb * 1024 * 1024
 
 
 class FileTooLargeError(ValueError):
@@ -196,6 +210,144 @@ def parse_uploaded_bytes(filename: str, content: bytes) -> tuple[str, str]:
             text = f"[Tệp DOCX: {clean_name} — không có đoạn văn bản trích xuất được]"
         return (text, note)
 
+    if ext == ".xlsx":
+        from backend.services.table_inspector import extract_xlsx_structured
+
+        xlsx_res = extract_xlsx_structured(content, max_xml_bytes=MAX_XLSX_XML_BYTES)
+        return (
+            unicodedata.normalize("NFC", xlsx_res["text"]),
+            f"Đã trích xuất bảng tính XLSX ({len(xlsx_res['sheets'])} sheet)",
+        )
+
     pdf_text, pdf_note = _extract_pdf_text(clean_name, content)
     return (unicodedata.normalize("NFC", pdf_text), pdf_note)
+
+
+def extract_text_from_upload(filename: str, content: bytes) -> tuple[str, str]:
+    return parse_uploaded_bytes(filename, content)
+
+
+def parse_document_full(
+    filename: str,
+    content: bytes,
+    *,
+    max_bytes: int | None = None,
+) -> dict[str, Any]:
+    from backend.services.table_inspector import (
+        build_document_profile_and_toc,
+        extract_csv_structured,
+        extract_xlsx_structured,
+    )
+
+    raw_name = filename if filename is not None else "tai_lieu"
+    if has_unsafe_filename_chars(raw_name):
+        raise UnsupportedFileError(
+            "Tên tệp chứa ký tự điều khiển hoặc ký tự rỗng không hợp lệ."
+        )
+    clean_name = Path(raw_name or "tai_lieu").name
+    ext = Path(clean_name).suffix.lower()
+
+    if ext not in EXTENDED_ALLOWED_EXTENSIONS:
+        raise UnsupportedFileError(
+            f"Định dạng '{ext or 'không xác định'}' không được hỗ trợ. Chỉ chấp nhận: {', '.join(sorted(EXTENDED_ALLOWED_EXTENSIONS))}."
+        )
+
+    limit_bytes = max_bytes if max_bytes is not None else get_max_upload_bytes()
+    if len(content) > limit_bytes:
+        raise FileTooLargeError(
+            f"Dung lượng tệp vượt quá giới hạn cho phép ({len(content)} bytes > {limit_bytes} bytes)."
+        )
+
+    if ext == ".xlsx":
+        xlsx_res = extract_xlsx_structured(content, max_xml_bytes=MAX_XLSX_XML_BYTES)
+        norm_text = unicodedata.normalize("NFC", xlsx_res["text"])
+        profile, toc_segments = build_document_profile_and_toc(
+            clean_name, norm_text, prebuilt_segments=xlsx_res["toc_segments"]
+        )
+        return {
+            "extracted_text": norm_text,
+            "parse_note": f"Đã trích xuất bảng tính XLSX ({len(xlsx_res['sheets'])} sheet)",
+            "doc_profile": profile,
+            "toc_segments": toc_segments,
+            "warnings": xlsx_res["warnings"],
+            "tables": xlsx_res["tables"],
+        }
+
+    if ext in {".png", ".jpg", ".jpeg"}:
+        img_text = f"[Tệp hình ảnh đính kèm: {clean_name} ({len(content)} bytes) — sẵn sàng đối chiếu thị giác]"
+        profile, toc_segments = build_document_profile_and_toc(clean_name, img_text)
+        profile["doc_type"] = "Ảnh chụp văn bản / Hiện trường"
+        return {
+            "extracted_text": img_text,
+            "parse_note": f"Đã tiếp nhận tệp ảnh ({ext})",
+            "doc_profile": profile,
+            "toc_segments": toc_segments,
+            "warnings": [],
+            "tables": [],
+        }
+
+    if ext in {".txt", ".md", ".csv"}:
+        norm_text = unicodedata.normalize(
+            "NFC", content.decode("utf-8-sig", errors="replace")
+        ).strip() or f"[Tệp {clean_name} không có nội dung văn bản]"
+        tables, warnings = (
+            extract_csv_structured(norm_text, clean_name) if ext == ".csv" else ([], [])
+        )
+        profile, toc_segments = build_document_profile_and_toc(clean_name, norm_text)
+        return {
+            "extracted_text": norm_text,
+            "parse_note": f"Đã đọc tệp văn bản ({ext})",
+            "doc_profile": profile,
+            "toc_segments": toc_segments,
+            "warnings": warnings,
+            "tables": tables,
+        }
+
+    if ext == ".json":
+        raw_text = unicodedata.normalize(
+            "NFC", content.decode("utf-8-sig", errors="replace")
+        ).strip()
+        try:
+            parsed_json = json.loads(raw_text)
+            norm_text = json.dumps(parsed_json, ensure_ascii=False, indent=2)
+            note = "Đã chuẩn hóa cấu trúc JSON"
+        except Exception:
+            norm_text = raw_text
+            note = "Tệp JSON không đúng cú pháp chuẩn; đã đọc dưới dạng văn bản thô"
+        profile, toc_segments = build_document_profile_and_toc(clean_name, norm_text)
+        return {
+            "extracted_text": norm_text,
+            "parse_note": note,
+            "doc_profile": profile,
+            "toc_segments": toc_segments,
+            "warnings": [],
+            "tables": [],
+        }
+
+    if ext == ".docx":
+        raw_docx, note = _extract_docx_text(content)
+        norm_text = unicodedata.normalize("NFC", raw_docx) or (
+            f"[Tệp DOCX: {clean_name} — không có đoạn văn bản trích xuất được]"
+        )
+        profile, toc_segments = build_document_profile_and_toc(clean_name, norm_text)
+        return {
+            "extracted_text": norm_text,
+            "parse_note": note,
+            "doc_profile": profile,
+            "toc_segments": toc_segments,
+            "warnings": [],
+            "tables": [],
+        }
+
+    pdf_text, pdf_note = _extract_pdf_text(clean_name, content)
+    norm_pdf = unicodedata.normalize("NFC", pdf_text)
+    profile, toc_segments = build_document_profile_and_toc(clean_name, norm_pdf)
+    return {
+        "extracted_text": norm_pdf,
+        "parse_note": pdf_note,
+        "doc_profile": profile,
+        "toc_segments": toc_segments,
+        "warnings": [],
+        "tables": [],
+    }
 
