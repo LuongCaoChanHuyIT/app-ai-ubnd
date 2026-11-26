@@ -6,7 +6,8 @@ export default [
     route("ai/hoi-dap", "routes/ai-hoi-dap.tsx"),
     route("ai/so-tay", "routes/ai-so-tay-list.tsx"),
     route("ai/so-tay/:notebookId", "routes/ai-so-tay-detail.tsx"),
-    route("van-ban/soan-thao", "routes/m03-drafting.tsx"),
+    route("van-ban/soan-thao", "routes/vb-soan-thao-hub.tsx"),
+    route("van-ban/soan-thao/:docSlug", "routes/vb-soan-thao-editor.tsx"),
     route("admin/ai/kho-du-lieu-noi-bo", "routes/kb-data-center.tsx"),
     route("admin/ai/kho-du-lieu-noi-bo/cho-duyet", "routes/kb-review-queue.tsx"),
 
@@ -43,6 +44,7 @@ export default [
     // Keep typegen active for legacy module archives
     route("_archive/m01", "routes/m01-assistant.tsx"),
     route("_archive/m02", "routes/m02-extended.tsx"),
+    route("_archive/m03", "routes/m03-drafting.tsx"),
     route("_archive/m04", "routes/m04-official-docs.tsx"),
     route("_archive/m05", "routes/m05-doc-session.tsx"),
     route("_archive/m06", "routes/m06-tasks.tsx"),

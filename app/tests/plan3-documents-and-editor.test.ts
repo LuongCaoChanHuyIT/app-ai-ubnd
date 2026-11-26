@@ -133,3 +133,51 @@ test("Plan 3 Task 3: all 6 VĂN BẢN routes, 5 task tabs, 7 filter dimensions, 
     assert.ok(routesSrc.includes(`"${routePath}"`), `routes.ts missing ${routePath}`);
   }
 });
+
+test("Plan 3 Task 4: 15-card /van-ban/soan-thao catalog and split-pane /van-ban/soan-thao/:docSlug editor with AI Copilot", () => {
+  const hubSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/vb-soan-thao-hub.tsx"),
+    "utf-8",
+  );
+  const fifteenSlugs = [
+    "cong-van",
+    "quyet-dinh",
+    "thong-bao",
+    "to-trinh",
+    "bao-cao",
+    "giay-moi",
+    "ke-hoach",
+    "bien-ban",
+    "chuong-trinh",
+    "cong-dien",
+    "huong-dan",
+    "quy-che",
+    "quy-dinh",
+    "phuong-an",
+    "giay-gioi-thieu",
+  ];
+  for (const slug of fifteenSlugs) {
+    assert.ok(hubSrc.includes(`"${slug}"`), `vb-soan-thao-hub.tsx missing slug ${slug}`);
+  }
+  assert.match(hubSrc, /Quản lý mẫu/);
+  assert.match(hubSrc, /Lịch sử soạn thảo/);
+  assert.match(hubSrc, /ModuleHeader/);
+
+  const editorSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/vb-soan-thao-editor.tsx"),
+    "utf-8",
+  );
+  assert.match(editorSrc, /aria-label="Trợ lý AI soạn thảo văn bản"/);
+  assert.match(editorSrc, /Xuất PDF/);
+  assert.match(editorSrc, /Xuất DOCX/);
+  assert.match(editorSrc, /Lưu vào văn bản đi/);
+  assert.match(editorSrc, /Times New Roman/);
+  assert.match(editorSrc, /14pt/);
+  assert.match(editorSrc, /DocumentPaperSheet/);
+  assert.match(editorSrc, /Progress/);
+  assert.match(editorSrc, /Không tìm thấy mẫu văn bản/);
+
+  const routesSrc = fs.readFileSync(path.join(APP_DIR, "app/routes.ts"), "utf-8");
+  assert.ok(routesSrc.includes('"van-ban/soan-thao/:docSlug"'));
+  assert.ok(routesSrc.includes('"_archive/m03"'));
+});
