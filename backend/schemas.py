@@ -443,3 +443,97 @@ class DocValidityPatchRequest(TrimmedModel):
     superseded_by: str = Field(default="", max_length=160)
     expiry_date: str = Field(default="", max_length=32)
 
+
+IncomingStatusLiteral = Literal[
+    "tiep_nhan",
+    "cho_phan_cong",
+    "da_phan_cong",
+    "dang_xu_ly",
+    "da_xu_ly",
+    "thu_hoi",
+]
+UrgencyLiteral = Literal["thuong", "khan", "thuong_khan", "hoa_toc"]
+SecurityLevelLiteral = Literal["thuong", "mat", "toi_mat"]
+
+
+class IncomingDocCreateRequest(TrimmedModel):
+    arrival_number: int | None = None
+    doc_number: str = Field(..., min_length=1, max_length=120)
+    issued_date: str = Field(..., min_length=4, max_length=32)
+    received_date: str = Field(default="", max_length=32)
+    doc_type: str = Field(default="Công văn", max_length=80)
+    issuer: str = Field(..., min_length=2, max_length=240)
+    field_code: str = Field(default="HC", max_length=24)
+    title: str = Field(..., min_length=2, max_length=500)
+    urgency: UrgencyLiteral = "thuong"
+    security_level: SecurityLevelLiteral = "thuong"
+    signer: str = Field(default="", max_length=160)
+    due_date: str = Field(default="", max_length=32)
+    assigned_to: str = Field(default="", max_length=240)
+    department_id: str = Field(default="VP", max_length=32)
+    status: IncomingStatusLiteral = "tiep_nhan"
+    extracted_text: str = Field(default="", max_length=50000)
+    attachments: list[dict[str, str | int]] = Field(default_factory=list)
+
+
+class IncomingDocAssignRequest(TrimmedModel):
+    assignee_email: str = Field(..., min_length=3, max_length=200)
+    department_id: str = Field(default="VP", max_length=32)
+    due_date: str = Field(default="", max_length=32)
+    priority: Literal["cao", "trung_binh", "thuong", "thap"] = "cao"
+    urgency: UrgencyLiteral = "thuong"
+    coordinators: list[str] = Field(default_factory=list)
+    needs_reply_doc: bool = False
+    note: str = Field(default="", max_length=1000)
+
+
+class OutgoingDocCreateRequest(TrimmedModel):
+    issue_number: str = Field(default="", max_length=120)
+    doc_type: str = Field(default="Công văn", max_length=80)
+    title: str = Field(..., min_length=2, max_length=500)
+    recipient: str = Field(default="", max_length=300)
+    urgency: UrgencyLiteral = "thuong"
+    security_level: SecurityLevelLiteral = "thuong"
+    signer: str = Field(default="", max_length=160)
+    status: Literal["du_thao", "cho_ky", "hoan_thanh"] = "du_thao"
+    content: str = Field(default="", max_length=80000)
+    department_id: str = Field(default="VP", max_length=32)
+
+
+class OutgoingDocPatchRequest(TrimmedModel):
+    issue_number: str | None = Field(default=None, max_length=120)
+    title: str | None = Field(default=None, max_length=500)
+    recipient: str | None = Field(default=None, max_length=300)
+    urgency: UrgencyLiteral | None = None
+    security_level: SecurityLevelLiteral | None = None
+    signer: str | None = Field(default=None, max_length=160)
+    status: Literal["du_thao", "cho_ky", "hoan_thanh"] | None = None
+    content: str | None = Field(default=None, max_length=80000)
+
+
+class TaskV2CreateRequest(TrimmedModel):
+    title: str = Field(..., min_length=2, max_length=400)
+    description: str = Field(default="", max_length=4000)
+    department_id: str = Field(default="VP", max_length=32)
+    assignee: str = Field(..., min_length=2, max_length=240)
+    due_date: str = Field(..., min_length=4, max_length=32)
+    priority: Literal["cao", "trung_binh", "thuong", "thap"] = "trung_binh"
+    urgency: UrgencyLiteral = "thuong"
+    my_role: Literal["chu_tri", "phoi_hop", "duyet", "theo_doi", "giao_viec"] = "chu_tri"
+    coordinators: list[str] = Field(default_factory=list)
+    needs_reply_doc: bool = False
+    ref_doc_number: str = Field(default="", max_length=120)
+    incoming_doc_id: int | None = None
+
+
+class TaskV2PatchRequest(TrimmedModel):
+    workflow_stage: Literal["moi_giao", "dang_xu_ly", "cho_duyet", "da_xong"] | None = None
+    status: Literal["cho_xu_ly", "dang_thuc_hien", "sap_den_han", "hoan_thanh"] | None = None
+    progress: int | None = Field(default=None, ge=0, le=100)
+    priority: Literal["cao", "trung_binh", "thuong", "thap"] | None = None
+    urgency: UrgencyLiteral | None = None
+    my_role: Literal["chu_tri", "phoi_hop", "duyet", "theo_doi", "giao_viec"] | None = None
+    needs_reply_doc: bool | None = None
+    due_date: str | None = Field(default=None, max_length=32)
+
+

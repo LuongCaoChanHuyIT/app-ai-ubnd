@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.db import init_db
 from backend.routers.ai_conversations import router as ai_conversations_router
 from backend.routers.auth_router import router as auth_router
+from backend.routers.dispatches_and_tasks import router as dispatches_and_tasks_router
 from backend.routers.docs_and_files import router as docs_and_files_router
 from backend.routers.notebooks_and_kb import router as notebooks_and_kb_router
 from backend.routers.ops_and_admin import router as ops_and_admin_router
@@ -68,7 +69,9 @@ def create_app() -> FastAPI:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        if request.url.path.startswith(("/api/auth", "/api/m07", "/api/org", "/api/me", "/api/ai", "/api/kb")):
+        if request.url.path.startswith(
+            ("/api/auth", "/api/m07", "/api/org", "/api/me", "/api/ai", "/api/kb", "/api/van-ban", "/api/soan-thao")
+        ):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
@@ -79,6 +82,7 @@ def create_app() -> FastAPI:
     application.include_router(org_and_profile_router)
     application.include_router(ai_conversations_router)
     application.include_router(notebooks_and_kb_router)
+    application.include_router(dispatches_and_tasks_router)
 
     @application.get("/api/health")
     def health_check() -> dict[str, str]:

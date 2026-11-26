@@ -258,13 +258,19 @@ def compute_actor_task_buckets(conn: Any, actor: ActorContext) -> dict[str, Any]
                 """
                 SELECT * FROM tasks
                 WHERE upper(agency_id) = ?
-                  AND (department_id = ? OR lower(assignee) LIKE ? OR lower(coordinators_json) LIKE ?)
+                  AND (
+                    department_id = ?
+                    OR lower(assignee) LIKE ?
+                    OR lower(assignee) LIKE ?
+                    OR lower(coordinators_json) LIKE ?
+                  )
                 ORDER BY id DESC
                 """,
                 (
                     actor.agency_id.upper(),
                     actor.department_id,
                     f"%{actor.full_name.lower()}%",
+                    f"%{actor.email.lower()}%",
                     f"%{actor.email.lower()}%",
                 ),
             ).fetchall()
@@ -289,7 +295,14 @@ def compute_actor_task_buckets(conn: Any, actor: ActorContext) -> dict[str, Any]
 
         if stage == "cho_duyet":
             cho_duyet.append(r)
-        elif status == "cho_xu_ly" or stage == "moi_giao" or int(r.get("progress") or 0) == 0:
+        elif stage == "moi_giao":
+            moi_giao.append(r)
+        elif stage == "dang_xu_ly":
+            if status == "cho_xu_ly" and int(r.get("progress") or 0) == 0:
+                moi_giao.append(r)
+            else:
+                dang_xu_ly.append(r)
+        elif status == "cho_xu_ly" or int(r.get("progress") or 0) == 0:
             moi_giao.append(r)
         else:
             dang_xu_ly.append(r)

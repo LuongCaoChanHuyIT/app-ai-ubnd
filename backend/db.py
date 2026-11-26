@@ -1786,6 +1786,134 @@ def init_db(
                 ],
             )
 
+        inc_count = conn.execute("SELECT COUNT(*) AS c FROM incoming_documents").fetchone()["c"]
+        if inc_count == 0:
+            today_d = now[:10]
+            conn.executemany(
+                """
+                INSERT INTO incoming_documents(
+                    arrival_number, doc_number, issued_date, received_date, doc_type,
+                    issuer, field_code, title, urgency, security_level, signer, due_date,
+                    status, agency_id, department_id, assigned_to, extracted_text, created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        101,
+                        "4812/UBND-ĐT",
+                        today_d,
+                        today_d,
+                        "Công văn",
+                        "UBND TP. Hồ Chí Minh",
+                        "DT",
+                        "Về tăng cường kiểm tra trật tự xây dựng và mỹ quan đô thị cuối năm",
+                        "khan",
+                        "thuong",
+                        "Phó Chủ tịch UBND TP",
+                        "2026-12-10",
+                        "da_phan_cong",
+                        "UBND",
+                        "NNMT",
+                        "canbo.nnmt@ubnd.vn",
+                        "Yêu cầu UBND các phường rà soát toàn bộ công trình xây dựng trên địa bàn.",
+                        "canbo.vp@ubnd.vn",
+                        now,
+                        now,
+                    ),
+                    (
+                        102,
+                        "2105/STC-NS",
+                        today_d,
+                        today_d,
+                        "Hướng dẫn",
+                        "Sở Tài chính",
+                        "KT",
+                        "Hướng dẫn khóa sổ kế toán và quyết toán thu ngân sách nhà nước năm 2026",
+                        "thuong",
+                        "thuong",
+                        "Giám đốc Sở Tài chính",
+                        "2026-12-20",
+                        "cho_phan_cong",
+                        "UBND",
+                        "KT",
+                        "canbo.kt@ubnd.vn",
+                        "Hướng dẫn đối chiếu số liệu kho bạc nhà nước và biểu mẫu quyết toán.",
+                        "canbo.vp@ubnd.vn",
+                        now,
+                        now,
+                    ),
+                    (
+                        103,
+                        "89/CV-ĐU",
+                        today_d,
+                        today_d,
+                        "Công văn",
+                        "Ban Tổ chức Thành ủy",
+                        "KHAC",
+                        "Về kiểm điểm, đánh giá chất lượng tổ chức cơ sở Đảng và đảng viên cuối năm",
+                        "khan",
+                        "thuong",
+                        "Trưởng Ban Tổ chức",
+                        "2026-12-05",
+                        "tiep_nhan",
+                        "DU",
+                        "DU_XD",
+                        "",
+                        "Hướng dẫn kiểm điểm tập thể và cá nhân đảng viên thuộc Đảng bộ phường.",
+                        "tsh.co@tshorg.vn",
+                        now,
+                        now,
+                    ),
+                ],
+            )
+
+        out_count = conn.execute("SELECT COUNT(*) AS c FROM outgoing_documents").fetchone()["c"]
+        if out_count == 0:
+            conn.executemany(
+                """
+                INSERT INTO outgoing_documents(
+                    issue_number, doc_type, title, recipient, urgency, security_level,
+                    signer, status, content, agency_id, department_id, created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        "315/BC-UBND",
+                        "Báo cáo",
+                        "Báo cáo tình hình kinh tế – xã hội tháng 11 và phương hướng tháng 12 năm 2026",
+                        "UBND Thành phố; Đảng ủy Phường",
+                        "thuong",
+                        "thuong",
+                        "Chủ tịch UBND Phường",
+                        "hoan_thanh",
+                        "ỦY BAN NHÂN DÂN                 CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
+                        f"{commune_name.upper()}                 Độc lập - Tự do - Hạnh phúc\n\n"
+                        "BÁO CÁO\nTình hình kinh tế – xã hội tháng 11 năm 2026",
+                        "UBND",
+                        "VP",
+                        "canbo.vp@ubnd.vn",
+                        now,
+                        now,
+                    ),
+                    (
+                        "",
+                        "Kế hoạch",
+                        "Dự thảo Kế hoạch cao điểm đảm bảo an toàn thực phẩm dịp Tết",
+                        "Các phòng chuyên môn, Công an Phường, Trạm Y tế",
+                        "khan",
+                        "thuong",
+                        "Phó Chủ tịch UBND Phường",
+                        "cho_ky",
+                        "Dự thảo Kế hoạch kiểm tra liên ngành an toàn thực phẩm.",
+                        "UBND",
+                        "VHXH",
+                        "canbo.vhxh@ubnd.vn",
+                        now,
+                        now,
+                    ),
+                ],
+            )
+
         conn.execute(
             "UPDATE users_rbac SET rbac_role = 'super_admin' WHERE role = 'owner' AND rbac_role = ''"
         )
