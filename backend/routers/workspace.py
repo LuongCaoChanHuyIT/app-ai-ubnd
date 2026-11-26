@@ -61,6 +61,7 @@ def get_workspace_bootstrap(
                 """
                 SELECT id, code, name, scope_summary, updated_at
                 FROM departments
+                WHERE id IN ('VP', 'KT', 'VHXH', 'NNMT')
                 ORDER BY CASE id
                     WHEN 'VP' THEN 1
                     WHEN 'KT' THEN 2
@@ -105,22 +106,26 @@ def get_workspace_bootstrap(
 
 @router.get("/departments")
 def list_departments(
+    include_all: bool = False,
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
+    where_clause = "" if include_all else "WHERE id IN ('VP', 'KT', 'VHXH', 'NNMT')"
     with get_conn(actor.db_path) as conn:
         rows = [
             dict(r)
             for r in conn.execute(
-                """
-                SELECT id, code, name, scope_summary, instruction, updated_at
+                f"""
+                SELECT id, code, name, scope_summary, instruction, updated_at,
+                       agency_id, short_code, leader_email, field_codes_json, active
                 FROM departments
+                {where_clause}
                 ORDER BY CASE id
                     WHEN 'VP' THEN 1
                     WHEN 'KT' THEN 2
                     WHEN 'VHXH' THEN 3
                     WHEN 'NNMT' THEN 4
                     ELSE 5
-                END
+                END, id ASC
                 """
             ).fetchall()
         ]

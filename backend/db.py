@@ -51,23 +51,55 @@ def verify_password(plain: str, stored_hash: str) -> bool:
     return hmac.compare_digest(computed_hex, expected_hex)
 
 
+CANONICAL_RBAC_ROLES: tuple[str, ...] = (
+    "super_admin",
+    "ward_admin",
+    "agency_leader",
+    "dept_head",
+    "clerk",
+    "specialist",
+)
+
+
+def resolve_canonical_rbac_role(legacy_role: str, explicit_rbac_role: str = "") -> str:
+    explicit = (explicit_rbac_role or "").strip().lower()
+    if explicit in CANONICAL_RBAC_ROLES:
+        return explicit
+    if (legacy_role or "").strip().lower() == "owner":
+        return "super_admin"
+    return "specialist"
+
+
 def serialize_rbac_user(row: Mapping[str, Any]) -> dict[str, Any]:
-    is_owner = str(row["role"]) == "owner"
+    d = dict(row)
+    legacy_role = str(d.get("role") or "officer")
+    rbac_role = resolve_canonical_rbac_role(legacy_role, str(d.get("rbac_role") or ""))
+    is_admin = legacy_role == "owner" or rbac_role in {"super_admin", "ward_admin"}
+    agency_id = str(d.get("agency_id") or "UBND").strip().upper() or "UBND"
     return {
-        "id": row["id"],
-        "email": row["email"],
-        "full_name": row["full_name"],
-        "position": row["position"],
-        "role": row["role"],
-        "department_id": row["department_id"],
-        "private_repo_access": True if is_owner else bool(row["private_repo_access"]),
-        "can_manage_docs": True if is_owner else bool(row["can_manage_docs"]),
+        "id": d["id"],
+        "email": d["email"],
+        "full_name": d["full_name"],
+        "position": d["position"],
+        "role": legacy_role,
+        "rbac_role": rbac_role,
+        "agency_id": agency_id,
+        "staff_code": str(d.get("staff_code") or ""),
+        "phone": str(d.get("phone") or ""),
+        "department_id": d["department_id"],
+        "private_repo_access": True if is_admin else bool(d.get("private_repo_access")),
+        "can_manage_docs": True if is_admin else bool(d.get("can_manage_docs")),
         "can_approve_doc_requests": (
-            True if is_owner else bool(row["can_approve_doc_requests"])
+            True if is_admin else bool(d.get("can_approve_doc_requests"))
         ),
-        "can_manage_tasks": True if is_owner else bool(row["can_manage_tasks"]),
-        "active": bool(row["active"]),
-        "created_at": row["created_at"],
+        "can_manage_tasks": True if is_admin else bool(d.get("can_manage_tasks", 1)),
+        "two_fa_enabled": bool(d.get("two_fa_enabled", 0)),
+        "telegram_linked": bool(d.get("telegram_linked", 0)),
+        "telegram_handle": str(d.get("telegram_handle") or ""),
+        "home_launcher_mode": bool(d.get("home_launcher_mode", 0)),
+        "last_login_at": str(d.get("last_login_at") or ""),
+        "active": bool(d.get("active", 1)),
+        "created_at": d.get("created_at", ""),
     }
 
 
@@ -237,6 +269,272 @@ CREATE TABLE IF NOT EXISTS cloned_tenants (
     commune_name TEXT NOT NULL,
     admin_email TEXT NOT NULL,
     db_path TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ward_profile (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    unit_type TEXT NOT NULL DEFAULT 'Phường',
+    province_name TEXT NOT NULL DEFAULT 'TP. Hồ Chí Minh',
+    address TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'hoat_dong',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agencies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    short_name TEXT NOT NULL,
+    name TEXT NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'hoat_dong',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS admin_fields (
+    code TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    department_id TEXT NOT NULL DEFAULT 'VP',
+    description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'dang_dung',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recipient_email TEXT NOT NULL,
+    agency_id TEXT NOT NULL DEFAULT 'UBND',
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    link_href TEXT NOT NULL DEFAULT '/van-ban/cong-viec',
+    category TEXT NOT NULL DEFAULT 'cong_viec',
+    is_read INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conversations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    public_id TEXT NOT NULL UNIQUE,
+    actor_email TEXT NOT NULL,
+    agency_id TEXT NOT NULL DEFAULT 'UBND',
+    department_id TEXT NOT NULL DEFAULT 'VP',
+    title TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'nghiep_vu',
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conversation_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL,
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    security_level TEXT NOT NULL DEFAULT 'thuong',
+    extracted_text TEXT NOT NULL DEFAULT '',
+    doc_profile_json TEXT NOT NULL DEFAULT '{}',
+    toc_segments_json TEXT NOT NULL DEFAULT '[]',
+    warnings_json TEXT NOT NULL DEFAULT '[]',
+    tables_json TEXT NOT NULL DEFAULT '[]',
+    file_blob BLOB,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS conversation_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'nghiep_vu',
+    model_used TEXT NOT NULL DEFAULT '',
+    citations_json TEXT NOT NULL DEFAULT '[]',
+    tool_steps_json TEXT NOT NULL DEFAULT '[]',
+    attachment_ids_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS message_feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id INTEGER NOT NULL,
+    actor_email TEXT NOT NULL,
+    rating TEXT NOT NULL,
+    comment TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (message_id) REFERENCES conversation_messages(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS ai_notebooks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    owner_email TEXT NOT NULL,
+    agency_id TEXT NOT NULL DEFAULT 'UBND',
+    department_id TEXT NOT NULL DEFAULT 'VP',
+    is_shared INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notebook_sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    notebook_id INTEGER NOT NULL,
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL DEFAULT 'text/plain',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    extracted_text TEXT NOT NULL DEFAULT '',
+    doc_profile_json TEXT NOT NULL DEFAULT '{}',
+    toc_segments_json TEXT NOT NULL DEFAULT '[]',
+    warnings_json TEXT NOT NULL DEFAULT '[]',
+    table_count INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (notebook_id) REFERENCES ai_notebooks(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS notebook_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    notebook_id INTEGER NOT NULL,
+    actor_email TEXT NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    citations_json TEXT NOT NULL DEFAULT '[]',
+    tool_steps_json TEXT NOT NULL DEFAULT '[]',
+    model_used TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (notebook_id) REFERENCES ai_notebooks(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS kb_folders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    parent_id INTEGER,
+    name TEXT NOT NULL,
+    agency_id TEXT NOT NULL DEFAULT 'UBND',
+    department_id TEXT NOT NULL DEFAULT 'ALL',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS extracted_tables (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id INTEGER,
+    agency_id TEXT NOT NULL DEFAULT 'UBND',
+    department_id TEXT NOT NULL DEFAULT 'VP',
+    source_title TEXT NOT NULL,
+    sheet_name TEXT NOT NULL DEFAULT 'Sheet1',
+    headers_json TEXT NOT NULL DEFAULT '[]',
+    rows_json TEXT NOT NULL DEFAULT '[]',
+    has_cumulative_warning INTEGER NOT NULL DEFAULT 0,
+    warning_detail TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS incoming_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    arrival_number INTEGER NOT NULL,
+    doc_number TEXT NOT NULL,
+    issued_date TEXT NOT NULL,
+    received_date TEXT NOT NULL,
+    doc_type TEXT NOT NULL DEFAULT 'Công văn',
+    issuer TEXT NOT NULL,
+    field_code TEXT NOT NULL DEFAULT 'HC',
+    title TEXT NOT NULL,
+    urgency TEXT NOT NULL DEFAULT 'thuong',
+    security_level TEXT NOT NULL DEFAULT 'thuong',
+    signer TEXT NOT NULL DEFAULT '',
+    due_date TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'tiep_nhan',
+    agency_id TEXT NOT NULL DEFAULT 'UBND',
+    department_id TEXT NOT NULL DEFAULT 'VP',
+    assigned_to TEXT NOT NULL DEFAULT '',
+    extracted_text TEXT NOT NULL DEFAULT '',
+    attachments_json TEXT NOT NULL DEFAULT '[]',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS outgoing_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    issue_number TEXT NOT NULL DEFAULT '',
+    doc_type TEXT NOT NULL DEFAULT 'Công văn',
+    title TEXT NOT NULL,
+    recipient TEXT NOT NULL DEFAULT '',
+    urgency TEXT NOT NULL DEFAULT 'thuong',
+    security_level TEXT NOT NULL DEFAULT 'thuong',
+    signer TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'du_thao',
+    content TEXT NOT NULL DEFAULT '',
+    agency_id TEXT NOT NULL DEFAULT 'UBND',
+    department_id TEXT NOT NULL DEFAULT 'VP',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS draft_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_slug TEXT NOT NULL,
+    doc_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    agency_id TEXT NOT NULL DEFAULT 'UBND',
+    department_id TEXT NOT NULL DEFAULT 'VP',
+    owner_email TEXT NOT NULL,
+    incoming_doc_id INTEGER,
+    outgoing_doc_id INTEGER,
+    audit_score INTEGER NOT NULL DEFAULT 100,
+    status TEXT NOT NULL DEFAULT 'da_luu',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS socio_economic_indicators (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    group_slug TEXT NOT NULL,
+    group_title TEXT NOT NULL,
+    name TEXT NOT NULL,
+    target_text TEXT NOT NULL,
+    actual_text TEXT NOT NULL,
+    progress_pct REAL NOT NULL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT 'dang_thuc_hien',
+    is_hero INTEGER NOT NULL DEFAULT 0,
+    city_value_text TEXT NOT NULL DEFAULT '',
+    ward_share_text TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS citizen_feedbacks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    neighborhood TEXT NOT NULL,
+    field_code TEXT NOT NULL DEFAULT 'DT',
+    severity TEXT NOT NULL DEFAULT 'trung_binh',
+    status TEXT NOT NULL DEFAULT 'dang_xu_ly',
+    svg_x REAL NOT NULL DEFAULT 50.0,
+    svg_y REAL NOT NULL DEFAULT 50.0,
+    agency_id TEXT NOT NULL DEFAULT 'UBND',
+    department_id TEXT NOT NULL DEFAULT 'NNMT',
+    satisfaction_score INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ward_meetings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    host_name TEXT NOT NULL,
+    room_name TEXT NOT NULL,
+    agency_id TEXT NOT NULL DEFAULT 'UBND',
+    starts_at TEXT NOT NULL,
+    urgency_bucket TEXT NOT NULL DEFAULT 'hom_nay',
+    status TEXT NOT NULL DEFAULT 'sap_dien_ra',
     created_at TEXT NOT NULL
 );
 """
@@ -955,6 +1253,94 @@ def init_db(
             "INTEGER NOT NULL DEFAULT 0",
         )
         _ensure_column(conn, "official_documents", "attachment_blob", "BLOB")
+        _ensure_column(
+            conn, "official_documents", "agency_id", "TEXT NOT NULL DEFAULT 'UBND'"
+        )
+        _ensure_column(conn, "official_documents", "folder_id", "INTEGER")
+        _ensure_column(
+            conn,
+            "official_documents",
+            "security_level",
+            "TEXT NOT NULL DEFAULT 'thuong'",
+        )
+        _ensure_column(
+            conn, "official_documents", "effective_date", "TEXT NOT NULL DEFAULT ''"
+        )
+        _ensure_column(
+            conn, "official_documents", "expiry_date", "TEXT NOT NULL DEFAULT ''"
+        )
+        _ensure_column(
+            conn, "official_documents", "superseded_by", "TEXT NOT NULL DEFAULT ''"
+        )
+        _ensure_column(
+            conn,
+            "official_documents",
+            "validity_status",
+            "TEXT NOT NULL DEFAULT 'con_hieu_luc'",
+        )
+
+        _ensure_column(
+            conn, "departments", "agency_id", "TEXT NOT NULL DEFAULT 'UBND'"
+        )
+        _ensure_column(
+            conn, "departments", "short_code", "TEXT NOT NULL DEFAULT ''"
+        )
+        _ensure_column(
+            conn, "departments", "leader_email", "TEXT NOT NULL DEFAULT ''"
+        )
+        _ensure_column(
+            conn, "departments", "field_codes_json", "TEXT NOT NULL DEFAULT '[]'"
+        )
+        _ensure_column(
+            conn, "departments", "active", "INTEGER NOT NULL DEFAULT 1"
+        )
+
+        _ensure_column(
+            conn, "users_rbac", "staff_code", "TEXT NOT NULL DEFAULT ''"
+        )
+        _ensure_column(
+            conn, "users_rbac", "agency_id", "TEXT NOT NULL DEFAULT 'UBND'"
+        )
+        _ensure_column(conn, "users_rbac", "phone", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(
+            conn, "users_rbac", "rbac_role", "TEXT NOT NULL DEFAULT ''"
+        )
+        _ensure_column(
+            conn, "users_rbac", "two_fa_enabled", "INTEGER NOT NULL DEFAULT 0"
+        )
+        _ensure_column(
+            conn, "users_rbac", "telegram_linked", "INTEGER NOT NULL DEFAULT 0"
+        )
+        _ensure_column(
+            conn, "users_rbac", "telegram_handle", "TEXT NOT NULL DEFAULT ''"
+        )
+        _ensure_column(
+            conn, "users_rbac", "home_launcher_mode", "INTEGER NOT NULL DEFAULT 0"
+        )
+        _ensure_column(
+            conn, "users_rbac", "last_login_at", "TEXT NOT NULL DEFAULT ''"
+        )
+
+        _ensure_column(conn, "tasks", "agency_id", "TEXT NOT NULL DEFAULT 'UBND'")
+        _ensure_column(
+            conn,
+            "tasks",
+            "workflow_stage",
+            "TEXT NOT NULL DEFAULT 'dang_xu_ly'",
+        )
+        _ensure_column(
+            conn, "tasks", "my_role", "TEXT NOT NULL DEFAULT 'chu_tri'"
+        )
+        _ensure_column(
+            conn, "tasks", "urgency", "TEXT NOT NULL DEFAULT 'thuong'"
+        )
+        _ensure_column(
+            conn, "tasks", "coordinators_json", "TEXT NOT NULL DEFAULT '[]'"
+        )
+        _ensure_column(
+            conn, "tasks", "needs_reply_doc", "INTEGER NOT NULL DEFAULT 0"
+        )
+        _ensure_column(conn, "tasks", "incoming_doc_id", "INTEGER")
         existing_meta = conn.execute(
             "SELECT value FROM tenant_meta WHERE key = 'commune_name'"
         ).fetchone()
@@ -1282,6 +1668,130 @@ def init_db(
                 """,
                 (now,),
             )
+
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO ward_profile(id, code, name, unit_type, province_name, address, status, updated_at)
+            VALUES (1, 'phuongchoquan', ?, 'Phường', 'TP. Hồ Chí Minh', 'Số 01 Trần Bình Trọng, Phường Chợ Quán, TP. Hồ Chí Minh', 'hoat_dong', ?)
+            """,
+            (commune_name.strip(), now),
+        )
+
+        seed_agencies = [
+            ("UBND", "UBND", "Uỷ ban nhân dân", 1, "hoat_dong", now),
+            ("DU", "ĐU", "Đảng uỷ", 0, "hoat_dong", now),
+            ("UBMTTQ", "MTTQ", "Uỷ ban Mặt trận Tổ quốc", 0, "hoat_dong", now),
+        ]
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO agencies(code, short_name, name, is_default, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            seed_agencies,
+        )
+
+        extended_depts = [
+            (
+                "TTPVHCC",
+                "PB-0004",
+                "Trung tâm Phục vụ hành chính công",
+                "Tiếp nhận, số hóa và trả kết quả giải quyết thủ tục hành chính một cửa, một cửa liên thông",
+                f"Tham mưu giải quyết TTHC đúng hạn cho {commune_name} theo Nghị định 61/2018/NĐ-CP và Nghị định 107/2021/NĐ-CP.",
+                now,
+                "UBND",
+                "HCC",
+                '["CCHC","HC","TP"]',
+            ),
+            (
+                "DU_XD",
+                "PB-0001",
+                "Ban Xây dựng Đảng",
+                "Công tác tổ chức cán bộ, đảng viên, tuyên giáo và dân vận của Đảng ủy",
+                f"Tham mưu công tác xây dựng Đảng thuộc Đảng ủy {commune_name}.",
+                now,
+                "DU",
+                "BXDĐ",
+                '["KHAC"]',
+            ),
+            (
+                "DU_VP",
+                "PB-0002",
+                "Văn phòng Đảng ủy",
+                "Tổng hợp, văn thư, lưu trữ, tài chính Đảng và phục vụ cấp ủy",
+                f"Tham mưu văn bản cấp ủy và tổng hợp báo cáo cho Đảng ủy {commune_name}.",
+                now,
+                "DU",
+                "VPĐU",
+                '["HC","CNTT"]',
+            ),
+            (
+                "DU_UBKT",
+                "PB-0003",
+                "Ủy ban Kiểm tra Đảng ủy",
+                "Công tác kiểm tra, giám sát và thi hành kỷ luật trong Đảng",
+                f"Tham mưu kiểm tra, giám sát theo Điều lệ Đảng tại {commune_name}.",
+                now,
+                "DU",
+                "UBKT",
+                '["KHAC"]',
+            ),
+        ]
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO departments(
+                id, code, name, scope_summary, instruction, updated_at,
+                agency_id, short_code, field_codes_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            extended_depts,
+        )
+        conn.execute(
+            "UPDATE departments SET short_code = id WHERE short_code = '' AND id IN ('VP','KT','VHXH','NNMT')"
+        )
+
+        seed_fields = [
+            ("ANTT", "An ninh trật tự", "VP", "Bảo đảm an ninh chính trị, trật tự an toàn xã hội, PCCC cơ sở"),
+            ("CCHC", "Cải cách hành chính", "VP", "Kiểm soát TTHC, cơ chế một cửa, dịch vụ công trực tuyến"),
+            ("CNTT", "Công nghệ thông tin", "VP", "Chuyển đổi số, hạ tầng số, an toàn thông tin cơ sở"),
+            ("DD", "Đất đai", "NNMT", "Quản lý địa chính, xác nhận nguồn gốc đất, hòa giải tranh chấp đất đai"),
+            ("DT", "Đô thị - Xây dựng", "NNMT", "Trật tự xây dựng, chỉnh trang đô thị, quản lý vỉa hè lòng đường"),
+            ("GD", "Giáo dục - Đào tạo", "VHXH", "Phổ cập giáo dục, quản lý cơ sở mầm non ngoài công lập, khuyến học"),
+            ("GT", "Giao thông", "KT", "Hạ tầng giao thông ngõ hẻm, an toàn giao thông đô thị"),
+            ("HC", "Hành chính", "VP", "Công tác văn thư, lưu trữ, tổng hợp, điều hành chung"),
+            ("KHAC", "Khác", "VP", "Công tác phối hợp liên ngành và nhiệm vụ đột xuất khác"),
+            ("KT", "Kinh tế - Tài chính", "KT", "Thu chi ngân sách, đầu tư công, hộ kinh doanh, thương mại dịch vụ"),
+            ("LDTBXH", "Lao động - Thương binh & Xã hội", "VHXH", "Người có công, bảo trợ xã hội, giảm nghèo bền vững, trẻ em"),
+            ("MT", "Môi trường", "NNMT", "Vệ sinh môi trường, phân loại chất thải rắn tại nguồn, cây xanh"),
+            ("TP", "Tư pháp - Hộ tịch", "VP", "Đăng ký hộ tịch, chứng thực, phổ biến giáo dục pháp luật, hòa giải cơ sở"),
+            ("VHXH", "Văn hóa - Xã hội", "VHXH", "Đời sống văn hóa cơ sở, thông tin tuyên truyền, quản lý lễ hội"),
+            ("YT", "Y tế", "VHXH", "Y tế dự phòng, an toàn thực phẩm, bảo hiểm y tế toàn dân"),
+        ]
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO admin_fields(code, name, department_id, description, status, updated_at)
+            VALUES (?, ?, ?, ?, 'dang_dung', ?)
+            """,
+            [(c, n, d, desc, now) for (c, n, d, desc) in seed_fields],
+        )
+
+        folder_count = conn.execute("SELECT COUNT(*) AS c FROM kb_folders").fetchone()["c"]
+        if folder_count == 0:
+            conn.executemany(
+                "INSERT INTO kb_folders(parent_id, name, agency_id, department_id, created_at) VALUES (?, ?, ?, ?, ?)",
+                [
+                    (None, "Văn bản quy phạm pháp luật", "UBND", "ALL", now),
+                    (None, "Báo cáo định kỳ KT-XH", "UBND", "ALL", now),
+                    (None, "Danh mục Thủ tục hành chính", "UBND", "VP", now),
+                    (None, "Tài liệu nội bộ Đảng ủy", "DU", "DU_VP", now),
+                ],
+            )
+
+        conn.execute(
+            "UPDATE users_rbac SET rbac_role = 'super_admin' WHERE role = 'owner' AND rbac_role = ''"
+        )
+        conn.execute(
+            "UPDATE users_rbac SET rbac_role = 'specialist' WHERE role != 'owner' AND rbac_role = ''"
+        )
 
         conn.commit()
 

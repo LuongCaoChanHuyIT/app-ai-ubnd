@@ -15,12 +15,14 @@ from urllib.parse import unquote
 from fastapi import Depends, Header, HTTPException, Request
 
 from backend.db import (
+    CANONICAL_RBAC_ROLES,
     DEFAULT_DEMO_PASSWORD,
     get_commune_name,
     get_conn,
     get_db_path,
     hash_password,
     init_db,
+    resolve_canonical_rbac_role,
     verify_password,
 )
 
@@ -31,8 +33,10 @@ _MIGRATED_TENANT_DBS: set[tuple[str, int]] = set()
 
 __all__ = [
     "AUTH_COOKIE_NAME",
+    "CANONICAL_RBAC_ROLES",
     "DEFAULT_DEMO_PASSWORD",
     "ActorContext",
+    "assert_agency_and_security_access",
     "create_auth_token",
     "enforce_dept_scope",
     "extract_bearer_or_cookie_token",
@@ -41,6 +45,8 @@ __all__ = [
     "require_doc_approver_actor",
     "require_doc_manager_actor",
     "require_owner_actor",
+    "require_ward_admin_actor",
+    "resolve_canonical_rbac_role",
     "resolve_tenant_from_request",
     "verify_auth_token",
     "verify_auth_token_claims",
@@ -62,6 +68,8 @@ class ActorContext:
     tenant_slug: str
     db_path: Path
     commune_name: str
+    rbac_role: str = "specialist"
+    agency_id: str = "UBND"
 
 
 def _get_auth_secret() -> bytes:
@@ -308,7 +316,7 @@ def get_actor(
             """
             SELECT email, full_name, position, role, department_id,
                    private_repo_access, can_manage_docs, can_approve_doc_requests,
-                   can_manage_tasks, active, password_hash
+                   can_manage_tasks, active, password_hash, rbac_role, agency_id
             FROM users_rbac
             WHERE lower(email) = ?
             """,
@@ -321,8 +329,15 @@ def get_actor(
             detail=f"Tài khoản '{raw_email}' không tồn tại hoặc đang tạm khóa tại {commune_name}.",
         )
 
-    is_owner = str(row["role"]) == "owner"
-    if token_tid and not is_owner and token_tid != tenant_slug:
+    resolved_rbac_role = resolve_canonical_rbac_role(
+        str(row["role"]), str(row["rbac_role"] or "")
+    )
+    resolved_agency_id = str(row["agency_id"] or "UBND").strip().upper() or "UBND"
+    is_owner = str(row["role"]) == "owner" or resolved_rbac_role in {
+        "super_admin",
+        "ward_admin",
+    }
+    if token_tid and str(row["role"]) != "owner" and resolved_rbac_role != "super_admin" and token_tid != tenant_slug:
         raise HTTPException(
             status_code=403,
             detail="Phiên đăng nhập của cán bộ chỉ có hiệu lực tại đơn vị đã đăng nhập.",
@@ -336,7 +351,7 @@ def get_actor(
                     status_code=401,
                     detail="Phiên đăng nhập đã hết hiệu lực do mật khẩu thay đổi. Vui lòng đăng nhập lại.",
                 )
-        elif is_owner and token_tid == "default":
+        elif (str(row["role"]) == "owner" or resolved_rbac_role == "super_admin") and token_tid == "default":
             with get_conn(get_db_path()) as rconn:
                 root_row = rconn.execute(
                     "SELECT password_hash, active FROM users_rbac WHERE lower(email) = ?",
@@ -368,11 +383,13 @@ def get_actor(
         tenant_slug=tenant_slug,
         db_path=db_path,
         commune_name=commune_name,
+        rbac_role=resolved_rbac_role,
+        agency_id=resolved_agency_id,
     )
 
 
 def require_owner_actor(actor: ActorContext = Depends(get_actor)) -> ActorContext:
-    if actor.role != "owner":
+    if actor.role != "owner" and actor.rbac_role != "super_admin":
         raise HTTPException(
             status_code=403,
             detail="Chỉ tài khoản Chủ sở hữu hệ thống (owner) mới được phép truy cập chức năng quản trị này.",
@@ -380,8 +397,71 @@ def require_owner_actor(actor: ActorContext = Depends(get_actor)) -> ActorContex
     return actor
 
 
+def require_ward_admin_actor(actor: ActorContext = Depends(get_actor)) -> ActorContext:
+    if actor.role != "owner" and actor.rbac_role not in {"super_admin", "ward_admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Chức năng này yêu cầu quyền Quản trị địa phương hoặc Quản trị hệ thống.",
+        )
+    return actor
+
+
+def assert_agency_and_security_access(
+    actor: ActorContext,
+    *,
+    resource_agency_id: str,
+    security_level: str = "thuong",
+    assigned_emails: list[str] | tuple[str, ...] = (),
+    assigned_department_id: str = "",
+) -> None:
+    if actor.role == "owner" or actor.rbac_role in {"super_admin", "ward_admin"}:
+        return
+
+    actor_email = actor.email.strip().lower()
+    normalized_assigned = {e.strip().lower() for e in assigned_emails if e and e.strip()}
+    is_explicitly_assigned = actor_email in normalized_assigned
+
+    target_agency = (resource_agency_id or "UBND").strip().upper()
+    actor_agency = (actor.agency_id or "UBND").strip().upper()
+    if actor_agency != target_agency and not is_explicitly_assigned:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Tài khoản thuộc cơ quan {actor_agency} không được phép truy cập dữ liệu nội bộ của cơ quan {target_agency}.",
+        )
+
+    sec = (security_level or "thuong").strip().lower()
+    if sec in {"mat", "toi_mat"}:
+        if actor.rbac_role in {"agency_leader", "clerk"} and actor_agency == target_agency:
+            return
+        if is_explicitly_assigned:
+            return
+        raise HTTPException(
+            status_code=403,
+            detail="Văn bản/hồ sơ có độ mật hạn chế; chỉ Lãnh đạo cơ quan, Văn thư được ủy quyền hoặc cán bộ được phân công đích danh mới được truy cập.",
+        )
+
+    if assigned_department_id:
+        dept_norm = assigned_department_id.strip().upper()
+        if (
+            dept_norm
+            and dept_norm != "ALL"
+            and actor.rbac_role not in {"agency_leader", "clerk"}
+            and actor.department_id != dept_norm
+            and not is_explicitly_assigned
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Hồ sơ thuộc phạm vi bộ phận {dept_norm}; tài khoản chưa được phân công xử lý.",
+            )
+
+
 def require_doc_manager_actor(actor: ActorContext = Depends(get_actor)) -> ActorContext:
-    if not actor.can_manage_docs:
+    if not actor.can_manage_docs and actor.rbac_role not in {
+        "super_admin",
+        "ward_admin",
+        "agency_leader",
+        "dept_head",
+    }:
         raise HTTPException(
             status_code=403,
             detail="Tài khoản chưa được phân quyền Quản lý Kho văn bản chính thức.",
@@ -392,7 +472,11 @@ def require_doc_manager_actor(actor: ActorContext = Depends(get_actor)) -> Actor
 def require_doc_approver_actor(
     actor: ActorContext = Depends(get_actor),
 ) -> ActorContext:
-    if not actor.can_approve_doc_requests:
+    if not actor.can_approve_doc_requests and actor.rbac_role not in {
+        "super_admin",
+        "ward_admin",
+        "agency_leader",
+    }:
         raise HTTPException(
             status_code=403,
             detail="Tài khoản chưa được phân quyền Phê duyệt đề nghị cập nhật văn bản.",
@@ -402,7 +486,12 @@ def require_doc_approver_actor(
 
 def enforce_dept_scope(actor: ActorContext, target_dept_id: str) -> None:
     normalized = (target_dept_id or "").strip().upper()
-    if actor.role != "owner" and actor.department_id != normalized:
+    is_ward_wide = actor.role == "owner" or actor.rbac_role in {
+        "super_admin",
+        "ward_admin",
+        "agency_leader",
+    }
+    if not is_ward_wide and actor.department_id != normalized:
         raise HTTPException(
             status_code=403,
             detail=(
