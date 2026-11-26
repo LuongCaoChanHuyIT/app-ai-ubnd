@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import io
 import os
 import tempfile
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
 
+import docx
 from fastapi.testclient import TestClient
 
 from backend.db import get_conn, hash_password, init_db, utc_now_iso
@@ -312,6 +314,121 @@ class Plan3DispatchesTasksAndNd30Tests(unittest.TestCase):
         t4 = _tab_counts()
         self.assertEqual(c4["cho_duyet"], before_cards["cho_duyet"])
         self.assertEqual(t4["da_xong"], before_tabs["da_xong"] + 1)
+
+    def test_all_fifteen_nd30_slugs_create_valid_drafts_and_unknown_slug_returns_404(
+        self,
+    ) -> None:
+        expected_slugs = [
+            "cong-van",
+            "quyet-dinh",
+            "thong-bao",
+            "to-trinh",
+            "bao-cao",
+            "giay-moi",
+            "ke-hoach",
+            "bien-ban",
+            "chuong-trinh",
+            "cong-dien",
+            "huong-dan",
+            "quy-che",
+            "quy-dinh",
+            "phuong-an",
+            "giay-gioi-thieu",
+        ]
+        cat_res = self.client.get("/api/soan-thao/catalog", headers=self.spec_headers)
+        self.assertEqual(cat_res.status_code, 200, cat_res.text)
+        got_slugs = [item["slug"] for item in cat_res.json()["doc_types"]]
+        self.assertEqual(got_slugs, expected_slugs)
+
+        for slug in expected_slugs:
+            cr = self.client.post(
+                "/api/soan-thao/drafts",
+                headers=self.spec_headers,
+                json={
+                    "doc_slug": slug,
+                    "title": f"Triển khai chuyên đề {slug} Quý IV năm 2026",
+                },
+            )
+            self.assertEqual(cr.status_code, 201, f"{slug}: {cr.text}")
+            draft = cr.json()["draft"]
+            self.assertIn("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", draft["content"])
+            self.assertIn("Nơi nhận:", draft["content"])
+            audit_map = {c["id"]: c["status"] for c in cr.json()["audit"]["criteria"]}
+            self.assertNotEqual(
+                audit_map["bo_cuc"],
+                "khong_dat",
+                f"bo_cuc failed for {slug}: {cr.json()['audit']}",
+            )
+
+        bad_res = self.client.post(
+            "/api/soan-thao/drafts",
+            headers=self.spec_headers,
+            json={"doc_slug": "khong-ton-tai", "title": "Lỗi"},
+        )
+        self.assertEqual(bad_res.status_code, 404)
+
+    def test_draft_copilot_docx_export_and_publish_to_outgoing_registry(self) -> None:
+        cr = self.client.post(
+            "/api/soan-thao/drafts",
+            headers=self.spec_headers,
+            json={
+                "doc_slug": "quyet-dinh",
+                "title": "Thành lập Tổ công tác kiểm tra an toàn thực phẩm dịp Tết",
+            },
+        )
+        self.assertEqual(cr.status_code, 201)
+        draft_id = cr.json()["draft"]["id"]
+
+        cop_res = self.client.post(
+            f"/api/soan-thao/drafts/{draft_id}/copilot",
+            headers=self.spec_headers,
+            json={
+                "instruction": "Bổ sung nội dung giao Phòng Văn hóa - Xã hội chủ trì phối hợp Trạm Y tế kiểm tra định kỳ tại 12 khu phố.",
+                "reference_file_text": "Kế hoạch 108/KH-UBND về an toàn thực phẩm cuối năm.",
+            },
+        )
+        self.assertEqual(cop_res.status_code, 200, cop_res.text)
+        updated_text = cop_res.json()["draft"]["content"]
+        self.assertIn("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", updated_text)
+        self.assertIn("Nơi nhận:", updated_text)
+        self.assertEqual(len(cop_res.json()["audit"]["criteria"]), 5)
+        audit_map = {c["id"]: c["status"] for c in cop_res.json()["audit"]["criteria"]}
+        self.assertNotEqual(audit_map["bo_cuc"], "khong_dat")
+
+        # Export .docx and verify via python-docx
+        docx_res = self.client.get(
+            f"/api/soan-thao/drafts/{draft_id}/export-docx",
+            headers=self.spec_headers,
+        )
+        self.assertEqual(docx_res.status_code, 200)
+        self.assertIn(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            docx_res.headers.get("content-type", ""),
+        )
+        parsed_doc = docx.Document(io.BytesIO(docx_res.content))
+        all_docx_text = "\n".join(
+            [p.text for p in parsed_doc.paragraphs]
+            + [
+                cell.text
+                for tbl in parsed_doc.tables
+                for row in tbl.rows
+                for cell in row.cells
+            ]
+        )
+        self.assertIn("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", all_docx_text)
+
+        # Publish to outgoing registry ("Lưu vào văn bản đi")
+        pub_res = self.client.post(
+            f"/api/soan-thao/drafts/{draft_id}/publish-outgoing",
+            headers=self.spec_headers,
+        )
+        self.assertEqual(pub_res.status_code, 200, pub_res.text)
+        outgoing_id = pub_res.json()["outgoing_document"]["id"]
+        self.assertEqual(pub_res.json()["draft"]["outgoing_doc_id"], outgoing_id)
+
+        di_list = self.client.get("/api/van-ban/di", headers=self.spec_headers)
+        self.assertEqual(di_list.status_code, 200)
+        self.assertIn(outgoing_id, {d["id"] for d in di_list.json()["documents"]})
 
 
 if __name__ == "__main__":

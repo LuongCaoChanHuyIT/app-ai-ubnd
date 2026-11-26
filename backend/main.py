@@ -11,6 +11,7 @@ from backend.routers.ai_conversations import router as ai_conversations_router
 from backend.routers.auth_router import router as auth_router
 from backend.routers.dispatches_and_tasks import router as dispatches_and_tasks_router
 from backend.routers.docs_and_files import router as docs_and_files_router
+from backend.routers.drafting_v2 import router as drafting_v2_router
 from backend.routers.notebooks_and_kb import router as notebooks_and_kb_router
 from backend.routers.ops_and_admin import router as ops_and_admin_router
 from backend.routers.org_and_profile import router as org_and_profile_router
@@ -83,6 +84,7 @@ def create_app() -> FastAPI:
     application.include_router(ai_conversations_router)
     application.include_router(notebooks_and_kb_router)
     application.include_router(dispatches_and_tasks_router)
+    application.include_router(drafting_v2_router)
 
     @application.get("/api/health")
     def health_check() -> dict[str, str]:

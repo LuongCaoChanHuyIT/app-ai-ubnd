@@ -537,3 +537,23 @@ class TaskV2PatchRequest(TrimmedModel):
     due_date: str | None = Field(default=None, max_length=32)
 
 
+class DraftV2CreateRequest(TrimmedModel):
+    doc_slug: str = Field(..., min_length=2, max_length=64)
+    title: str = Field(default="", max_length=400)
+    key_points: str = Field(default="", max_length=8000)
+    recipient: str = Field(default="", max_length=300)
+    incoming_doc_id: int | None = None
+
+
+class DraftV2PatchRequest(TrimmedModel):
+    title: str | None = Field(default=None, max_length=400)
+    content: str | None = Field(default=None, max_length=80000)
+    status: str | None = Field(default=None, max_length=40)
+
+
+class DraftCopilotRequest(TrimmedModel):
+    instruction: str = Field(..., min_length=2, max_length=6000)
+    reference_file_text: str = Field(default="", max_length=20000)
+
+
+

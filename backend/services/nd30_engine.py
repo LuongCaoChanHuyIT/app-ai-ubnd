@@ -18,11 +18,24 @@ APPENDIX_I_SYMBOLS: dict[str, tuple[str, str]] = {
     "chương trình": ("Chương trình", "CTr-UBND"),
     "phương án": ("Phương án", "PA-UBND"),
     "quy chế": ("Quy chế", "QC-UBND"),
+    "quy định": ("Quy định", "QyĐ-UBND"),
+    "công điện": ("Công điện", "CĐ-UBND"),
+    "hướng dẫn": ("Hướng dẫn", "HD-UBND"),
     "giấy mời": ("Giấy mời", "GM-UBND"),
     "biên bản": ("Biên bản", "BB-UBND"),
+    "giấy giới thiệu": ("Giấy giới thiệu", "GGT-UBND"),
 }
 
-NO_VE_VIEC_TYPES: set[str] = {"Kế hoạch", "Báo cáo", "Chương trình", "Phương án", "Quy chế"}
+NO_VE_VIEC_TYPES: set[str] = {
+    "Kế hoạch",
+    "Báo cáo",
+    "Chương trình",
+    "Phương án",
+    "Quy chế",
+    "Quy định",
+    "Biên bản",
+    "Giấy giới thiệu",
+}
 FOLDED_APPENDIX_I_SYMBOLS: dict[str, tuple[str, str]] = {
     fold_vietnamese(k): v for k, v in APPENDIX_I_SYMBOLS.items()
 }
@@ -1022,4 +1035,235 @@ def audit_nd30_draft(
             "Cán bộ tham mưu rà soát kỹ trước khi trình Lãnh đạo UBND ký ban hành."
         ),
     }
+
+
+ND30_DOC_TYPE_CATALOG: list[dict[str, str]] = [
+    {
+        "slug": "cong-van",
+        "doc_type": "Công văn",
+        "symbol_hint": ".../UBND-VP",
+        "category": "Điều hành thường xuyên",
+        "description": "Trao đổi nghiệp vụ, đôn đốc tiến độ, phúc đáp cơ quan cấp trên và công dân.",
+    },
+    {
+        "slug": "quyet-dinh",
+        "doc_type": "Quyết định",
+        "symbol_hint": ".../QĐ-UBND",
+        "category": "Áp dụng pháp luật",
+        "description": "Thành lập tổ công tác, phê duyệt phương án, khen thưởng, xử lý hành chính.",
+    },
+    {
+        "slug": "thong-bao",
+        "doc_type": "Thông báo",
+        "symbol_hint": ".../TB-UBND",
+        "category": "Điều hành thường xuyên",
+        "description": "Thông báo kết luận cuộc họp, lịch tiếp công dân, thời gian nghỉ lễ, niêm yết.",
+    },
+    {
+        "slug": "to-trinh",
+        "doc_type": "Tờ trình",
+        "symbol_hint": ".../TTr-UBND",
+        "category": "Tham mưu trình duyệt",
+        "description": "Kính trình HĐND hoặc cấp trên xem xét phê duyệt chủ trương, đề án, dự toán.",
+    },
+    {
+        "slug": "bao-cao",
+        "doc_type": "Báo cáo",
+        "symbol_hint": ".../BC-UBND",
+        "category": "Tổng hợp định kỳ",
+        "description": "Báo cáo tình hình KT-XH tháng/quý/năm, báo cáo chuyên đề và kết quả giải quyết.",
+    },
+    {
+        "slug": "giay-moi",
+        "doc_type": "Giấy mời",
+        "symbol_hint": ".../GM-UBND",
+        "category": "Hội họp & Tiếp dân",
+        "description": "Mời họp giao ban, hội nghị triển khai nhiệm vụ, buổi đối thoại hoặc hòa giải.",
+    },
+    {
+        "slug": "ke-hoach",
+        "doc_type": "Kế hoạch",
+        "symbol_hint": ".../KH-UBND",
+        "category": "Hoạch định & Chuyên đề",
+        "description": "Xác định mục tiêu, chỉ tiêu, phân công phòng ban và tiến độ tổ chức thực hiện.",
+    },
+    {
+        "slug": "bien-ban",
+        "doc_type": "Biên bản",
+        "symbol_hint": ".../BB-UBND",
+        "category": "Hội họp & Kiểm tra",
+        "description": "Ghi nhận nội dung cuộc họp, kiểm tra hiện trạng trật tự đô thị, hòa giải cơ sở.",
+    },
+    {
+        "slug": "chuong-trinh",
+        "doc_type": "Chương trình",
+        "symbol_hint": ".../CTr-UBND",
+        "category": "Hoạch định & Chuyên đề",
+        "description": "Chương trình công tác trọng tâm năm, quý của UBND và hệ thống chính trị.",
+    },
+    {
+        "slug": "cong-dien",
+        "doc_type": "Công điện",
+        "symbol_hint": ".../CĐ-UBND",
+        "category": "Chỉ đạo khẩn cấp",
+        "description": "Chỉ đạo hỏa tốc ứng phó mưa bão, ngập úng, dịch bệnh và tình huống khẩn cấp.",
+    },
+    {
+        "slug": "huong-dan",
+        "doc_type": "Hướng dẫn",
+        "symbol_hint": ".../HD-UBND",
+        "category": "Nghiệp vụ chuyên môn",
+        "description": "Hướng dẫn chi tiết quy trình thực hiện thủ tục, biểu mẫu thống kê cho khu phố.",
+    },
+    {
+        "slug": "quy-che",
+        "doc_type": "Quy chế",
+        "symbol_hint": ".../QC-UBND",
+        "category": "Quản trị nội bộ",
+        "description": "Quy chế làm việc của cơ quan, quy chế phối hợp liên ngành tại địa phương.",
+    },
+    {
+        "slug": "quy-dinh",
+        "doc_type": "Quy định",
+        "symbol_hint": ".../QyĐ-UBND",
+        "category": "Quản trị nội bộ",
+        "description": "Quy định quản lý tài sản công, văn thư lưu trữ, tiếp nhận phản ánh nội bộ.",
+    },
+    {
+        "slug": "phuong-an",
+        "doc_type": "Phương án",
+        "symbol_hint": ".../PA-UBND",
+        "category": "Hoạch định & Chuyên đề",
+        "description": "Phương án bảo đảm ANTT, PCCC, cưỡng chế hoặc bố trí lực lượng trực cao điểm.",
+    },
+    {
+        "slug": "giay-gioi-thieu",
+        "doc_type": "Giấy giới thiệu",
+        "symbol_hint": ".../GGT-UBND",
+        "category": "Hành chính văn phòng",
+        "description": "Giới thiệu cán bộ, công chức đi liên hệ công tác, xác minh hồ sơ tại đơn vị bạn.",
+    },
+]
+
+ND30_SLUG_MAP: dict[str, dict[str, str]] = {
+    item["slug"]: item for item in ND30_DOC_TYPE_CATALOG
+}
+
+
+def export_nd30_docx_bytes(draft_text: str, title: str = "Du thao van ban") -> bytes:
+    """Export an NĐ30/2020/NĐ-CP administrative draft to .docx (Times New Roman 13-14pt, A4 margins)."""
+    import io
+    import docx
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.shared import Mm, Pt
+
+    document = docx.Document()
+    for section in document.sections:
+        section.page_width = Mm(210)
+        section.page_height = Mm(297)
+        section.top_margin = Mm(20)
+        section.bottom_margin = Mm(20)
+        section.left_margin = Mm(30)
+        section.right_margin = Mm(15)
+
+    normal_style = document.styles["Normal"]
+    normal_style.font.name = "Times New Roman"
+    normal_style.font.size = Pt(14)
+
+    lines = (draft_text or "").splitlines()
+    header_lines: list[str] = []
+    body_start_idx = 0
+    for idx, ln in enumerate(lines[:6]):
+        if (
+            "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM" in ln.upper()
+            or "ĐỘC LẬP - TỰ DO - HẠNH PHÚC" in ln.upper()
+            or ln.strip().upper().startswith("SỐ:")
+        ):
+            header_lines.append(ln)
+            body_start_idx = idx + 1
+        elif header_lines and not ln.strip():
+            body_start_idx = idx + 1
+            break
+
+    if header_lines:
+        hdr_table = document.add_table(rows=len(header_lines), cols=2)
+        for r_idx, raw_ln in enumerate(header_lines):
+            parts = re.split(r"\s{3,}", raw_ln.strip(), maxsplit=1)
+            left_txt = parts[0] if parts else raw_ln.strip()
+            right_txt = parts[1] if len(parts) > 1 else ""
+            c0 = hdr_table.cell(r_idx, 0).paragraphs[0]
+            c0.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            r0 = c0.add_run(left_txt)
+            r0.font.name = "Times New Roman"
+            r0.font.size = Pt(13)
+            r0.bold = r_idx < 2
+
+            c1 = hdr_table.cell(r_idx, 1).paragraphs[0]
+            c1.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            r1 = c1.add_run(right_txt)
+            r1.font.name = "Times New Roman"
+            r1.font.size = Pt(13)
+            r1.bold = r_idx < 2
+            r1.italic = r_idx >= 2
+        document.add_paragraph("")
+
+    noi_nhan_idx: int | None = None
+    for idx in range(body_start_idx, len(lines)):
+        if lines[idx].strip().upper().startswith("NƠI NHẬN"):
+            noi_nhan_idx = idx
+            break
+
+    body_slice = lines[body_start_idx : (noi_nhan_idx if noi_nhan_idx is not None else len(lines))]
+    for raw_ln in body_slice:
+        stripped = raw_ln.strip()
+        if not stripped:
+            continue
+        p = document.add_paragraph()
+        is_centered_heading = (
+            stripped.isupper() and len(stripped) <= 80 and not stripped.startswith(("ĐIỀU ", "I.", "II.", "III."))
+        ) or stripped.startswith(("Về việc ", "V/v "))
+        if is_centered_heading:
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = p.add_run(stripped)
+        run.font.name = "Times New Roman"
+        run.font.size = Pt(14)
+        if stripped.isupper() or stripped.startswith("Điều "):
+            run.bold = True
+        if stripped.startswith(("Căn cứ ", "Theo đề nghị ")):
+            run.italic = True
+
+    if noi_nhan_idx is not None:
+        footer_lines = [ln for ln in lines[noi_nhan_idx:] if ln.strip()]
+        ft_table = document.add_table(rows=1, cols=2)
+        left_items: list[str] = []
+        right_items: list[str] = []
+        for idx, fln in enumerate(footer_lines):
+            if idx == 0 and re.search(r"\s{3,}", fln):
+                l_part, r_part = re.split(r"\s{3,}", fln.strip(), maxsplit=1)
+                left_items.append(l_part)
+                right_items.append(r_part)
+            elif fln.startswith("            "):
+                right_items.append(fln.strip())
+            else:
+                left_items.append(fln.strip())
+        lp = ft_table.cell(0, 0).paragraphs[0]
+        lrun = lp.add_run("\n".join(left_items))
+        lrun.font.name = "Times New Roman"
+        lrun.font.size = Pt(11)
+
+        rp = ft_table.cell(0, 1).paragraphs[0]
+        rp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        rrun = rp.add_run("\n".join(right_items))
+        rrun.font.name = "Times New Roman"
+        rrun.font.size = Pt(13)
+        rrun.bold = True
+
+    if not header_lines and not body_slice and title:
+        p = document.add_paragraph(title)
+        p.runs[0].font.name = "Times New Roman"
+
+    buf = io.BytesIO()
+    document.save(buf)
+    return buf.getvalue()
+
 
