@@ -913,3 +913,93 @@ export async function apiMultipartRequest<T>(
   }
   return parseJsonOrThrow502<T>(response);
 }
+
+export interface IncomingDocItem {
+  id: number;
+  arrival_number: number;
+  doc_number: string;
+  issued_date: string;
+  received_date: string;
+  doc_type: string;
+  issuer: string;
+  field_code: string;
+  title: string;
+  urgency: "thuong" | "khan" | "thuong_khan" | "hoa_toc";
+  security_level: "thuong" | "mat" | "toi_mat";
+  signer: string;
+  due_date: string;
+  status: string;
+  agency_id: string;
+  department_id: string;
+  assigned_to: string;
+  extracted_text: string;
+  attachments?: { name?: string; size?: number }[];
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OutgoingDocItem {
+  id: number;
+  issue_number: string;
+  doc_type: string;
+  title: string;
+  recipient: string;
+  urgency: "thuong" | "khan" | "thuong_khan" | "hoa_toc";
+  security_level: "thuong" | "mat" | "toi_mat";
+  signer: string;
+  status: "du_thao" | "cho_ky" | "hoan_thanh";
+  content: string;
+  agency_id: string;
+  department_id: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TaskV2Item {
+  id: number;
+  title: string;
+  description: string;
+  department_id: string;
+  assignee: string;
+  due_date: string;
+  priority: string;
+  status: string;
+  progress: number;
+  ref_doc_number: string;
+  agency_id: string;
+  workflow_stage: "moi_giao" | "dang_xu_ly" | "cho_duyet" | "da_xong";
+  my_role: "chu_tri" | "phoi_hop" | "duyet" | "theo_doi" | "giao_viec";
+  urgency: "thuong" | "khan" | "thuong_khan" | "hoa_toc";
+  coordinators: string[];
+  needs_reply_doc: boolean;
+  incoming_doc_id?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Nd30CatalogType {
+  slug: string;
+  doc_type: string;
+  symbol_hint: string;
+  category: string;
+  description: string;
+}
+
+export interface Nd30DraftItem {
+  id: number;
+  doc_slug: string;
+  doc_type: string;
+  title: string;
+  content: string;
+  agency_id: string;
+  department_id: string;
+  owner_email: string;
+  incoming_doc_id?: number | null;
+  outgoing_doc_id?: number | null;
+  audit_score: number;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}

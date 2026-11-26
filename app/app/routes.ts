@@ -9,7 +9,14 @@ export default [
     route("van-ban/soan-thao", "routes/m03-drafting.tsx"),
     route("admin/ai/kho-du-lieu-noi-bo", "routes/kb-data-center.tsx"),
     route("admin/ai/kho-du-lieu-noi-bo/cho-duyet", "routes/kb-review-queue.tsx"),
-    route("van-ban/cong-viec", "routes/m06-tasks.tsx"),
+
+    // Group 3: Văn bản & Công việc
+    route("van-ban/cong-viec", "routes/vb-cong-viec.tsx"),
+    route("van-ban/den", "routes/vb-den-list.tsx"),
+    route("van-ban/den/tao", "routes/vb-den-tao.tsx"),
+    route("van-ban/den/:docId", "routes/vb-den-detail.tsx"),
+    route("van-ban/di", "routes/vb-di-list.tsx"),
+    route("van-ban/di/:docId", "routes/vb-di-detail.tsx"),
 
     // Group 4: Tài khoản & Phân quyền + Cá nhân / Thông báo
     route("admin/can-bo", "routes/admin-officers.tsx"),
@@ -38,6 +45,7 @@ export default [
     route("_archive/m02", "routes/m02-extended.tsx"),
     route("_archive/m04", "routes/m04-official-docs.tsx"),
     route("_archive/m05", "routes/m05-doc-session.tsx"),
+    route("_archive/m06", "routes/m06-tasks.tsx"),
     route("_archive/m07", "routes/m07-admin.tsx"),
   ]),
   route("dang-nhap", "routes/login.tsx"),
