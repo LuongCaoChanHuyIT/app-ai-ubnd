@@ -7,7 +7,8 @@ export default [
     route("ai/so-tay", "routes/ai-so-tay-list.tsx"),
     route("ai/so-tay/:notebookId", "routes/ai-so-tay-detail.tsx"),
     route("van-ban/soan-thao", "routes/m03-drafting.tsx"),
-    route("admin/ai/kho-du-lieu-noi-bo", "routes/m04-official-docs.tsx"),
+    route("admin/ai/kho-du-lieu-noi-bo", "routes/kb-data-center.tsx"),
+    route("admin/ai/kho-du-lieu-noi-bo/cho-duyet", "routes/kb-review-queue.tsx"),
     route("van-ban/cong-viec", "routes/m06-tasks.tsx"),
 
     // Group 4: Tài khoản & Phân quyền + Cá nhân / Thông báo
@@ -35,6 +36,7 @@ export default [
     // Keep typegen active for legacy module archives
     route("_archive/m01", "routes/m01-assistant.tsx"),
     route("_archive/m02", "routes/m02-extended.tsx"),
+    route("_archive/m04", "routes/m04-official-docs.tsx"),
     route("_archive/m05", "routes/m05-doc-session.tsx"),
     route("_archive/m07", "routes/m07-admin.tsx"),
   ]),

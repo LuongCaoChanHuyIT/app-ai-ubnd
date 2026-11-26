@@ -7,6 +7,7 @@ import {
   groupConversationsByTime,
   splitInlineDocCitations,
 } from "../app/lib/ai-workspace-helpers.ts";
+import { resolveLegacyRedirectTarget } from "../app/lib/legacy-redirect-helpers.ts";
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -96,4 +97,53 @@ test("Plan 2 Task 4: /ai/so-tay and /ai/so-tay/:notebookId render 50-source quot
   );
   assert.match(routesSrc, /ai\/so-tay/);
   assert.match(routesSrc, /ai\/so-tay\/:notebookId/);
+});
+
+test("Plan 2 Task 5: Data Center KHO BẢNG warning UI, 3-tab Governance Queue, legacy redirects, and all 5 AI TRỢ LÝ sidebar items enabled", () => {
+  const dcSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/kb-data-center.tsx"),
+    "utf-8",
+  );
+  assert.match(dcSrc, /TÀI LIỆU/);
+  assert.match(dcSrc, /KHO BẢNG/);
+  assert.match(dcSrc, /has_cumulative_warning/);
+
+  const rqSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/kb-review-queue.tsx"),
+    "utf-8",
+  );
+  assert.match(rqSrc, /Chờ duyệt/);
+  assert.match(rqSrc, /Hiệu lực/);
+  assert.match(rqSrc, /Đã xử lý/);
+  assert.match(rqSrc, /superseded_by/);
+
+  const shellSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/components/layout/workspace-shell.tsx"),
+    "utf-8",
+  );
+  for (const href of [
+    "/ai/hoi-dap",
+    "/ai/so-tay",
+    "/van-ban/soan-thao",
+    "/admin/ai/kho-du-lieu-noi-bo",
+    "/admin/ai/kho-du-lieu-noi-bo/cho-duyet",
+  ]) {
+    assert.ok(
+      shellSrc.includes(`"${href}"`),
+      `WorkspaceShell missing AI TRỢ LÝ href ${href}`,
+    );
+  }
+  const enabledBlock = shellSrc.match(/ENABLED_SIDEBAR_HREFS\s*=\s*new Set<string>\(\[([\s\S]*?)\]\)/);
+  assert.ok(enabledBlock, "Missing ENABLED_SIDEBAR_HREFS block");
+  assert.match(enabledBlock[1], /"\/ai\/so-tay"/);
+  assert.match(enabledBlock[1], /"\/admin\/ai\/kho-du-lieu-noi-bo\/cho-duyet"/);
+
+  assert.equal(
+    resolveLegacyRedirectTarget("/xu-ly-tai-lieu", "?dept=NNMT"),
+    "/ai/so-tay?dept=NNMT",
+  );
+  assert.equal(
+    resolveLegacyRedirectTarget("/nguon-van-ban", "?dept=VHXH&tab=de-nghi"),
+    "/admin/ai/kho-du-lieu-noi-bo/cho-duyet?dept=VHXH",
+  );
 });

@@ -358,6 +358,7 @@ test("Wave 7 WIG & WCAG 2.2 invariants: zero unlabeled Input/Textarea in workspa
 
   const featureTsx = [
     ...walkTsx(path.join(APP_DIR, "app/routes")),
+    ...walkTsx(path.join(APP_DIR, "app/components/ai")),
     ...walkTsx(path.join(APP_DIR, "app/components/workspace")),
     ...walkTsx(path.join(APP_DIR, "app/components/layout")),
   ];

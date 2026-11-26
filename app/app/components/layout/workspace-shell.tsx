@@ -145,8 +145,10 @@ export const NAV_ITEMS: readonly NavItemConfig[] = [
 
 export const ENABLED_SIDEBAR_HREFS = new Set<string>([
   "/ai/hoi-dap",
+  "/ai/so-tay",
   "/van-ban/soan-thao",
   "/admin/ai/kho-du-lieu-noi-bo",
+  "/admin/ai/kho-du-lieu-noi-bo/cho-duyet",
   "/van-ban/cong-viec",
   "/admin/can-bo",
   "/admin/to-chuc",

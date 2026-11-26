@@ -18,11 +18,11 @@ test("resolveLegacyRedirectTarget maps all 6 legacy 7-module URLs cleanly with q
   );
   assert.equal(
     resolveLegacyRedirectTarget("/nguon-van-ban", "?dept=VHXH&tab=de-nghi"),
-    "/admin/ai/kho-du-lieu-noi-bo?dept=VHXH&tab=de-nghi",
+    "/admin/ai/kho-du-lieu-noi-bo/cho-duyet?dept=VHXH",
   );
   assert.equal(
     resolveLegacyRedirectTarget("/xu-ly-tai-lieu", "?dept=NNMT"),
-    "/ai/hoi-dap?dept=NNMT",
+    "/ai/so-tay?dept=NNMT",
   );
   assert.equal(
     resolveLegacyRedirectTarget("/dieu-hanh-cong-viec", "?dept=VP"),
