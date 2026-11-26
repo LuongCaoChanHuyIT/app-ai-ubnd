@@ -249,7 +249,8 @@ export interface RbacUser {
   rbac_role?: CanonicalRbacRole;
   agency_id?: string;
   agency_name?: string;
-  department_id: DepartmentId | string;
+  department_id: DepartmentId;
+  org_department_id?: string;
   department_name?: string;
   direct_leader_email?: string;
   staff_code?: string;

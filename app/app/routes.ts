@@ -8,13 +8,32 @@ export default [
     route("admin/ai/kho-du-lieu-noi-bo", "routes/m04-official-docs.tsx"),
     route("van-ban/cong-viec", "routes/m06-tasks.tsx"),
 
-    // Legacy 7-module 302 redirects (preserving auth & dept guards in workspace-layout)
+    // Group 4: Tài khoản & Phân quyền + Cá nhân / Thông báo
+    route("admin/can-bo", "routes/admin-officers.tsx"),
+    route("admin/to-chuc", "routes/admin-ward.tsx"),
+    route("admin/co-quan", "routes/admin-agencies.tsx"),
+    route("admin/phong-ban", "routes/admin-departments.tsx"),
+    route("admin/phong-ban/lanh-dao-phu-trach", "routes/admin-departments.tsx", {
+      id: "admin-dept-leaders",
+    }),
+    route("admin/linh-vuc", "routes/admin-fields.tsx"),
+    route("admin/tich-hop", "routes/admin-integrations.tsx"),
+    route("trang-ca-nhan", "routes/profile-settings.tsx"),
+    route("cai-dat", "routes/profile-settings.tsx", { id: "user-settings-tab" }),
+    route("van-ban/thong-bao", "routes/notifications-page.tsx"),
+
+    // Legacy 7-module 302 redirects
     route("kien-thuc-mo-rong", "routes/legacy-redirect.tsx", { id: "legacy-m02" }),
     route("soan-thao-kiem-tra", "routes/legacy-redirect.tsx", { id: "legacy-m03" }),
     route("nguon-van-ban", "routes/legacy-redirect.tsx", { id: "legacy-m04" }),
     route("xu-ly-tai-lieu", "routes/legacy-redirect.tsx", { id: "legacy-m05" }),
     route("dieu-hanh-cong-viec", "routes/legacy-redirect.tsx", { id: "legacy-m06" }),
     route("quan-tri-he-thong", "routes/legacy-redirect.tsx", { id: "legacy-m07" }),
+
+    // Keep typegen active for legacy module archives
+    route("_archive/m02", "routes/m02-extended.tsx"),
+    route("_archive/m05", "routes/m05-doc-session.tsx"),
+    route("_archive/m07", "routes/m07-admin.tsx"),
   ]),
   route("dang-nhap", "routes/login.tsx"),
   route("hello-check", "routes/home.tsx"),

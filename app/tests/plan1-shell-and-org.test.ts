@@ -68,3 +68,41 @@ test("WorkspaceShell implements collapsible #FFFFFF sidebar, 4 canonical groups,
   assert.match(shellSrc, /Dùng giao diện trang chủ dạng ô/);
   assert.match(shellSrc, /isFullViewportWorkspacePath/);
 });
+
+test("Plan 1 Task 5: all 8 Organization, RBAC, Integrations, Profile/Settings, and Notifications routes exist and register cleanly", () => {
+  const expectedRoutes: Array<[string, RegExp[]]> = [
+    ["admin-officers.tsx", [/Quản lý cán bộ/, /ĐĂNG NHẬP CUỐI/, /PHÂN QUYỀN/]],
+    ["admin-ward.tsx", [/Quản lý địa phương/, /TỈNH\/TP/, /LOẠI/]],
+    ["admin-agencies.tsx", [/Quản lý cơ quan/, /VIẾT TẮT/, /PHÒNG BAN/]],
+    ["admin-departments.tsx", [/Quản lý phòng ban/, /Lãnh đạo phụ trách/]],
+    ["admin-fields.tsx", [/Quản lý lĩnh vực/, /PHÒNG BAN PHỤ TRÁCH/]],
+    ["admin-integrations.tsx", [/Tích hợp & Hệ thống/, /Telegram/]],
+    ["profile-settings.tsx", [/Bật xác thực 2 lớp/, /Đổi mật khẩu/, /Trang cá nhân/]],
+    ["notifications-page.tsx", [/Thông báo/, /Đánh dấu đã đọc tất cả/]],
+  ];
+
+  for (const [file, patterns] of expectedRoutes) {
+    const full = path.join(APP_DIR, "app/routes", file);
+    assert.ok(fs.existsSync(full), `Missing route module: ${file}`);
+    const src = fs.readFileSync(full, "utf-8");
+    assert.match(src, /ModuleHeader/, `${file} must use ModuleHeader`);
+    for (const pat of patterns) {
+      assert.match(src, pat, `${file} missing pattern ${pat}`);
+    }
+  }
+
+  const routesCfg = fs.readFileSync(path.join(APP_DIR, "app/routes.ts"), "utf-8");
+  for (const routePath of [
+    "admin/can-bo",
+    "admin/to-chuc",
+    "admin/co-quan",
+    "admin/phong-ban",
+    "admin/linh-vuc",
+    "admin/tich-hop",
+    "trang-ca-nhan",
+    "cai-dat",
+    "van-ban/thong-bao",
+  ]) {
+    assert.ok(routesCfg.includes(`"${routePath}"`), `routes.ts missing ${routePath}`);
+  }
+});

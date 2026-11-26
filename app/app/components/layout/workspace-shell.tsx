@@ -148,6 +148,12 @@ export const ENABLED_SIDEBAR_HREFS = new Set<string>([
   "/van-ban/soan-thao",
   "/admin/ai/kho-du-lieu-noi-bo",
   "/van-ban/cong-viec",
+  "/admin/can-bo",
+  "/admin/to-chuc",
+  "/admin/co-quan",
+  "/admin/phong-ban",
+  "/admin/linh-vuc",
+  "/admin/tich-hop",
 ]);
 
 export function isFullViewportWorkspacePath(pathname: string): boolean {
