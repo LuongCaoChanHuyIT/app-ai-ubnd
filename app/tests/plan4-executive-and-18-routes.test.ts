@@ -68,3 +68,90 @@ test("Plan 4 Task 2: /dashboard/kinh-te-xa-hoi 6 anchors & /dieu-hanh/can-bo Car
   assert.ok(routesSrc.includes('"dashboard/kinh-te-xa-hoi"'));
   assert.ok(routesSrc.includes('"dieu-hanh/can-bo"'));
 });
+
+test("Plan 4 Task 3: /dieu-hanh Command Center, SSR-safe WardHotspotMap, /admin/phan-anh, /admin/lich-hop, and all 18 Sidebar items enabled", () => {
+  const mapSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/components/executive/ward-hotspot-map.tsx"),
+    "utf-8",
+  );
+  assert.doesNotMatch(mapSrc, /openstreetmap|mapbox|leaflet/i);
+  assert.doesNotMatch(mapSrc, /https?:\/\//i);
+  assert.match(mapSrc, /<svg/);
+  assert.match(mapSrc, /Mở toàn màn hình/);
+
+  const ccSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/exec-command-center.tsx"),
+    "utf-8",
+  );
+  for (const label of [
+    "AI TÓM TẮT ĐIỀU HÀNH",
+    "CẢNH BÁO TRỰC TIẾP",
+    "Xu hướng tỷ lệ đúng hạn",
+    "Funnel hồ sơ",
+    "Khối lượng hồ sơ theo lĩnh vực",
+    "Phân bố trạng thái hồ sơ",
+    "So sánh cơ quan",
+    "So sánh phòng ban",
+    "Cán bộ tải nhiều việc",
+    "Phản ánh nóng",
+    "Phiên họp sắp tới",
+  ]) {
+    assert.ok(ccSrc.includes(label), `exec-command-center.tsx missing ${label}`);
+  }
+
+  const fbSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/exec-feedbacks.tsx"),
+    "utf-8",
+  );
+  assert.match(fbSrc, /ModuleHeader/);
+
+  const mtSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/exec-meetings.tsx"),
+    "utf-8",
+  );
+  assert.match(mtSrc, /ModuleHeader/);
+
+  const shellSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/components/layout/workspace-shell.tsx"),
+    "utf-8",
+  );
+  const routesSrc = fs.readFileSync(path.join(APP_DIR, "app/routes.ts"), "utf-8");
+
+  const enabledBlock = shellSrc.match(
+    /ENABLED_SIDEBAR_HREFS\s*=\s*new Set<string>\(\[([\s\S]*?)\]\)/,
+  );
+  assert.ok(enabledBlock, "Missing ENABLED_SIDEBAR_HREFS");
+
+  const all18Hrefs = [
+    "/ai/hoi-dap",
+    "/ai/so-tay",
+    "/van-ban/soan-thao",
+    "/admin/ai/kho-du-lieu-noi-bo",
+    "/admin/ai/kho-du-lieu-noi-bo/cho-duyet",
+    "/dashboard/kinh-te-xa-hoi",
+    "/dieu-hanh",
+    "/dieu-hanh/can-bo",
+    "/van-ban/cong-viec",
+    "/van-ban/den",
+    "/van-ban/di",
+    "/van-ban/den/tao",
+    "/admin/can-bo",
+    "/admin/to-chuc",
+    "/admin/co-quan",
+    "/admin/phong-ban",
+    "/admin/linh-vuc",
+    "/admin/tich-hop",
+  ];
+  assert.equal(all18Hrefs.length, 18);
+  for (const href of all18Hrefs) {
+    assert.ok(
+      enabledBlock[1].includes(`"${href}"`),
+      `ENABLED_SIDEBAR_HREFS missing ${href}`,
+    );
+    const routeNoSlash = href.slice(1);
+    assert.ok(
+      routesSrc.includes(`"${routeNoSlash}"`),
+      `app/routes.ts missing route "${routeNoSlash}"`,
+    );
+  }
+});

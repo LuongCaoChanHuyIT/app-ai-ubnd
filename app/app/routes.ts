@@ -13,7 +13,10 @@ export default [
 
     // Group 2: Điều hành
     route("dashboard/kinh-te-xa-hoi", "routes/exec-kt-xh.tsx"),
+    route("dieu-hanh", "routes/exec-command-center.tsx"),
     route("dieu-hanh/can-bo", "routes/exec-officer-workload.tsx"),
+    route("admin/phan-anh", "routes/exec-feedbacks.tsx"),
+    route("admin/lich-hop", "routes/exec-meetings.tsx"),
 
     // Group 3: Văn bản & Công việc
     route("van-ban/cong-viec", "routes/vb-cong-viec.tsx"),
