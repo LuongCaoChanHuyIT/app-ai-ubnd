@@ -9,42 +9,50 @@ import {
   useSearchParams,
 } from "react-router";
 import {
+  BarChart3,
+  Bell,
   BookOpen,
   Building2,
   CheckSquare,
-  Copy,
+  ChevronLeft,
+  ChevronRight,
+  Database,
   FileCheck2,
-  FileUp,
-  History,
-  Link2,
+  FileInput,
+  FileOutput,
+  FilePenLine,
+  FilePlus2,
+  LayoutGrid,
   Lock,
   LogOut,
+  MapPin,
   Menu,
   MessageSquareText,
-  Plus,
-  RefreshCw,
+  Network,
+  Plug,
+  Radar,
   RotateCcw,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-  Upload,
+  Settings,
+  Tags,
+  User,
+  UserCog,
+  Users,
   X,
 } from "lucide-react";
 import {
+  apiRequest,
   LEGAL_DISCLAIMER_TEXT,
   logoutSession,
   normalizeDepartmentId,
   type Department,
   type DepartmentId,
+  type NotificationItem,
   type RbacUser,
   type TenantSummary,
   type WorkspaceOutletContext,
 } from "~/lib/api";
 import {
   canAccessM07Admin,
-  canApproveDocRequests,
-  canManageDepartmentTasks,
-  canManageOfficialDocs,
   isDepartmentLockedForRole,
   normalizeAdminTab,
   normalizeM04Tab,
@@ -58,6 +66,18 @@ import {
 } from "~/lib/session";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "~/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -75,107 +95,74 @@ import {
 import { CivicCrest } from "~/components/workspace/civic-crest";
 import { cn } from "~/lib/utils";
 
-interface NavItemConfig {
+export type SidebarGroupKey =
+  | "ai_tro_ly"
+  | "dieu_hanh"
+  | "van_ban"
+  | "tai_khoan_phan_quyen";
+
+export interface NavItemConfig {
   id: string;
   label: string;
   pathname: string;
   tab?: string;
   icon: React.ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" }>;
-  group: "core" | "doc_request" | "m07_admin";
+  group: SidebarGroupKey;
+  adminOnly?: boolean;
 }
 
-const NAV_ITEMS: NavItemConfig[] = [
-  {
-    id: "m01",
-    label: "Tư vấn công việc",
-    pathname: "/",
-    icon: MessageSquareText,
-    group: "core",
-  },
-  {
-    id: "m02",
-    label: "Kiến thức mở rộng",
-    pathname: "/kien-thuc-mo-rong",
-    icon: Sparkles,
-    group: "core",
-  },
-  {
-    id: "m03",
-    label: "Soạn thảo & kiểm tra",
-    pathname: "/soan-thao-kiem-tra",
-    icon: FileCheck2,
-    group: "core",
-  },
-  {
-    id: "m04",
-    label: "Nguồn văn bản chính thức",
-    pathname: "/nguon-van-ban",
-    icon: BookOpen,
-    group: "core",
-  },
-  {
-    id: "m05",
-    label: "Tải & xử lý tài liệu",
-    pathname: "/xu-ly-tai-lieu",
-    icon: FileUp,
-    group: "core",
-  },
-  {
-    id: "m06",
-    label: "Điều hành công việc",
-    pathname: "/dieu-hanh-cong-viec",
-    icon: CheckSquare,
-    group: "core",
-  },
-  {
-    id: "m04-req",
-    label: "Đề nghị cập nhật văn bản",
-    pathname: "/nguon-van-ban",
-    tab: "de_nghi",
-    icon: RefreshCw,
-    group: "doc_request",
-  },
-  {
-    id: "m07-inst",
-    label: "Instruction của phòng",
-    pathname: "/quan-tri-he-thong",
-    tab: "instruction",
-    icon: SlidersHorizontal,
-    group: "m07_admin",
-  },
-  {
-    id: "m07-api",
-    label: "Cổng API đấu nối",
-    pathname: "/quan-tri-he-thong",
-    tab: "api",
-    icon: Link2,
-    group: "m07_admin",
-  },
-  {
-    id: "m07-rbac",
-    label: "Phân quyền email",
-    pathname: "/quan-tri-he-thong",
-    tab: "phan-quyen",
-    icon: ShieldCheck,
-    group: "m07_admin",
-  },
-  {
-    id: "m07-logs",
-    label: "Nhật ký hệ thống",
-    pathname: "/quan-tri-he-thong",
-    tab: "nhat-ky",
-    icon: History,
-    group: "m07_admin",
-  },
-  {
-    id: "m07-clone",
-    label: "Nhân bản AI",
-    pathname: "/quan-tri-he-thong",
-    tab: "nhan-ban",
-    icon: Copy,
-    group: "m07_admin",
-  },
+export const SIDEBAR_GROUPS: readonly { key: SidebarGroupKey; title: string }[] = [
+  { key: "ai_tro_ly", title: "AI TRỢ LÝ" },
+  { key: "dieu_hanh", title: "ĐIỀU HÀNH" },
+  { key: "van_ban", title: "VĂN BẢN" },
+  { key: "tai_khoan_phan_quyen", title: "TÀI KHOẢN & PHÂN QUYỀN" },
 ];
+
+export const NAV_ITEMS: readonly NavItemConfig[] = [
+  // Group 1: AI TRỢ LÝ (5 items)
+  { id: "ai-hoi-dap", label: "Trợ lý công vụ", pathname: "/ai/hoi-dap", icon: MessageSquareText, group: "ai_tro_ly" },
+  { id: "ai-so-tay", label: "Sổ tay AI", pathname: "/ai/so-tay", icon: BookOpen, group: "ai_tro_ly" },
+  { id: "vb-soan-thao", label: "Soạn thảo văn bản", pathname: "/van-ban/soan-thao", icon: FilePenLine, group: "ai_tro_ly" },
+  { id: "kb-trung-tam", label: "Trung tâm dữ liệu", pathname: "/admin/ai/kho-du-lieu-noi-bo", icon: Database, group: "ai_tro_ly" },
+  { id: "kb-ra-soat", label: "Rà soát dữ liệu", pathname: "/admin/ai/kho-du-lieu-noi-bo/cho-duyet", icon: FileCheck2, group: "ai_tro_ly" },
+  // Group 2: ĐIỀU HÀNH (3 items)
+  { id: "dh-kt-xh", label: "Chỉ tiêu kinh tế – xã hội", pathname: "/dashboard/kinh-te-xa-hoi", icon: BarChart3, group: "dieu_hanh" },
+  { id: "dh-trung-tam", label: "Trung tâm điều hành", pathname: "/dieu-hanh", icon: Radar, group: "dieu_hanh" },
+  { id: "dh-can-bo", label: "Theo dõi cán bộ", pathname: "/dieu-hanh/can-bo", icon: Users, group: "dieu_hanh" },
+  // Group 3: VĂN BẢN (4 items)
+  { id: "vb-cong-viec", label: "Công việc của tôi", pathname: "/van-ban/cong-viec", icon: CheckSquare, group: "van_ban" },
+  { id: "vb-den", label: "Văn bản đến", pathname: "/van-ban/den", icon: FileInput, group: "van_ban" },
+  { id: "vb-di", label: "Văn bản đi", pathname: "/van-ban/di", icon: FileOutput, group: "van_ban" },
+  { id: "vb-den-tao", label: "Tạo văn bản đến", pathname: "/van-ban/den/tao", icon: FilePlus2, group: "van_ban" },
+  // Group 4: TÀI KHOẢN & PHÂN QUYỀN (6 items: 5 standard + #18 SuperAdmin/WardAdmin Tích hợp)
+  { id: "adm-can-bo", label: "Tài khoản", pathname: "/admin/can-bo", icon: UserCog, group: "tai_khoan_phan_quyen" },
+  { id: "adm-to-chuc", label: "Quản lý địa phương", pathname: "/admin/to-chuc", icon: MapPin, group: "tai_khoan_phan_quyen" },
+  { id: "adm-co-quan", label: "Quản lý cơ quan", pathname: "/admin/co-quan", icon: Building2, group: "tai_khoan_phan_quyen" },
+  { id: "adm-phong-ban", label: "Quản lý phòng ban", pathname: "/admin/phong-ban", icon: Network, group: "tai_khoan_phan_quyen" },
+  { id: "adm-linh-vuc", label: "Quản lý lĩnh vực", pathname: "/admin/linh-vuc", icon: Tags, group: "tai_khoan_phan_quyen" },
+  { id: "adm-tich-hop", label: "Tích hợp & Hệ thống", pathname: "/admin/tich-hop", icon: Plug, group: "tai_khoan_phan_quyen", adminOnly: true },
+];
+
+export const ENABLED_SIDEBAR_HREFS = new Set<string>([
+  "/ai/hoi-dap",
+  "/van-ban/soan-thao",
+  "/admin/ai/kho-du-lieu-noi-bo",
+  "/van-ban/cong-viec",
+]);
+
+export function isFullViewportWorkspacePath(pathname: string): boolean {
+  if (pathname === "/ai/hoi-dap") return true;
+  if (pathname.startsWith("/ai/so-tay/") && pathname.length > "/ai/so-tay/".length) return true;
+  if (
+    pathname.startsWith("/van-ban/soan-thao/") &&
+    pathname.length > "/van-ban/soan-thao/".length
+  ) {
+    return true;
+  }
+  return false;
+}
+
+const SIDEBAR_COLLAPSED_KEY = "ubnd_sidebar_collapsed";
 
 export interface WorkspaceShellProps {
   communeName: string;
@@ -203,8 +190,22 @@ export function WorkspaceShell({
   const [searchParams] = useSearchParams();
   const [actorEmail, setActorEmailState] = useState(resolvedActorEmail);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [launcherMode, setLauncherMode] = useState(false);
+
   const isRoutePending =
     navigation.state !== "idle" || revalidator.state !== "idle";
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
+      if (saved === "1") setCollapsed(true);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   useEffect(() => {
     const synced = ensureBrowserIdentityCookies();
@@ -240,6 +241,29 @@ export function WorkspaceShell({
       created_at: "",
     };
 
+  useEffect(() => {
+    setLauncherMode(Boolean(currentUser.home_launcher_mode));
+    let cancelled = false;
+    void apiRequest<{ notifications: NotificationItem[]; unread_count: number }>(
+      "/api/me/notifications",
+    )
+      .then((res) => {
+        if (!cancelled) {
+          setNotifications(res.notifications.slice(0, 6));
+          setUnreadCount(res.unread_count);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setNotifications([]);
+          setUnreadCount(0);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [actorEmail, activeTenantSlug, currentUser.home_launcher_mode]);
+
   const optimisticDeptParam = navigation.location
     ? new URLSearchParams(navigation.location.search).get("dept")
     : null;
@@ -247,10 +271,13 @@ export function WorkspaceShell({
     optimisticDeptParam
       ? normalizeDepartmentId(optimisticDeptParam)
       : currentDeptId,
-    currentUser,
+    currentUser as RbacUser & { department_id: DepartmentId },
   );
   const deptLocked = isDepartmentLockedForRole(currentUser.role);
-  const showM07Admin = canAccessM07Admin(currentUser.role);
+  const showAdminItems =
+    canAccessM07Admin(currentUser.role) ||
+    currentUser.rbac_role === "super_admin" ||
+    currentUser.rbac_role === "ward_admin";
   const isClonedTenant = activeTenantSlug !== "default";
 
   const currentDept =
@@ -266,6 +293,20 @@ export function WorkspaceShell({
     };
 
   const activeTabParam = searchParams.get("tab") ?? "";
+  const normalizedLegacyAdminTab = normalizeAdminTab(activeTabParam);
+  const normalizedLegacyM04Tab = normalizeM04Tab(activeTabParam);
+
+  function toggleSidebarCollapsed() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }
 
   function buildHref(pathname: string, tab?: string, deptOverride?: DepartmentId) {
     const params = new URLSearchParams();
@@ -277,19 +318,22 @@ export function WorkspaceShell({
   }
 
   function isItemActive(item: NavItemConfig): boolean {
-    if (location.pathname !== item.pathname) {
+    if (location.pathname === "/quan-tri-he-thong") {
+      if (item.pathname === "/admin/tich-hop") {
+        return normalizedLegacyAdminTab === "api" || normalizedLegacyAdminTab === "nhat-ky";
+      }
       return false;
     }
-    if (item.pathname === "/nguon-van-ban") {
-      const m04Tab = normalizeM04Tab(activeTabParam);
-      if (item.tab === "de_nghi") return m04Tab === "de_nghi";
-      return m04Tab !== "de_nghi";
+    if (location.pathname === "/nguon-van-ban" && item.pathname === "/admin/ai/kho-du-lieu-noi-bo") {
+      return normalizedLegacyM04Tab !== "de_nghi";
     }
-    if (item.pathname === "/quan-tri-he-thong") {
-      const effectiveTab = normalizeAdminTab(activeTabParam);
-      return item.tab === effectiveTab;
+    if (item.pathname === "/admin/ai/kho-du-lieu-noi-bo") {
+      return location.pathname === "/admin/ai/kho-du-lieu-noi-bo";
     }
-    return true;
+    return (
+      location.pathname === item.pathname ||
+      location.pathname.startsWith(`${item.pathname}/`)
+    );
   }
 
   function handleDepartmentChange(nextDept: string) {
@@ -297,10 +341,21 @@ export function WorkspaceShell({
     const dept = nextDept as DepartmentId;
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set("dept", dept);
-    if (location.pathname === "/dieu-hanh-cong-viec" && !nextParams.get("filterDept")) {
-      nextParams.delete("filterDept");
-    }
     navigate(`${location.pathname}?${nextParams.toString()}`);
+  }
+
+  async function handleToggleLauncherMode() {
+    const nextVal = !launcherMode;
+    setLauncherMode(nextVal);
+    try {
+      await apiRequest("/api/me/profile", {
+        method: "PATCH",
+        body: { home_launcher_mode: nextVal },
+      });
+    } catch {
+      // best effort
+    }
+    navigate(nextVal ? "/?grid=1" : "/ai/hoi-dap");
   }
 
   async function handleLogout() {
@@ -315,7 +370,7 @@ export function WorkspaceShell({
     const nextEmail =
       cleanSlug === "default"
         ? DEFAULT_ACTOR_EMAIL
-        : (preferredAdminEmail?.trim().toLowerCase() || actorEmail || DEFAULT_ACTOR_EMAIL);
+        : preferredAdminEmail?.trim().toLowerCase() || actorEmail || DEFAULT_ACTOR_EMAIL;
     setActiveActorEmail(nextEmail);
     setActorEmailState(nextEmail);
     revalidator.revalidate();
@@ -333,129 +388,85 @@ export function WorkspaceShell({
   function renderNavLink(item: NavItemConfig, variant: "desktop" | "mobile") {
     const Icon = item.icon;
     const active = isItemActive(item);
+    const compact = variant === "desktop" && collapsed;
     return (
       <Link
         key={item.id}
         to={buildHref(item.pathname, item.tab)}
+        title={compact ? item.label : undefined}
         aria-current={active ? "page" : undefined}
         onClick={() => setMobileOpen(false)}
         className={cn(
-          "relative flex min-h-[38px] items-center gap-2.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/80",
+          "relative flex min-h-11 items-center gap-2.5 rounded-lg px-3 py-2 text-[14px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004B8F]/40",
+          compact && "justify-center px-2",
           active
-            ? "bg-[#1B4D89] text-white shadow-2xs"
-            : "text-slate-300 hover:bg-[#152C4A] hover:text-white",
+            ? "bg-[#004B8F] text-white shadow-2xs"
+            : "text-[#111827] hover:bg-[#F3F4F6] hover:text-[#004B8F]",
         )}
       >
-        {active &&
-          (variant === "desktop" ? (
-            <span
-              aria-hidden="true"
-              className="absolute left-0 inset-y-1.5 w-1 rounded-r-full bg-[#F59E0B]"
-            />
-          ) : (
-            <span
-              aria-hidden="true"
-              className="absolute left-0 inset-y-1.5 w-1 rounded-r-full bg-[#F59E0B]"
-            />
-          ))}
+        {active && variant === "desktop" && !compact && (
+          <span
+            aria-hidden="true"
+            className="absolute left-0 inset-y-2 w-1 rounded-r-full bg-[#FFCD00]"
+          />
+        )}
         <Icon aria-hidden="true" className="relative z-10 h-4 w-4 shrink-0" />
-        <span className="relative z-10 truncate">{item.label}</span>
+        {!compact && <span className="relative z-10 flex-1 truncate">{item.label}</span>}
       </Link>
     );
   }
 
   function renderSidebar(variant: "desktop" | "mobile") {
+    const compact = variant === "desktop" && collapsed;
     return (
-      <div className="flex h-full w-[272px] flex-col bg-[#0C1E35] border-t-2 border-t-[#D97706] text-slate-100 select-none">
-        {/* Brand + Commune Operating Header */}
-        <div className="px-4 pt-4 pb-3.5 border-b border-white/10 space-y-3">
-          <div className="flex items-center gap-3">
-            <CivicCrest />
+      <div
+        className={cn(
+          "flex h-full flex-col bg-white border-r border-[#E5E7EB] text-[#111827] select-none",
+          compact ? "w-16" : "w-64",
+        )}
+      >
+        {/* Brand Header */}
+        <div className="flex h-16 items-center gap-2.5 border-b border-[#E5E7EB] px-3.5 shrink-0">
+          <CivicCrest className="h-8 w-8 shrink-0" />
+          {!compact && (
             <div className="min-w-0 flex-1">
-              <p className="text-[13.5px] font-bold tracking-tight text-white truncate">
-                Trợ lý AI Hành chính
+              <p className="text-[13px] font-bold tracking-tight text-[#001E3A] truncate">
+                Chính quyền số
               </p>
-              <p
-                className="text-xs text-amber-200/95 font-medium truncate"
-                title={communeName}
-              >
+              <p className="text-[11.5px] font-medium text-[#4B5563] truncate" title={communeName}>
                 {communeName}
               </p>
             </div>
-            {variant === "mobile" && (
-              <SheetClose asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Đóng trình đơn điều hướng"
-                  className="h-11 w-11 shrink-0 text-slate-200 hover:bg-white/10 hover:text-white"
-                >
-                  <X aria-hidden="true" className="h-4 w-4" />
-                </Button>
-              </SheetClose>
-            )}
-          </div>
-
-          {/* Active Tenant Switcher */}
-          <div className="rounded-lg border border-white/10 bg-[#091628] px-2.5 py-2 space-y-1.5">
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-200 truncate">
-                <Building2 aria-hidden="true" className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                {isClonedTenant
-                  ? `Đơn vị độc lập (${activeTenantSlug})`
-                  : "Đơn vị trung tâm"}
-              </span>
-              {isClonedTenant && showM07Admin && (
-                <button
-                  type="button"
-                  onClick={() => switchTenant("default")}
-                  className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-200 hover:bg-amber-500/30 whitespace-nowrap"
-                >
-                  <RotateCcw aria-hidden="true" className="h-2.5 w-2.5" />
-                  Đơn vị gốc
-                </button>
-              )}
-            </div>
-
-            {showM07Admin && availableTenants.length > 1 && (
-              <Select
-                value={activeTenantSlug}
-                onValueChange={(slug) => switchTenant(slug)}
+          )}
+          {variant === "mobile" && (
+            <SheetClose asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Đóng trình đơn điều hướng"
+                className="h-11 w-11 shrink-0 text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827]"
               >
-                <SelectTrigger
-                  aria-label="Chuyển đổi đơn vị hành chính vận hành"
-                  size="sm"
-                  className="h-8 w-full border-white/15 bg-[#0C1E35] text-xs text-slate-100"
-                >
-                  <SelectValue placeholder="Chọn đơn vị xã, phường…" />
-                </SelectTrigger>
-                <SelectContent>
-                  {availableTenants.map((t) => (
-                    <SelectItem key={t.slug} value={t.slug} className="text-xs">
-                      {t.commune_name} ({t.slug})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </div>
+                <X aria-hidden="true" className="h-4 w-4" />
+              </Button>
+            </SheetClose>
+          )}
         </div>
 
-        {/* Department Workspace Selector */}
-        <div className="px-3.5 pt-3 pb-2">
-          <div className="flex items-center justify-between px-1 pb-1.5">
-            <p className="text-[11px] font-semibold text-slate-300">
-              Phòng chuyên môn
-            </p>
-            {deptLocked && (
-              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-amber-300">
-                <Lock aria-hidden="true" className="h-2.5 w-2.5" />
-                Khóa theo phòng
+        {/* Compact Department & Tenant Context (Expanded Mode) */}
+        {!compact && (
+          <div className="border-b border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                Không gian phòng
               </span>
-            )}
-          </div>
-          <div className="rounded-lg border border-white/12 bg-[#132946] p-2.5 space-y-2">
+              {deptLocked && (
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#A16207]">
+                  <Lock aria-hidden="true" className="h-2.5 w-2.5" />
+                  Cố định
+                </span>
+              )}
+            </div>
             <Select
               value={currentDept.id}
               onValueChange={handleDepartmentChange}
@@ -463,7 +474,7 @@ export function WorkspaceShell({
             >
               <SelectTrigger
                 aria-label="Chọn không gian phòng chuyên môn"
-                className="h-9 w-full border-white/15 bg-[#0C1E35] text-xs font-medium text-slate-100 disabled:opacity-80"
+                className="h-8 w-full border-[#E5E7EB] bg-white text-xs font-medium text-[#111827]"
               >
                 <SelectValue placeholder="Chọn phòng ban…">
                   {currentDept.name}
@@ -478,155 +489,127 @@ export function WorkspaceShell({
               </SelectContent>
             </Select>
 
-            {deptLocked && (
-              <p className="rounded bg-amber-500/15 border border-amber-400/30 px-2 py-1 text-[10.5px] font-medium text-amber-200">
-                Giới hạn theo phân quyền phòng ({currentUser.department_id})
-              </p>
+            {showAdminItems && availableTenants.length > 1 && (
+              <Select
+                value={activeTenantSlug}
+                onValueChange={(slug) => switchTenant(slug)}
+              >
+                <SelectTrigger
+                  aria-label="Chuyển đổi đơn vị hành chính vận hành"
+                  size="sm"
+                  className="h-8 w-full border-[#E5E7EB] bg-white text-xs text-[#111827]"
+                >
+                  <SelectValue placeholder="Chọn đơn vị xã, phường…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {availableTenants.map((t) => (
+                    <SelectItem key={t.slug} value={t.slug} className="text-xs">
+                      {t.commune_name} ({t.slug})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             )}
-
-            <div className="flex items-start gap-2">
-              <span className="mt-0.5 inline-flex h-5 min-w-[42px] shrink-0 items-center justify-center rounded bg-[#1B4D89] px-1.5 text-[10px] font-bold text-white">
-                {currentDept.code}
-              </span>
-              <p className="text-[11px] leading-snug text-slate-300 line-clamp-2">
-                {currentDept.scope_summary}
-              </p>
-            </div>
           </div>
-        </div>
+        )}
 
-        {/* Navigation Links */}
+        {/* 4-Group Navigation */}
         <nav
-          aria-label="Danh mục phân hệ nghiệp vụ"
-          className="flex-1 overflow-y-auto px-3 py-2 space-y-1"
+          aria-label="Điều hướng workspace"
+          className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4"
         >
-          {NAV_ITEMS.filter((i) => i.group === "core").map((item) =>
-            renderNavLink(item, variant),
-          )}
-
-          <div className="pt-3 pb-1 px-2">
-            <p className="text-[11px] font-semibold text-slate-400">
-              Nguồn pháp quy
-            </p>
-          </div>
-
-          {NAV_ITEMS.filter((i) => i.group === "doc_request").map((item) =>
-            renderNavLink(item, variant),
-          )}
-
-          {showM07Admin && (
-            <>
-              <div className="pt-3 pb-1 px-2">
-                <p className="text-[11px] font-semibold text-slate-400">
-                  Quản trị hệ thống
-                </p>
+          {SIDEBAR_GROUPS.map((grp) => {
+            const visibleItems = NAV_ITEMS.filter(
+              (item) =>
+                item.group === grp.key &&
+                ENABLED_SIDEBAR_HREFS.has(item.pathname) &&
+                (!item.adminOnly || showAdminItems),
+            );
+            if (visibleItems.length === 0) return null;
+            return (
+              <div key={grp.key} className="space-y-1">
+                {!compact && (
+                  <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                    {grp.title}
+                  </p>
+                )}
+                {visibleItems.map((item) => renderNavLink(item, variant))}
               </div>
-
-              {NAV_ITEMS.filter((i) => i.group === "m07_admin").map((item) =>
-                renderNavLink(item, variant),
-              )}
-            </>
-          )}
+            );
+          })}
         </nav>
 
-        {/* Active Authenticated Account + Granular Permissions + Logout Footer */}
-        <div className="border-t border-white/10 p-3 space-y-2 bg-[#081322]">
-          <div className="flex items-center gap-2.5">
-            <div
-              aria-hidden="true"
+        {/* Bottom Collapse Toggle (Desktop) */}
+        {variant === "desktop" && (
+          <div className="border-t border-[#E5E7EB] p-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleSidebarCollapsed}
+              aria-label={collapsed ? "Mở rộng sidebar" : "Thu gọn sidebar"}
               className={cn(
-                "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white",
-                currentUser.role === "owner" ? "bg-[#B45309]" : "bg-[#1B4D89]",
+                "flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] transition-colors",
+                compact && "justify-center px-0",
               )}
             >
-              {currentUser.email.slice(0, 2).toUpperCase()}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-slate-100 truncate" translate="no">
-                {currentUser.email}
-              </p>
-              <p className="text-[11px] text-slate-300 truncate">
-                {currentUser.role === "owner"
-                  ? "Chủ sở hữu · Toàn quyền"
-                  : `${currentUser.full_name} · ${currentUser.department_id}`}
-              </p>
-            </div>
+              {collapsed ? (
+                <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0" />
+              ) : (
+                <>
+                  <ChevronLeft aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Thu gọn sidebar</span>
+                </>
+              )}
+            </button>
           </div>
-
-          <div className="flex flex-wrap gap-1">
-            {canManageOfficialDocs(currentUser) && (
-              <span className="inline-flex items-center rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200">
-                Kho VB chính thức
-              </span>
-            )}
-            {canApproveDocRequests(currentUser) && (
-              <span className="inline-flex items-center rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-medium text-sky-200">
-                Duyệt đề nghị VB
-              </span>
-            )}
-            {canManageDepartmentTasks(currentUser) && (
-              <span className="inline-flex items-center rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium text-slate-200">
-                Giao việc
-              </span>
-            )}
-            {currentUser.private_repo_access && (
-              <span className="inline-flex items-center rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
-                Kho riêng
-              </span>
-            )}
-          </div>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void handleLogout()}
-            className="h-8 w-full border-white/15 bg-[#0C1E35] text-xs text-slate-100 hover:bg-[#152C4A] hover:text-white gap-1.5"
-          >
-            <LogOut aria-hidden="true" className="h-3.5 w-3.5" />
-            Đăng xuất / Đổi tài khoản
-          </Button>
-        </div>
+        )}
       </div>
     );
   }
 
+  const fullBleed = isFullViewportWorkspacePath(location.pathname);
+  const agencyBadgeText = currentUser.agency_name || (currentUser.agency_id === "DU" ? "Đảng uỷ" : currentUser.agency_id === "UBMTTQ" ? "Uỷ ban MTTQ" : "Uỷ ban nhân dân");
+
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-[#F6F7F9] text-slate-900">
+    <div className="flex h-dvh w-full overflow-hidden bg-[#F9FAFB] text-[#111827]">
       {/* Keyboard Skip Link */}
       <a
         href="#main-workspace"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-[#0C1E35] focus:px-4 focus:py-2.5 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg focus:ring-2 focus:ring-[#D97706]"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-[#004B8F] focus:px-4 focus:py-2.5 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg focus:ring-2 focus:ring-[#FFCD00]"
       >
-        Chuyển tới nội dung chính
+        Bỏ qua đến nội dung chính
       </a>
 
-      {/* Desktop Fixed Sidebar */}
+      {/* Desktop Sticky Sidebar */}
       <aside
         style={{ viewTransitionName: "persistent-nav" }}
-        className="hidden lg:block w-[272px] shrink-0 h-full"
+        className={cn(
+          "hidden lg:block shrink-0 h-full",
+          collapsed ? "w-16" : "w-64",
+        )}
       >
         {renderSidebar("desktop")}
       </aside>
 
-      {/* Main Content Column (Viewport-locked so body scrollbar never pops or shifts) */}
+      {/* Main Content Column */}
       <div className="flex min-w-0 flex-1 flex-col h-full overflow-hidden">
-        {/* Top Header */}
-        <header className="relative z-20 flex h-[64px] shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 lg:px-7">
+        {/* Sticky 64px Header */}
+        <header className="relative z-20 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-[#E5E7EB] bg-white px-4 lg:px-6 shadow-2xs">
           {isRoutePending ? (
             <div
               aria-hidden="true"
-              className="civic-nav-progress pointer-events-none absolute inset-x-0 top-0 h-[2.5px] overflow-hidden bg-[#EEF4FB]"
+              className="civic-nav-progress pointer-events-none absolute inset-x-0 top-0 h-[2.5px] overflow-hidden bg-[#EBF4FC]"
             />
           ) : null}
+
           <div className="flex items-center gap-3 min-w-0">
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger asChild>
                 <Button
+                  type="button"
                   variant="outline"
                   size="icon"
                   aria-label="Mở trình đơn điều hướng"
-                  className="lg:hidden h-10 w-10 shrink-0 border-slate-300"
+                  className="lg:hidden h-10 w-10 shrink-0 border-[#E5E7EB]"
                 >
                   <Menu aria-hidden="true" className="h-4 w-4" />
                 </Button>
@@ -634,91 +617,185 @@ export function WorkspaceShell({
               <SheetContent
                 side="left"
                 showCloseButton={false}
-                className="p-0 w-[272px] border-r-0 overscroll-contain"
+                className="p-0 w-64 border-r-0 overscroll-contain"
               >
                 <SheetTitle className="sr-only">
-                  Trình đơn điều hướng Bộ Trợ lý AI UBND
+                  Trình đơn điều hướng Nền tảng Chính quyền số
                 </SheetTitle>
                 {renderSidebar("mobile")}
               </SheetContent>
             </Sheet>
 
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <p className="text-xs font-semibold text-[#1B4D89] truncate">
-                  {communeName}
-                </p>
-                {isClonedTenant && (
-                  <Badge className="bg-emerald-700 text-white text-[10.5px] px-1.5 py-0">
-                    Bản độc lập
-                  </Badge>
-                )}
-                {deptLocked && (
-                  <Badge
-                    variant="outline"
-                    className="hidden sm:inline-flex border-amber-300 bg-amber-50 text-amber-900 text-[10.5px] px-1.5 py-0"
-                  >
-                    Phòng {currentUser.department_id}
-                  </Badge>
-                )}
-              </div>
-              <h1 className="text-base lg:text-lg font-bold tracking-tight text-slate-900 truncate">
-                {currentDept.name}
-              </h1>
-            </div>
-          </div>
+            <Link
+              to={buildHref("/ai/hoi-dap")}
+              className="text-sm sm:text-base font-bold tracking-tight text-[#111827] hover:text-[#004B8F] truncate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004B8F]/40 rounded"
+            >
+              Nền tảng Chính quyền số {communeName}
+            </Link>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {isClonedTenant && showM07Admin && (
+            {isClonedTenant && showAdminItems && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => switchTenant("default")}
-                className="hidden md:inline-flex gap-1.5 border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 text-xs"
+                className="hidden xl:inline-flex h-7 gap-1 border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 text-xs"
               >
-                <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
-                Quay về đơn vị gốc
+                <RotateCcw aria-hidden="true" className="h-3 w-3" />
+                Đơn vị gốc
               </Button>
             )}
-            <Button
-              asChild
-              variant="outline"
-              size="sm"
-              className="hidden sm:inline-flex gap-1.5 border-slate-300 text-slate-700 hover:bg-slate-50"
-            >
-              <Link to={buildHref("/xu-ly-tai-lieu")}>
-                <Upload aria-hidden="true" className="h-3.5 w-3.5" />
-                Tải tài liệu phiên
-              </Link>
-            </Button>
-            <Button
-              asChild
-              size="sm"
-              className="bg-[#1B4D89] hover:bg-[#153E70] text-white gap-1.5"
-            >
-              <Link to={buildHref("/soan-thao-kiem-tra")}>
-                <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-                Soạn & kiểm tra NĐ30
-              </Link>
-            </Button>
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <span className="hidden md:inline-flex items-center rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-1 text-xs font-medium text-[#4B5563]">
+              {currentUser.position} · {agencyBadgeText}
+            </span>
+
+            {/* Notifications Bell Popover */}
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Thông báo"
+                  className="relative h-9 w-9 rounded-lg text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                >
+                  <Bell aria-hidden="true" className="h-4 w-4" />
+                  {unreadCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DA251D] px-1 text-[10px] font-bold text-white tabular-nums">
+                      {unreadCount}
+                    </span>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-80 p-0 border-[#E5E7EB] bg-white">
+                <div className="flex items-center justify-between border-b border-[#E5E7EB] px-4 py-3">
+                  <p className="text-sm font-semibold text-[#111827]">Thông báo</p>
+                  <Link
+                    to="/van-ban/thong-bao"
+                    className="text-xs font-medium text-[#004B8F] hover:underline"
+                  >
+                    Xem tất cả
+                  </Link>
+                </div>
+                <div className="max-h-72 overflow-y-auto divide-y divide-[#E5E7EB]">
+                  {notifications.length === 0 ? (
+                    <p className="px-4 py-6 text-center text-xs text-[#6B7280]">
+                      Chưa có thông báo nào
+                    </p>
+                  ) : (
+                    notifications.map((n) => (
+                      <Link
+                        key={n.id}
+                        to={n.link_href || "/van-ban/thong-bao"}
+                        className="block px-4 py-2.5 hover:bg-[#F9FAFB] transition-colors"
+                      >
+                        <p className={cn("text-xs text-[#111827]", !n.is_read && "font-semibold")}>
+                          {n.title}
+                        </p>
+                        {n.body && (
+                          <p className="mt-0.5 text-[11px] text-[#6B7280] line-clamp-2">
+                            {n.body}
+                          </p>
+                        )}
+                      </Link>
+                    ))
+                  )}
+                </div>
+              </PopoverContent>
+            </Popover>
+
+            {/* Personal Account Dropdown */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-label={`Tài khoản: ${currentUser.full_name}`}
+                  className="h-9 gap-2 rounded-lg border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#111827] hover:bg-[#F3F4F6]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="flex h-6 w-6 items-center justify-center rounded-full bg-[#004B8F] text-[11px] font-bold text-white"
+                  >
+                    {(currentUser.full_name || currentUser.email).slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="hidden sm:inline max-w-[140px] truncate">
+                    {currentUser.full_name}
+                  </span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60 border-[#E5E7EB] bg-white">
+                <div className="px-2.5 py-2 border-b border-[#E5E7EB]">
+                  <p className="text-xs font-semibold text-[#111827] truncate">
+                    {currentUser.full_name}
+                  </p>
+                  <p className="text-[11px] text-[#6B7280] truncate" translate="no">
+                    {currentUser.email}
+                  </p>
+                </div>
+                <DropdownMenuItem asChild>
+                  <Link to="/trang-ca-nhan" className="flex items-center gap-2 text-xs cursor-pointer">
+                    <User aria-hidden="true" className="h-3.5 w-3.5" />
+                    Trang cá nhân
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link to="/cai-dat" className="flex items-center gap-2 text-xs cursor-pointer">
+                    <Settings aria-hidden="true" className="h-3.5 w-3.5" />
+                    Cài đặt
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => void handleToggleLauncherMode()}
+                  className="flex items-center justify-between gap-2 text-xs cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5" />
+                    Dùng giao diện trang chủ dạng ô
+                  </span>
+                  {launcherMode && (
+                    <Badge className="bg-[#004B8F] text-white text-[10px] px-1.5 py-0">
+                      Bật
+                    </Badge>
+                  )}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => void handleLogout()}
+                  className="flex items-center gap-2 text-xs text-[#B91C1C] cursor-pointer"
+                >
+                  <LogOut aria-hidden="true" className="h-3.5 w-3.5" />
+                  Đăng xuất
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </header>
 
-        {/* Active Module Workspace (Dedicated scroll container with stable scrollbar gutter) */}
+        {/* Main Workspace Canvas (Full-Bleed for Chat/Editor vs Standard Scrollable) */}
         <main
           id="main-workspace"
           tabIndex={-1}
-          className="flex-1 overflow-y-auto [scrollbar-gutter:stable] p-4 lg:p-6 min-w-0 focus:outline-none"
+          className={cn(
+            "flex-1 min-w-0 focus:outline-none",
+            fullBleed
+              ? "overflow-hidden"
+              : "overflow-y-auto [scrollbar-gutter:stable] p-4 lg:p-6",
+          )}
         >
           <Outlet context={outletContext} />
         </main>
 
-        {/* Verbatim Legal Accountability Footer */}
-        <footer className="shrink-0 border-t border-slate-200 bg-white px-4 lg:px-7 py-2 text-center text-xs text-slate-600">
-          <span className="font-semibold text-slate-900">Nguyên tắc sử dụng: </span>
-          {LEGAL_DISCLAIMER_TEXT}
-        </footer>
+        {!fullBleed && (
+          <footer className="shrink-0 border-t border-[#E5E7EB] bg-white px-4 lg:px-6 py-2 text-center text-xs text-[#4B5563]">
+            <span className="font-semibold text-[#111827]">Nguyên tắc sử dụng: </span>
+            {LEGAL_DISCLAIMER_TEXT}
+          </footer>
+        )}
       </div>
     </div>
   );

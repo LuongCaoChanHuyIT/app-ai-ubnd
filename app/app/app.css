@@ -18,6 +18,7 @@
     system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif,
     "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
   --font-serif: "Noto Serif", "Times New Roman", Georgia, Cambria, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
@@ -60,7 +61,19 @@
 }
 
 :root {
-  /* Sovereign Vietnamese Civic Palette */
+  /* Phuong Cho Quan Digital Government Light Design System + Preserved Civic Tokens */
+  --color-primary-600: #004B8F;
+  --color-primary-700: #003C73;
+  --color-primary-800: #002D57;
+  --color-primary-900: #001E3A;
+  --color-primary-50: #EBF4FC;
+  --color-primary-100: #CFE3F7;
+  --color-flag-red: #DA251D;
+  --color-flag-yellow: #FFCD00;
+  --color-ai-600: #6D28D9;
+  --color-ai-50: #F5F3FF;
+  --color-bg-subtle: #F3F4F6;
+
   --civic-navy: #0C1E35;
   --civic-cobalt: #1B4D89;
   --civic-cobalt-hover: #153E70;
@@ -68,38 +81,38 @@
   --civic-bronze-soft: #D97706;
   --civic-paper: #FCFBF7;
 
-  --background: #F6F7F9;
-  --foreground: #0F172A;
+  --background: #F9FAFB;
+  --foreground: #111827;
   --card: #FFFFFF;
-  --card-foreground: #0F172A;
+  --card-foreground: #111827;
   --popover: #FFFFFF;
-  --popover-foreground: #0F172A;
-  --primary: #1B4D89;
+  --popover-foreground: #111827;
+  --primary: #004B8F;
   --primary-foreground: #FFFFFF;
-  --secondary: #EEF2F7;
-  --secondary-foreground: #0F172A;
-  --muted: #F1F5F9;
-  --muted-foreground: #475569;
-  --accent: #EEF4FB;
-  --accent-foreground: #0C1E35;
+  --secondary: #F3F4F6;
+  --secondary-foreground: #111827;
+  --muted: #F3F4F6;
+  --muted-foreground: #4B5563;
+  --accent: #EBF4FC;
+  --accent-foreground: #001E3A;
   --destructive: #B91C1C;
-  --border: #DCE3EC;
-  --input: #CBD5E1;
-  --ring: #1B4D89;
-  --chart-1: #1B4D89;
+  --border: #E5E7EB;
+  --input: #D1D5DB;
+  --ring: #004B8F;
+  --chart-1: #004B8F;
   --chart-2: #B45309;
-  --chart-3: #0F766E;
-  --chart-4: #334155;
+  --chart-3: #15803D;
+  --chart-4: #6D28D9;
   --chart-5: #0C1E35;
   --radius: 0.5rem;
-  --sidebar: #0C1E35;
-  --sidebar-foreground: #F8FAFC;
-  --sidebar-primary: #1B4D89;
+  --sidebar: #FFFFFF;
+  --sidebar-foreground: #111827;
+  --sidebar-primary: #004B8F;
   --sidebar-primary-foreground: #FFFFFF;
-  --sidebar-accent: #152C4A;
-  --sidebar-accent-foreground: #F8FAFC;
-  --sidebar-border: rgba(255, 255, 255, 0.1);
-  --sidebar-ring: #60A5FA;
+  --sidebar-accent: #F3F4F6;
+  --sidebar-accent-foreground: #111827;
+  --sidebar-border: #E5E7EB;
+  --sidebar-ring: #004B8F;
 
   /* View Transition timings */
   --duration-exit: 140ms;
@@ -142,8 +155,9 @@
   }
   html {
     @apply font-sans antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     scrollbar-gutter: stable;
-    -webkit-tap-highlight-color: rgba(27, 77, 137, 0.12);
+    -webkit-tap-highlight-color: rgba(0, 75, 143, 0.12);
   }
   body {
     @apply bg-background text-foreground;

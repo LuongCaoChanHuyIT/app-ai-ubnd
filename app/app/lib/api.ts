@@ -232,18 +232,50 @@ export interface TasksOverview {
   effective_department?: DepartmentId | "ALL";
 }
 
+export type CanonicalRbacRole =
+  | "super_admin"
+  | "ward_admin"
+  | "agency_leader"
+  | "dept_head"
+  | "clerk"
+  | "specialist";
+
 export interface RbacUser {
   id: number;
   email: string;
   full_name: string;
   position: string;
   role: "owner" | "officer";
-  department_id: DepartmentId;
+  rbac_role?: CanonicalRbacRole;
+  agency_id?: string;
+  agency_name?: string;
+  department_id: DepartmentId | string;
+  department_name?: string;
+  direct_leader_email?: string;
+  staff_code?: string;
+  phone?: string;
   private_repo_access: boolean;
   can_manage_docs?: boolean;
   can_approve_doc_requests?: boolean;
   can_manage_tasks?: boolean;
+  two_fa_enabled?: boolean;
+  telegram_linked?: boolean;
+  telegram_handle?: string;
+  home_launcher_mode?: boolean;
+  last_login_at?: string;
   active: boolean;
+  created_at: string;
+}
+
+export interface NotificationItem {
+  id: number;
+  recipient_email: string;
+  agency_id: string;
+  title: string;
+  body: string;
+  link_href: string;
+  category: string;
+  is_read: boolean;
   created_at: string;
 }
 
@@ -363,6 +395,12 @@ export class ApiError extends Error {
 
 export const LEGAL_DISCLAIMER_TEXT =
   "AI là công cụ hỗ trợ nghiệp vụ; cán bộ, công chức và người có thẩm quyền vẫn trực tiếp kiểm tra, quyết định và chịu trách nhiệm đối với nội dung sử dụng.";
+
+export const EMPTY_STATE_DISCLAIMER =
+  "Trợ lý AI dùng cho mục đích tham khảo. Vui lòng kiểm tra với văn bản gốc trước khi sử dụng.";
+
+export const COMPOSER_DISCLAIMER =
+  "Trợ lý AI có thể mắc lỗi. Vui lòng kiểm tra thông tin quan trọng trước khi sử dụng.";
 
 export function resolveClientApiBase(): string {
   const viteBase = (
