@@ -1,0 +1,71 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  groupConversationsByTime,
+  splitInlineDocCitations,
+} from "../app/lib/ai-workspace-helpers.ts";
+
+const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+test("splitInlineDocCitations extracts clickable [doc:tệp#207] and [doc:nguồn#3] tokens cleanly", () => {
+  const parts = splitInlineDocCitations(
+    "Có 05 thủ tục cấp tỉnh [doc:tệp#207] và đối chiếu lịch [doc:nguồn#3].",
+  );
+  const refs = parts.filter((p) => p.type === "citation").map((p) => p.code);
+  assert.deepEqual(refs, ["tệp#207", "nguồn#3"]);
+});
+
+test("groupConversationsByTime buckets conversations into HÔM NAY, 7 NGÀY QUA, and CŨ HƠN", () => {
+  const now = new Date("2026-11-26T10:00:00Z");
+  const groups = groupConversationsByTime(
+    [
+      { public_id: "c1", title: "Hỏi hôm nay", updated_at: "2026-11-26T08:00:00Z" },
+      { public_id: "c2", title: "Tuần này", updated_at: "2026-11-23T08:00:00Z" },
+      { public_id: "c3", title: "Tháng trước", updated_at: "2026-10-15T08:00:00Z" },
+    ],
+    now,
+  );
+  assert.deepEqual(
+    groups.map((g) => [g.label, g.items.length]),
+    [
+      ["HÔM NAY", 1],
+      ["7 NGÀY QUA", 1],
+      ["CŨ HƠN", 1],
+    ],
+  );
+});
+
+test("Plan 2 Task 3: /ai/hoi-dap dual-pane workspace, FileTocModal, and ToolTraceAccordion satisfy Phuong Cho Quan UX", () => {
+  const hoiDapSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/ai-hoi-dap.tsx"),
+    "utf-8",
+  );
+  assert.match(hoiDapSrc, /Cuộc trò chuyện mới/);
+  assert.match(hoiDapSrc, /Tìm cuộc trò chuyện/);
+  assert.match(hoiDapSrc, /Phiên nhạy cảm/);
+  assert.match(hoiDapSrc, /Chế độ Mật/);
+  assert.match(hoiDapSrc, /Tài liệu trong hội thoại/);
+  assert.match(hoiDapSrc, /Sửa & gửi lại/);
+  assert.match(hoiDapSrc, /Hữu ích/);
+  assert.match(hoiDapSrc, /Chưa tốt/);
+  assert.match(hoiDapSrc, /Nhận xét/);
+  assert.match(hoiDapSrc, /EMPTY_STATE_DISCLAIMER/);
+  assert.match(hoiDapSrc, /COMPOSER_DISCLAIMER/);
+
+  const traceSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/components/ai/tool-trace-accordion.tsx"),
+    "utf-8",
+  );
+  assert.match(traceSrc, /Đã làm việc trên tệp/);
+  assert.match(traceSrc, /MÃ THOÁT/);
+
+  const tocSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/components/ai/file-toc-modal.tsx"),
+    "utf-8",
+  );
+  assert.match(tocSrc, /HỒ SƠ/);
+  assert.match(tocSrc, /MỤC LỤC/);
+});

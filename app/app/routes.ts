@@ -3,7 +3,7 @@ import { type RouteConfig, index, layout, route } from "@react-router/dev/routes
 export default [
   layout("routes/workspace-layout.tsx", [
     index("routes/launcher-home.tsx"),
-    route("ai/hoi-dap", "routes/m01-assistant.tsx"),
+    route("ai/hoi-dap", "routes/ai-hoi-dap.tsx"),
     route("van-ban/soan-thao", "routes/m03-drafting.tsx"),
     route("admin/ai/kho-du-lieu-noi-bo", "routes/m04-official-docs.tsx"),
     route("van-ban/cong-viec", "routes/m06-tasks.tsx"),
@@ -31,6 +31,7 @@ export default [
     route("quan-tri-he-thong", "routes/legacy-redirect.tsx", { id: "legacy-m07" }),
 
     // Keep typegen active for legacy module archives
+    route("_archive/m01", "routes/m01-assistant.tsx"),
     route("_archive/m02", "routes/m02-extended.tsx"),
     route("_archive/m05", "routes/m05-doc-session.tsx"),
     route("_archive/m07", "routes/m07-admin.tsx"),

@@ -1,14 +1,57 @@
 import { parseMarkdownBlocks, type InlineSpan } from "~/lib/markdown-helpers";
+import { splitInlineDocCitations } from "~/lib/ai-workspace-helpers";
 import { cn } from "~/lib/utils";
 
-function renderSpans(spans: InlineSpan[]) {
+function renderTextWithDocCitations(
+  text: string,
+  onOpenDocCode?: (code: string) => void,
+) {
+  const parts = splitInlineDocCitations(text);
+  if (parts.length === 1 && parts[0].type === "text") {
+    return text;
+  }
+  return parts.map((p, idx) => {
+    if (p.type === "citation") {
+      return (
+        <button
+          key={idx}
+          type="button"
+          onClick={() => onOpenDocCode?.(p.code)}
+          className="mx-0.5 inline-flex items-center rounded border border-[#004B8F]/30 bg-[#EBF4FC] px-1.5 py-0 font-mono text-[11px] font-semibold text-[#004B8F] hover:bg-[#CFE3F7] transition-colors"
+        >
+          [{p.code}]
+        </button>
+      );
+    }
+    return <span key={idx}>{p.value}</span>;
+  });
+}
+
+function renderSpans(
+  spans: InlineSpan[],
+  onOpenDocCode?: (code: string) => void,
+) {
   return spans.map((sp, i) => {
     if (sp.code) {
+      const citMatch = /^\[doc:([^\]]+)\]$/.exec(sp.text.trim());
+      if (citMatch) {
+        const code = citMatch[1].trim();
+        return (
+          <button
+            key={i}
+            type="button"
+            onClick={() => onOpenDocCode?.(code)}
+            className="mx-0.5 inline-flex items-center rounded border border-[#004B8F]/30 bg-[#EBF4FC] px-1.5 py-0 font-mono text-[11px] font-semibold text-[#004B8F] hover:bg-[#CFE3F7] transition-colors"
+          >
+            [{code}]
+          </button>
+        );
+      }
       return (
         <code
           key={i}
           className={cn(
-            "rounded border border-slate-200/90 bg-slate-100 px-1.5 py-0.5 font-mono text-[11.5px] text-blue-800 break-words",
+            "rounded border border-slate-200/90 bg-slate-100 px-1.5 py-0.5 font-mono text-[11.5px] text-[#004B8F] break-words",
             sp.bold ? "font-semibold" : "font-medium",
           )}
         >
@@ -19,27 +62,29 @@ function renderSpans(spans: InlineSpan[]) {
     if (sp.bold) {
       return (
         <strong key={i} className="font-semibold text-slate-900">
-          {sp.text}
+          {renderTextWithDocCitations(sp.text, onOpenDocCode)}
         </strong>
       );
     }
     if (sp.italic) {
       return (
         <em key={i} className="italic text-slate-600">
-          {sp.text}
+          {renderTextWithDocCitations(sp.text, onOpenDocCode)}
         </em>
       );
     }
-    return <span key={i}>{sp.text}</span>;
+    return <span key={i}>{renderTextWithDocCitations(sp.text, onOpenDocCode)}</span>;
   });
 }
 
 export function FormattedMarkdown({
   content,
   className,
+  onOpenDocCode,
 }: {
   content: string;
   className?: string;
+  onOpenDocCode?: (code: string) => void;
 }) {
   const blocks = parseMarkdownBlocks(content);
   return (
@@ -70,7 +115,7 @@ export function FormattedMarkdown({
                 isTop ? "text-[15px]" : "text-sm",
               )}
             >
-              {renderSpans(block.spans)}
+              {renderSpans(block.spans, onOpenDocCode)}
             </h4>
           );
         }
@@ -81,7 +126,7 @@ export function FormattedMarkdown({
               key={idx}
               className="my-1.5 rounded-r-lg border-l-4 border-blue-500 bg-blue-50/80 px-3.5 py-2 text-xs sm:text-[13px] text-slate-800"
             >
-              {renderSpans(block.spans)}
+              {renderSpans(block.spans, onOpenDocCode)}
             </blockquote>
           );
         }
@@ -100,7 +145,7 @@ export function FormattedMarkdown({
                         key={hIdx}
                         className="border-r border-slate-200 px-2.5 py-2 font-semibold whitespace-normal break-words last:border-r-0"
                       >
-                        {renderSpans(cellSpans)}
+                        {renderSpans(cellSpans, onOpenDocCode)}
                       </th>
                     ))}
                   </tr>
@@ -113,7 +158,7 @@ export function FormattedMarkdown({
                           key={cIdx}
                           className="border-r border-slate-100 px-2.5 py-2 align-top text-slate-700 whitespace-normal break-words last:border-r-0"
                         >
-                          {renderSpans(cellSpans)}
+                          {renderSpans(cellSpans, onOpenDocCode)}
                         </td>
                       ))}
                     </tr>
@@ -145,7 +190,7 @@ export function FormattedMarkdown({
                   indent >= 2 && "h-1.5 w-1.5 bg-slate-400",
                 )}
               />
-              <div className="min-w-0 flex-1 break-words">{renderSpans(block.spans)}</div>
+              <div className="min-w-0 flex-1 break-words">{renderSpans(block.spans, onOpenDocCode)}</div>
             </div>
           );
         }
@@ -165,14 +210,14 @@ export function FormattedMarkdown({
               <span className="shrink-0 font-semibold text-blue-700">
                 {block.orderLabel}
               </span>
-              <div className="min-w-0 flex-1 break-words">{renderSpans(block.spans)}</div>
+              <div className="min-w-0 flex-1 break-words">{renderSpans(block.spans, onOpenDocCode)}</div>
             </div>
           );
         }
 
         return (
           <p key={idx} className="leading-relaxed break-words">
-            {renderSpans(block.spans)}
+            {renderSpans(block.spans, onOpenDocCode)}
           </p>
         );
       })}
