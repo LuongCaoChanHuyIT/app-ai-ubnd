@@ -556,4 +556,39 @@ class DraftCopilotRequest(TrimmedModel):
     reference_file_text: str = Field(default="", max_length=20000)
 
 
+class KtXhIndicatorPatchRequest(TrimmedModel):
+    actual_text: str | None = Field(default=None, max_length=160)
+    target_text: str | None = Field(default=None, max_length=160)
+    progress_pct: float | None = Field(default=None, ge=0.0, le=300.0)
+    status: Literal[
+        "vuot_ke_hoach", "dat_ke_hoach", "dang_thuc_hien", "chua_co_so_lieu"
+    ] | None = None
+    note: str | None = Field(default=None, max_length=600)
+
+
+class CitizenFeedbackCreateRequest(TrimmedModel):
+    title: str = Field(..., min_length=3, max_length=300)
+    neighborhood: str = Field(default="Khu phố 1", max_length=80)
+    field_code: str = Field(default="DT", max_length=24)
+    severity: Literal["khan", "cao", "trung_binh", "thap"] = "trung_binh"
+    svg_x: float = Field(default=50.0, ge=5.0, le=95.0)
+    svg_y: float = Field(default=50.0, ge=5.0, le=95.0)
+    department_id: str = Field(default="NNMT", max_length=32)
+
+
+class CitizenFeedbackPatchRequest(TrimmedModel):
+    status: Literal["tiep_nhan", "dang_xu_ly", "da_xu_ly"] | None = None
+    severity: Literal["khan", "cao", "trung_binh", "thap"] | None = None
+    satisfaction_score: int | None = Field(default=None, ge=0, le=100)
+
+
+class WardMeetingCreateRequest(TrimmedModel):
+    title: str = Field(..., min_length=3, max_length=300)
+    host_name: str = Field(..., min_length=2, max_length=160)
+    room_name: str = Field(default="Phòng họp A", max_length=120)
+    starts_at: str = Field(..., min_length=8, max_length=40)
+    urgency_bucket: Literal["hom_nay", "tuan_nay", "thang_toi"] = "tuan_nay"
+
+
+
 

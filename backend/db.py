@@ -1914,6 +1914,93 @@ def init_db(
                 ],
             )
 
+        ind_count = conn.execute("SELECT COUNT(*) AS c FROM socio_economic_indicators").fetchone()["c"]
+        if ind_count == 0:
+            seed_indicators = [
+                # I. Kinh tế (6) — includes 3 Hero KPIs
+                ("KT-01", "kinh-te", "I. Kinh tế", "Thu ngân sách nhà nước", "68,5 tỷ đồng", "71,4 tỷ đồng", 104.2, "vuot_ke_hoach", 1, "502.800 tỷ đồng", "Đạt 104,2% dự toán Quận/TP giao", "Thu thuế công thương nghiệp ngoài quốc doanh tăng khá"),
+                ("KT-02", "kinh-te", "I. Kinh tế", "Giải ngân đầu tư công", "100% kế hoạch vốn", "91,8% kế hoạch vốn", 91.8, "dang_thuc_hien", 1, "84,5% toàn Thành phố", "Cao hơn bình quân Thành phố 7,3 điểm %", "04 dự án nâng cấp hẻm và thoát nước đang nghiệm thu"),
+                ("KT-03", "kinh-te", "I. Kinh tế", "Tăng trưởng GRDP (Giá trị sản xuất thương mại – dịch vụ)", "8,5%", "8,9%", 104.7, "vuot_ke_hoach", 1, "7,8% toàn Thành phố", "Nhóm dẫn đầu khối phường trung tâm", "Thương mại bán lẻ, dịch vụ ăn uống phục hồi mạnh"),
+                ("KT-04", "kinh-te", "I. Kinh tế", "Phát triển hộ kinh doanh cá thể mới", "240 hộ", "248 hộ", 103.3, "vuot_ke_hoach", 0, "48.200 hộ toàn TP", "Chiếm 0,51% hộ đăng ký mới", "100% đăng ký thuế điện tử"),
+                ("KT-05", "kinh-te", "I. Kinh tế", "Tỷ lệ hộ kinh doanh sử dụng hóa đơn điện tử", "100%", "100%", 100.0, "dat_ke_hoach", 0, "99,4% toàn Thành phố", "Hoàn thành 100% chỉ tiêu", "Phối hợp Đội Thuế rà soát định kỳ"),
+                ("KT-06", "kinh-te", "I. Kinh tế", "Tỷ lệ giải ngân vốn sự nghiệp kinh tế chỉnh trang", "95%", "88,5%", 88.5, "dang_thuc_hien", 0, "", "", "Đang quyết toán hạng mục chiếu sáng ngõ hẻm"),
+                # II. Văn hóa – xã hội (6) — includes 2 Hero KPIs
+                ("VH-01", "van-hoa-xa-hoi", "II. Văn hóa – xã hội", "Bảo hiểm xã hội (Tỷ lệ lực lượng lao động tham gia BHXH)", "52,0%", "52,6%", 101.2, "vuot_ke_hoach", 1, "51,8% toàn Thành phố", "Vượt 0,8 điểm % bình quân TP", "Vận động BHXH tự nguyện tại 6 khu phố"),
+                ("VH-02", "van-hoa-xa-hoi", "II. Văn hóa – xã hội", "Bảo hiểm y tế (Tỷ lệ bao phủ BHYT toàn dân)", "95,5%", "96,2%", 100.7, "vuot_ke_hoach", 1, "94,8% toàn Thành phố", "Vượt chỉ tiêu Nghị quyết HĐND", "Hỗ trợ 100% thẻ BHYT hộ cận nghèo"),
+                ("VH-03", "van-hoa-xa-hoi", "II. Văn hóa – xã hội", "Tỷ lệ hộ gia đình đạt chuẩn Gia đình văn hóa", "94,0%", "95,1%", 101.1, "dat_ke_hoach", 0, "", "", "6/6 khu phố giữ vững danh hiệu Khu phố văn hóa"),
+                ("VH-04", "van-hoa-xa-hoi", "II. Văn hóa – xã hội", "Giảm hộ nghèo theo chuẩn đa chiều mới", "Giảm 18 hộ", "Giảm 20 hộ", 111.1, "vuot_ke_hoach", 0, "", "", "Vượt kế hoạch giảm nghèo bền vững"),
+                ("VH-05", "van-hoa-xa-hoi", "II. Văn hóa – xã hội", "Tỷ lệ trẻ em trong độ tuổi đến trường", "100%", "100%", 100.0, "dat_ke_hoach", 0, "", "", "Duy trì chuẩn phổ cập giáo dục"),
+                ("VH-06", "van-hoa-xa-hoi", "II. Văn hóa – xã hội", "Kiểm tra an toàn thực phẩm cơ sở kinh doanh ăn uống", "180 cơ sở", "164 cơ sở", 91.1, "dang_thuc_hien", 0, "", "", "Đang mở đợt cao điểm kiểm tra cuối năm"),
+                # III. Môi trường – đô thị (5)
+                ("MT-01", "moi-truong-do-thi", "III. Môi trường – đô thị", "Tỷ lệ thu gom, xử lý chất thải rắn sinh hoạt trong ngày", "100%", "100%", 100.0, "dat_ke_hoach", 0, "99,2% toàn Thành phố", "Đạt chuẩn 100% thu gom đêm", "Không còn điểm tồn đọng rác qua đêm"),
+                ("MT-02", "moi-truong-do-thi", "III. Môi trường – đô thị", "Tỷ lệ hộ dân phân loại rác tại nguồn", "85,0%", "82,4%", 96.9, "dang_thuc_hien", 0, "", "", "Tăng cường tuyên truyền tại Khu phố 3, Khu phố 5"),
+                ("MT-03", "moi-truong-do-thi", "III. Môi trường – đô thị", "Xử lý dứt điểm vi phạm trật tự xây dựng phát sinh", "100%", "100%", 100.0, "dat_ke_hoach", 0, "", "", "Kiểm tra 100% công trình có giấy phép xây dựng"),
+                ("MT-04", "moi-truong-do-thi", "III. Môi trường – đô thị", "Chỉnh trang mảng xanh, điểm sinh hoạt cộng đồng", "04 điểm", "04 điểm", 100.0, "dat_ke_hoach", 0, "", "", "Hoàn thành xã hội hóa công viên mini Khu phố 2"),
+                ("MT-05", "moi-truong-do-thi", "III. Môi trường – đô thị", "Quan trắc tiếng ồn thương mại ban đêm định kỳ", "12 đợt", "Chưa chốt kỳ Q4", 0.0, "chua_co_so_lieu", 0, "", "", "Chờ biên bản đo kiểm liên ngành tháng 12"),
+                # IV. CCHC – chuyển đổi số (5) — includes 1 Hero KPI
+                ("CC-01", "cai-cach-hanh-chinh", "IV. CCHC – chuyển đổi số", "Hồ sơ đúng hạn", "99,0%", "99,4%", 100.4, "vuot_ke_hoach", 1, "98,7% toàn Thành phố", "Cao hơn trung bình TP 0,7 điểm %", "Trung tâm PVHCC giải quyết trước và đúng hạn 99,4%"),
+                ("CC-02", "cai-cach-hanh-chinh", "IV. CCHC – chuyển đổi số", "Tỷ lệ số hóa hồ sơ và kết quả giải quyết TTHC", "95,0%", "96,8%", 101.9, "vuot_ke_hoach", 0, "93,5% toàn Thành phố", "Đứng tốp đầu chuyển đổi số cấp phường", "Ký số 100% kết quả hộ tịch – chứng thực"),
+                ("CC-03", "cai-cach-hanh-chinh", "IV. CCHC – chuyển đổi số", "Tỷ lệ thanh toán phí, lệ phí không dùng tiền mặt", "90,0%", "94,2%", 104.7, "vuot_ke_hoach", 0, "", "", "Triển khai biên lai điện tử tích hợp QR"),
+                ("CC-04", "cai-cach-hanh-chinh", "IV. CCHC – chuyển đổi số", "Mức độ hài lòng của người dân, tổ chức (SIPAS)", "98,0%", "98,6%", 100.6, "dat_ke_hoach", 0, "", "", "Khảo sát trực tuyến qua mã QR tại quầy Một cửa"),
+                ("CC-05", "cai-cach-hanh-chinh", "IV. CCHC – chuyển đổi số", "Tỷ lệ văn bản đi/đến xử lý hoàn toàn trên môi trường mạng", "100%", "100%", 100.0, "dat_ke_hoach", 0, "", "", "Áp dụng chữ ký số chuyên dùng Chính phủ"),
+                # V. Quốc phòng – an ninh (5)
+                ("QP-01", "quoc-phong-an-ninh", "V. Quốc phòng – an ninh", "Chỉ tiêu giao quân nghĩa vụ quân sự và Công an nhân dân", "100%", "100%", 100.0, "dat_ke_hoach", 0, "", "", "Hoàn thành 100% chỉ tiêu giao quân năm 2026"),
+                ("QP-02", "quoc-phong-an-ninh", "V. Quốc phòng – an ninh", "Tỷ lệ điều tra khám phá vụ việc trật tự xã hội", "85,0%", "88,0%", 103.5, "vuot_ke_hoach", 0, "", "", "Hệ thống camera an ninh kết nối trực ban Công an phường"),
+                ("QP-03", "quoc-phong-an-ninh", "V. Quốc phòng – an ninh", "Xây dựng Tổ liên gia an toàn PCCC và điểm chữa cháy công cộng", "28 tổ", "30 tổ", 107.1, "vuot_ke_hoach", 0, "", "", "Thực tập phương án PCCC tại 100% hẻm sâu"),
+                ("QP-04", "quoc-phong-an-ninh", "V. Quốc phòng – an ninh", "Giải quyết đơn thư khiếu nại, tố cáo thuộc thẩm quyền", "95,0%", "92,0%", 92.0, "dang_thuc_hien", 0, "", "", "Đang đối thoại 01 hồ sơ địa chính tồn đọng"),
+                ("QP-05", "quoc-phong-an-ninh", "V. Quốc phòng – an ninh", "Hòa giải thành tại cơ sở", "85,0%", "87,5%", 102.9, "dat_ke_hoach", 0, "", "", "6/6 Tổ hòa giải khu phố hoạt động hiệu quả"),
+                # VI. Xây dựng Đảng – hệ thống chính trị (5)
+                ("XD-01", "xay-dung-dang", "VI. Xây dựng Đảng – hệ thống chính trị", "Kết nạp đảng viên mới từ nguồn đoàn viên, quần chúng ưu tú", "18 đảng viên", "19 đảng viên", 105.6, "vuot_ke_hoach", 0, "", "", "Đạt 105,6% chỉ tiêu Ban Thường vụ giao"),
+                ("XD-02", "xay-dung-dang", "VI. Xây dựng Đảng – hệ thống chính trị", "Tỷ lệ chi bộ trực thuộc hoàn thành tốt nhiệm vụ trở lên", "90,0%", "92,3%", 102.6, "dat_ke_hoach", 0, "", "", "Sinh hoạt chi bộ định kỳ trên Sổ tay đảng viên điện tử"),
+                ("XD-03", "xay-dung-dang", "VI. Xây dựng Đảng – hệ thống chính trị", "Cuộc kiểm tra, giám sát chuyên đề theo chương trình năm", "08 cuộc", "08 cuộc", 100.0, "dat_ke_hoach", 0, "", "", "Ủy ban Kiểm tra Đảng ủy hoàn thành 100% kế hoạch"),
+                ("XD-04", "xay-dung-dang", "VI. Xây dựng Đảng – hệ thống chính trị", "Mô hình Dân vận khéo đăng ký và được công nhận", "12 mô hình", "11 mô hình", 91.7, "dang_thuc_hien", 0, "", "", "Đang thẩm định 02 mô hình tự quản khu phố"),
+                ("XD-05", "xay-dung-dang", "VI. Xây dựng Đảng – hệ thống chính trị", "Chấm điểm xếp loại thi đua khối Mặt trận và đoàn thể năm 2026", "Hoàn thành xuất sắc", "Chờ hội nghị tổng kết", 0.0, "chua_co_so_lieu", 0, "", "", "Tổng hợp hồ sơ chấm điểm trước 15/12/2026"),
+            ]
+            conn.executemany(
+                """
+                INSERT INTO socio_economic_indicators(
+                    code, group_slug, group_title, name, target_text, actual_text,
+                    progress_pct, status, is_hero, city_value_text, ward_share_text, note, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [(*row, now) for row in seed_indicators],
+            )
+
+        fb_count = conn.execute("SELECT COUNT(*) AS c FROM citizen_feedbacks").fetchone()["c"]
+        if fb_count == 0:
+            conn.executemany(
+                """
+                INSERT INTO citizen_feedbacks(
+                    code, title, neighborhood, field_code, severity, status,
+                    svg_x, svg_y, agency_id, department_id, satisfaction_score, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    ("PA-2026-01", "Lấn chiếm vỉa hè kinh doanh trước cổng chợ buổi chiều", "Khu phố 1", "DT", "khan", "dang_xu_ly", 28.0, 36.0, "UBND", "NNMT", None, now, now),
+                    ("PA-2026-02", "Nắp cối thoát nước hư hỏng tại hẻm 114 Trần Bình Trọng", "Khu phố 2", "GT", "cao", "dang_xu_ly", 46.0, 42.0, "UBND", "KT", None, now, now),
+                    ("PA-2026-03", "Tập kết rác sinh hoạt sai giờ quy định gần trường tiểu học", "Khu phố 3", "MT", "trung_binh", "dang_xu_ly", 64.0, 32.0, "UBND", "NNMT", None, now, now),
+                    ("PA-2026-04", "Đèn chiếu sáng dân lập chập chờn tại hẻm liên khu 4-5", "Khu phố 4", "DT", "thap", "da_xu_ly", 38.0, 68.0, "UBND", "KT", 96, now, now),
+                    ("PA-2026-05", "Tiếng ồn loa kéo quá giờ quy định sau 22h00", "Khu phố 5", "ANTT", "cao", "da_xu_ly", 72.0, 64.0, "UBND", "VP", 94, now, now),
+                    ("PA-2026-06", "Đề nghị hướng dẫn thủ tục xác nhận tình trạng hôn nhân trực tuyến", "Khu phố 6", "CCHC", "thap", "da_xu_ly", 82.0, 48.0, "UBND", "VP", 99, now, now),
+                ],
+            )
+
+        mt_count = conn.execute("SELECT COUNT(*) AS c FROM ward_meetings").fetchone()["c"]
+        if mt_count == 0:
+            conn.executemany(
+                """
+                INSERT INTO ward_meetings(
+                    title, host_name, room_name, agency_id, starts_at, urgency_bucket, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    ("Giao ban Thường trực UBND rà soát tiến độ giải ngân và TTHC tuần 48", "Chủ tịch UBND Phường", "Phòng họp A (Lầu 2)", "UBND", "2026-11-27T08:00:00", "hom_nay", "sap_dien_ra", now),
+                    ("Hội nghị đối thoại hộ kinh doanh về văn minh thương mại – trật tự vỉa hè", "Phó Chủ tịch Kinh tế – Đô thị", "Hội trường lớn UBND", "UBND", "2026-11-28T14:00:00", "tuan_nay", "sap_dien_ra", now),
+                    ("Họp Ban Thường vụ Đảng ủy đánh giá công tác phát triển đảng viên Quý IV", "Bí thư Đảng ủy Phường", "Phòng họp Đảng ủy", "DU", "2026-11-29T08:30:00", "tuan_nay", "sap_dien_ra", now),
+                    ("Hiệp thương phối hợp giám sát an toàn thực phẩm dịp cuối năm", "Chủ tịch Ủy ban MTTQ", "Phòng họp Khối Vận", "UBMTTQ", "2026-12-02T09:00:00", "thang_toi", "sap_dien_ra", now),
+                ],
+            )
+
         conn.execute(
             "UPDATE users_rbac SET rbac_role = 'super_admin' WHERE role = 'owner' AND rbac_role = ''"
         )

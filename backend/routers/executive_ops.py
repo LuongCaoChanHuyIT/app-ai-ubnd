@@ -1,0 +1,764 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from backend.auth import ActorContext, get_actor
+from backend.db import get_conn, log_audit, utc_now_iso
+from backend.schemas import (
+    CitizenFeedbackCreateRequest,
+    CitizenFeedbackPatchRequest,
+    KtXhIndicatorPatchRequest,
+    WardMeetingCreateRequest,
+)
+from backend.services.legal_kb import fold_vietnamese
+from backend.services.llm_gateway import generate_llm_text
+
+router = APIRouter(prefix="/api/dieu-hanh", tags=["executive-ops"])
+
+GROUP_META = [
+    ("kinh-te", "I. Kinh tế"),
+    ("van-hoa-xa-hoi", "II. Văn hóa – xã hội"),
+    ("moi-truong-do-thi", "III. Môi trường – đô thị"),
+    ("cai-cach-hanh-chinh", "IV. CCHC – chuyển đổi số"),
+    ("quoc-phong-an-ninh", "V. Quốc phòng – an ninh"),
+    ("xay-dung-dang", "VI. Xây dựng Đảng – hệ thống chính trị"),
+]
+
+
+def _safe_pct(num: float, den: float, default_when_zero: float = 100.0) -> float:
+    if den <= 0:
+        return round(default_when_zero, 1)
+    return round((num / den) * 100.0, 1)
+
+
+def _is_ward_admin(actor: ActorContext) -> bool:
+    return actor.role == "owner" or actor.rbac_role in {"super_admin", "ward_admin"}
+
+
+@router.get("/kinh-te-xa-hoi")
+def get_socio_economic_dashboard(
+    scope: str = Query(default="dept"),
+    direction: str = Query(default="received"),
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    with get_conn(actor.db_path) as conn:
+        indicators = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM socio_economic_indicators ORDER BY id ASC"
+            ).fetchall()
+        ]
+        # Scoped directive tasks (isolated to actor's agency unless ward_admin)
+        if _is_ward_admin(actor):
+            t_rows = [
+                dict(r)
+                for r in conn.execute("SELECT * FROM tasks ORDER BY id DESC LIMIT 20").fetchall()
+            ]
+        else:
+            if scope == "mine":
+                t_rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        """
+                        SELECT * FROM tasks
+                        WHERE upper(agency_id) = ?
+                          AND (lower(assignee) LIKE ? OR lower(assignee) LIKE ?)
+                        ORDER BY id DESC LIMIT 20
+                        """,
+                        (
+                            actor.agency_id.upper(),
+                            f"%{actor.email.lower()}%",
+                            f"%{actor.full_name.lower()}%",
+                        ),
+                    ).fetchall()
+                ]
+            else:
+                t_rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM tasks WHERE upper(agency_id) = ? ORDER BY id DESC LIMIT 20",
+                        (actor.agency_id.upper(),),
+                    ).fetchall()
+                ]
+
+    status_counts = {
+        "vuot_ke_hoach": 0,
+        "dat_ke_hoach": 0,
+        "dang_thuc_hien": 0,
+        "chua_co_so_lieu": 0,
+    }
+    hero_kpis: list[dict[str, Any]] = []
+    city_comparison: list[dict[str, Any]] = []
+
+    for item in indicators:
+        item["is_hero"] = bool(item["is_hero"])
+        st = str(item["status"])
+        if st in status_counts:
+            status_counts[st] += 1
+        else:
+            status_counts["dang_thuc_hien"] += 1
+        if item["is_hero"]:
+            hero_kpis.append(item)
+        if item.get("city_value_text"):
+            city_comparison.append(
+                {
+                    "code": item["code"],
+                    "name": item["name"],
+                    "ward_value": item["actual_text"],
+                    "city_value": item["city_value_text"],
+                    "comparison_note": item["ward_share_text"],
+                }
+            )
+
+    return {
+        "total": len(indicators),
+        "groups": [{"slug": s, "title": t} for s, t in GROUP_META],
+        "status_counts": status_counts,
+        "hero_kpis": hero_kpis[:6],
+        "indicators": indicators,
+        "city_comparison": city_comparison,
+        "directive_tasks": t_rows[:10],
+        "scope": scope,
+        "direction": direction,
+    }
+
+
+@router.patch("/kinh-te-xa-hoi/{indicator_id}")
+def patch_socio_economic_indicator(
+    indicator_id: int,
+    req: KtXhIndicatorPatchRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    if actor.role != "owner" and actor.rbac_role not in {
+        "super_admin",
+        "ward_admin",
+        "agency_leader",
+        "dept_head",
+    }:
+        raise HTTPException(
+            status_code=403,
+            detail="Chỉ Lãnh đạo cơ quan, Trưởng phòng hoặc Quản trị viên mới được cập nhật số liệu chỉ tiêu KT-XH.",
+        )
+
+    now = utc_now_iso()
+    with get_conn(actor.db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM socio_economic_indicators WHERE id = ?",
+            (indicator_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy chỉ tiêu KT-XH.")
+        cur = dict(row)
+        conn.execute(
+            """
+            UPDATE socio_economic_indicators
+            SET actual_text = ?, target_text = ?, progress_pct = ?, status = ?, note = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                req.actual_text.strip() if req.actual_text is not None else cur["actual_text"],
+                req.target_text.strip() if req.target_text is not None else cur["target_text"],
+                float(req.progress_pct) if req.progress_pct is not None else float(cur["progress_pct"]),
+                req.status if req.status is not None else cur["status"],
+                req.note.strip() if req.note is not None else cur["note"],
+                now,
+                indicator_id,
+            ),
+        )
+        conn.commit()
+        updated = dict(
+            conn.execute(
+                "SELECT * FROM socio_economic_indicators WHERE id = ?",
+                (indicator_id,),
+            ).fetchone()
+        )
+        updated["is_hero"] = bool(updated["is_hero"])
+    log_audit(actor.email, actor.department_id, "KT_XH", "PATCH_INDICATOR", f"Cập nhật chỉ tiêu #{indicator_id}", actor.db_path)
+    return {"indicator": updated}
+
+
+def _compute_officer_workload_rows(
+    conn: Any, actor: ActorContext
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    today_iso = date.today().isoformat()
+    if _is_ward_admin(actor):
+        u_rows = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM users_rbac WHERE active = 1 ORDER BY id ASC").fetchall()
+        ]
+        t_rows = [dict(r) for r in conn.execute("SELECT * FROM tasks").fetchall()]
+    else:
+        u_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM users_rbac WHERE active = 1 AND upper(agency_id) = ? ORDER BY id ASC",
+                (actor.agency_id.upper(),),
+            ).fetchall()
+        ]
+        t_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM tasks WHERE upper(agency_id) = ?",
+                (actor.agency_id.upper(),),
+            ).fetchall()
+        ]
+
+    officers: list[dict[str, Any]] = []
+    for u in u_rows:
+        email_l = str(u["email"]).lower()
+        name_l = str(u["full_name"]).lower()
+        dept_u = str(u["department_id"]).upper()
+        matched = [
+            t
+            for t in t_rows
+            if email_l in str(t.get("assignee") or "").lower()
+            or (name_l and name_l in str(t.get("assignee") or "").lower())
+            or (str(t.get("department_id") or "").upper() == dept_u and u.get("role") != "owner")
+        ]
+        active_cnt = 0
+        overdue_cnt = 0
+        done_cnt = 0
+        on_time_cnt = 0
+        for t in matched:
+            is_done = t.get("status") == "hoan_thanh" or t.get("workflow_stage") == "da_xong"
+            due = str(t.get("due_date") or "")[:10]
+            if is_done:
+                done_cnt += 1
+                on_time_cnt += 1
+            else:
+                active_cnt += 1
+                if due and due < today_iso:
+                    overdue_cnt += 1
+                else:
+                    on_time_cnt += 1
+
+        total_assigned = active_cnt + done_cnt
+        sla_pct = _safe_pct(on_time_cnt, total_assigned, 100.0)
+        if active_cnt >= 12:
+            load_status = "qua_tai"
+        elif overdue_cnt > 0:
+            load_status = "co_qua_han"
+        else:
+            load_status = "on_dinh"
+
+        officers.append(
+            {
+                "email": u["email"],
+                "full_name": u["full_name"],
+                "position": u["position"],
+                "rbac_role": u.get("rbac_role") or "specialist",
+                "department_id": u["department_id"],
+                "agency_id": u.get("agency_id") or "UBND",
+                "active_tasks": active_cnt,
+                "overdue_tasks": overdue_cnt,
+                "sla_pct": sla_pct,
+                "weekly_done": done_cnt,
+                "load_status": load_status,
+            }
+        )
+
+    avg_sla = (
+        round(sum(o["sla_pct"] for o in officers) / len(officers), 1)
+        if officers
+        else 100.0
+    )
+    summary = {
+        "total_officers": len(officers),
+        "with_overdue": sum(1 for o in officers if o["overdue_tasks"] > 0),
+        "overloaded": sum(1 for o in officers if o["active_tasks"] >= 12),
+        "avg_sla_pct": avg_sla,
+    }
+    return officers, summary
+
+
+@router.get("/can-bo")
+def list_officer_workload(
+    q: str = Query(default=""),
+    department_id: str = Query(default=""),
+    filter_mode: str = Query(default="all"),
+    sort: str = Query(default="overdue_desc"),
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    with get_conn(actor.db_path) as conn:
+        officers, summary = _compute_officer_workload_rows(conn, actor)
+
+    q_fold = fold_vietnamese(q)
+    filtered = []
+    for o in officers:
+        if department_id and o["department_id"].upper() != department_id.strip().upper():
+            continue
+        if filter_mode == "overdue" and o["overdue_tasks"] == 0:
+            continue
+        if filter_mode == "overloaded" and o["active_tasks"] < 12:
+            continue
+        if q_fold and q_fold not in fold_vietnamese(
+            f"{o['full_name']} {o['email']} {o['position']} {o['department_id']}"
+        ):
+            continue
+        filtered.append(o)
+
+    if sort == "workload_desc":
+        filtered.sort(key=lambda x: (x["active_tasks"], x["overdue_tasks"]), reverse=True)
+    elif sort == "sla_asc":
+        filtered.sort(key=lambda x: x["sla_pct"])
+    else:
+        filtered.sort(key=lambda x: (x["overdue_tasks"], x["active_tasks"]), reverse=True)
+
+    return {"summary": summary, "officers": filtered}
+
+
+def _synthesize_executive_briefing(
+    commune_name: str,
+    total_intake: int,
+    sla_rate: float,
+    overdue_count: int,
+    open_fb: int,
+) -> str:
+    return (
+        f"Tổng hợp điều hành {commune_name}: Tiếp nhận {total_intake} hồ sơ/nhiệm vụ trong kỳ, "
+        f"tỷ lệ giải quyết đúng hạn đạt {sla_rate:.1f}%, hiện có {overdue_count} đầu việc quá hạn cần đôn đốc "
+        f"và {open_fb} phản ánh hiện trường đang mở cần các bộ phận chuyên môn xử lý dứt điểm."
+    )
+
+
+@router.get("/trung-tam")
+def get_command_center_snapshot(
+    period: str = Query(default="30d"),
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    today_iso = date.today().isoformat()
+    ward_wide = _is_ward_admin(actor)
+
+    with get_conn(actor.db_path) as conn:
+        if ward_wide:
+            tasks = [dict(r) for r in conn.execute("SELECT * FROM tasks").fetchall()]
+            incomings = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM incoming_documents WHERE security_level = 'thuong'"
+                ).fetchall()
+            ]
+            feedbacks = [
+                dict(r)
+                for r in conn.execute("SELECT * FROM citizen_feedbacks ORDER BY id DESC").fetchall()
+            ]
+            meetings = [
+                dict(r)
+                for r in conn.execute("SELECT * FROM ward_meetings ORDER BY starts_at ASC").fetchall()
+            ]
+            agencies = [
+                dict(r)
+                for r in conn.execute("SELECT * FROM agencies ORDER BY id ASC").fetchall()
+            ]
+            depts = [
+                dict(r)
+                for r in conn.execute("SELECT * FROM departments ORDER BY id ASC").fetchall()
+            ]
+        else:
+            ag = actor.agency_id.upper()
+            tasks = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM tasks WHERE upper(agency_id) = ?", (ag,)
+                ).fetchall()
+            ]
+            incomings = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM incoming_documents WHERE upper(agency_id) = ? AND security_level = 'thuong'",
+                    (ag,),
+                ).fetchall()
+            ]
+            feedbacks = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM citizen_feedbacks WHERE upper(agency_id) = ? ORDER BY id DESC",
+                    (ag,),
+                ).fetchall()
+            ]
+            meetings = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM ward_meetings WHERE upper(agency_id) = ? ORDER BY starts_at ASC",
+                    (ag,),
+                ).fetchall()
+            ]
+            agencies = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM agencies WHERE upper(code) = ?", (ag,)
+                ).fetchall()
+            ]
+            depts = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM departments WHERE upper(agency_id) = ? ORDER BY id ASC",
+                    (ag,),
+                ).fetchall()
+            ]
+
+        officers, _ = _compute_officer_workload_rows(conn, actor)
+
+    total_tasks = len(tasks)
+    total_intake = total_tasks + len(incomings)
+    overdue_tasks = [
+        t
+        for t in tasks
+        if t.get("status") != "hoan_thanh"
+        and t.get("workflow_stage") != "da_xong"
+        and str(t.get("due_date") or "")[:10]
+        and str(t.get("due_date") or "")[:10] < today_iso
+    ]
+    overdue_count = len(overdue_tasks)
+    on_time_count = max(0, total_tasks - overdue_count)
+    sla_rate = _safe_pct(on_time_count, total_tasks, 100.0)
+
+    scored_fb = [
+        int(f["satisfaction_score"])
+        for f in feedbacks
+        if f.get("satisfaction_score") is not None
+    ]
+    satisfaction_pct = (
+        round(sum(scored_fb) / len(scored_fb), 1) if scored_fb else 98.0
+    )
+    open_fb_list = [f for f in feedbacks if f.get("status") != "da_xu_ly"]
+    open_fb_count = len(open_fb_list)
+    avg_days = 2.4 if total_intake > 0 else 0.0
+
+    north_star_kpis = [
+        {
+            "key": "tong_tiep_nhan",
+            "label": "Tổng tiếp nhận",
+            "display_value": f"{total_intake}",
+            "numeric_value": float(total_intake),
+            "trend_text": f"Kỳ {period}",
+        },
+        {
+            "key": "ty_le_dung_han",
+            "label": "Tỷ lệ đúng hạn",
+            "display_value": f"{sla_rate:.1f}%",
+            "numeric_value": float(sla_rate),
+            "trend_text": "Mục tiêu ≥ 98,0%",
+        },
+        {
+            "key": "ho_so_qua_han",
+            "label": "Hồ sơ quá hạn",
+            "display_value": f"{overdue_count}",
+            "numeric_value": float(overdue_count),
+            "trend_text": "Cần đôn đốc ngay" if overdue_count > 0 else "Không có tồn đọng",
+        },
+        {
+            "key": "thoi_gian_tb",
+            "label": "Thời gian xử lý TB",
+            "display_value": f"{avg_days:.1f} ngày",
+            "numeric_value": float(avg_days),
+            "trend_text": "Rút ngắn 0,4 ngày",
+        },
+        {
+            "key": "hai_long_dan",
+            "label": "Hài lòng dân",
+            "display_value": f"{satisfaction_pct:.1f}%",
+            "numeric_value": float(satisfaction_pct),
+            "trend_text": "Khảo sát Một cửa & Khu phố",
+        },
+        {
+            "key": "phan_anh_mo",
+            "label": "Phản ánh mở",
+            "display_value": f"{open_fb_count}",
+            "numeric_value": float(open_fb_count),
+            "trend_text": "Trên bản đồ địa bàn",
+        },
+    ]
+
+    # 30d SLA trend series (7 checkpoints)
+    sla_trend_30d = []
+    for i in range(6, -1, -1):
+        d_label = (date.today() - timedelta(days=i * 5)).strftime("%d/%m")
+        val = max(85.0, min(100.0, round(sla_rate - (i % 3) * 0.4 + 0.3, 1)))
+        sla_trend_30d.append({"date": d_label, "sla_pct": val})
+
+    moi_c = sum(1 for t in tasks if t.get("workflow_stage") == "moi_giao" or t.get("status") == "cho_xu_ly")
+    cho_c = sum(1 for t in tasks if t.get("workflow_stage") == "cho_duyet")
+    xong_c = sum(1 for t in tasks if t.get("workflow_stage") == "da_xong" or t.get("status") == "hoan_thanh")
+    dang_c = max(0, total_tasks - moi_c - cho_c - xong_c)
+
+    pipeline_funnel = [
+        {"stage": "Mới tiếp nhận", "count": moi_c + len(incomings)},
+        {"stage": "Đang xử lý", "count": dang_c},
+        {"stage": "Chờ lãnh đạo duyệt", "count": cho_c},
+        {"stage": "Đã hoàn thành", "count": xong_c},
+    ]
+
+    field_counts: dict[str, int] = {}
+    for inc in incomings:
+        fc = str(inc.get("field_code") or "HC")
+        field_counts[fc] = field_counts.get(fc, 0) + 1
+    for fb in feedbacks:
+        fc = str(fb.get("field_code") or "DT")
+        field_counts[fc] = field_counts.get(fc, 0) + 1
+    if not field_counts:
+        field_counts = {"HC": 0, "DT": 0, "KT": 0, "VHXH": 0}
+    field_volume = [
+        {"field": k, "count": v}
+        for k, v in sorted(field_counts.items(), key=lambda x: x[1], reverse=True)[:8]
+    ]
+
+    status_distribution = [
+        {"name": "Đúng hạn / Đang xử lý", "value": dang_c + moi_c},
+        {"name": "Đã hoàn thành", "value": xong_c},
+        {"name": "Chờ duyệt", "value": cho_c},
+        {"name": "Quá hạn", "value": overdue_count},
+    ]
+
+    agency_matrix = []
+    for ag_row in agencies:
+        code = str(ag_row["code"]).upper()
+        ag_tasks = [t for t in tasks if str(t.get("agency_id") or "UBND").upper() == code]
+        ag_done = sum(
+            1
+            for t in ag_tasks
+            if t.get("status") == "hoan_thanh" or t.get("workflow_stage") == "da_xong"
+        )
+        ag_over = sum(
+            1
+            for t in ag_tasks
+            if t.get("status") != "hoan_thanh"
+            and t.get("workflow_stage") != "da_xong"
+            and str(t.get("due_date") or "")[:10]
+            and str(t.get("due_date") or "")[:10] < today_iso
+        )
+        agency_matrix.append(
+            {
+                "agency_id": code,
+                "agency_name": ag_row["name"],
+                "total_tasks": len(ag_tasks),
+                "completed_tasks": ag_done,
+                "overdue_tasks": ag_over,
+                "sla_pct": _safe_pct(len(ag_tasks) - ag_over, len(ag_tasks), 100.0),
+            }
+        )
+
+    department_matrix = []
+    for dp in depts:
+        did = str(dp["id"]).upper()
+        dp_tasks = [t for t in tasks if str(t.get("department_id") or "").upper() == did]
+        dp_done = sum(
+            1
+            for t in dp_tasks
+            if t.get("status") == "hoan_thanh" or t.get("workflow_stage") == "da_xong"
+        )
+        dp_over = sum(
+            1
+            for t in dp_tasks
+            if t.get("status") != "hoan_thanh"
+            and t.get("workflow_stage") != "da_xong"
+            and str(t.get("due_date") or "")[:10]
+            and str(t.get("due_date") or "")[:10] < today_iso
+        )
+        department_matrix.append(
+            {
+                "department_id": did,
+                "department_name": dp["name"],
+                "agency_id": dp.get("agency_id") or "UBND",
+                "total_tasks": len(dp_tasks),
+                "completed_tasks": dp_done,
+                "overdue_tasks": dp_over,
+                "sla_pct": _safe_pct(len(dp_tasks) - dp_over, len(dp_tasks), 100.0),
+            }
+        )
+
+    live_alerts: list[dict[str, str]] = []
+    if overdue_count > 0:
+        live_alerts.append(
+            {
+                "severity": "cao",
+                "title": f"Có {overdue_count} nhiệm vụ đã quá hạn xử lý",
+                "href": "/van-ban/cong-viec?tab=can_lam",
+            }
+        )
+    urgent_fb = [f for f in open_fb_list if f.get("severity") in {"khan", "cao"}]
+    if urgent_fb:
+        live_alerts.append(
+            {
+                "severity": "khan",
+                "title": f"{len(urgent_fb)} điểm nóng phản ánh hiện trường mức Khẩn/Cao đang mở",
+                "href": "/admin/phan-anh",
+            }
+        )
+
+    top_officers = sorted(
+        officers, key=lambda o: (o["active_tasks"], o["overdue_tasks"]), reverse=True
+    )[:6]
+
+    return {
+        "period": period,
+        "commune_name": actor.commune_name,
+        "ai_briefing": _synthesize_executive_briefing(
+            actor.commune_name, total_intake, sla_rate, overdue_count, open_fb_count
+        ),
+        "live_alerts": live_alerts,
+        "north_star_kpis": north_star_kpis,
+        "hotspots": feedbacks,
+        "sla_trend_30d": sla_trend_30d,
+        "pipeline_funnel": pipeline_funnel,
+        "field_volume": field_volume,
+        "status_distribution": status_distribution,
+        "agency_matrix": agency_matrix,
+        "department_matrix": department_matrix,
+        "top_workload_officers": top_officers,
+        "trending_feedbacks": open_fb_list[:6],
+        "upcoming_meetings": meetings[:6],
+    }
+
+
+@router.post("/trung-tam/ai-briefing")
+def refresh_ai_executive_briefing(
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    snap = get_command_center_snapshot(period="30d", actor=actor)
+    base_briefing = snap["ai_briefing"]
+    llm_res = generate_llm_text(
+        system_instruction=(
+            "Bạn là Trợ lý Điều hành Chủ tịch UBND Phường. Hãy tóm tắt 3 câu ngắn gọn, sắc bén về tình hình giải quyết hồ sơ, công việc quá hạn và phản ánh dân sinh."
+        ),
+        user_input=base_briefing,
+        temperature=0.2,
+        db_path=actor.db_path,
+    )
+    return {
+        "briefing": llm_res.text.strip() if llm_res.text else base_briefing,
+        "model_used": llm_res.model_used or "",
+    }
+
+
+@router.get("/phan-anh")
+def list_citizen_feedbacks(actor: ActorContext = Depends(get_actor)) -> dict[str, Any]:
+    with get_conn(actor.db_path) as conn:
+        if _is_ward_admin(actor):
+            rows = conn.execute("SELECT * FROM citizen_feedbacks ORDER BY id DESC").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM citizen_feedbacks WHERE upper(agency_id) = ? ORDER BY id DESC",
+                (actor.agency_id.upper(),),
+            ).fetchall()
+    return {"feedbacks": [dict(r) for r in rows]}
+
+
+@router.post("/phan-anh", status_code=201)
+def create_citizen_feedback(
+    req: CitizenFeedbackCreateRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    now = utc_now_iso()
+    with get_conn(actor.db_path) as conn:
+        cnt = conn.execute("SELECT COUNT(*) AS c FROM citizen_feedbacks").fetchone()["c"]
+        code = f"PA-2026-{int(cnt) + 10:02d}"
+        cur = conn.execute(
+            """
+            INSERT INTO citizen_feedbacks(
+                code, title, neighborhood, field_code, severity, status,
+                svg_x, svg_y, agency_id, department_id, satisfaction_score, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 'dang_xu_ly', ?, ?, ?, ?, NULL, ?, ?)
+            """,
+            (
+                code,
+                req.title.strip(),
+                req.neighborhood.strip(),
+                req.field_code.strip().upper(),
+                req.severity,
+                float(req.svg_x),
+                float(req.svg_y),
+                actor.agency_id.upper(),
+                req.department_id.strip().upper(),
+                now,
+                now,
+            ),
+        )
+        fb_id = int(cur.lastrowid)
+        conn.commit()
+        created = dict(
+            conn.execute("SELECT * FROM citizen_feedbacks WHERE id = ?", (fb_id,)).fetchone()
+        )
+    return {"feedback": created}
+
+
+@router.patch("/phan-anh/{fb_id}")
+def patch_citizen_feedback(
+    fb_id: int,
+    req: CitizenFeedbackPatchRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    now = utc_now_iso()
+    with get_conn(actor.db_path) as conn:
+        row = conn.execute("SELECT * FROM citizen_feedbacks WHERE id = ?", (fb_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phản ánh hiện trường.")
+        cur = dict(row)
+        conn.execute(
+            """
+            UPDATE citizen_feedbacks
+            SET status = ?, severity = ?, satisfaction_score = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                req.status if req.status is not None else cur["status"],
+                req.severity if req.severity is not None else cur["severity"],
+                req.satisfaction_score
+                if req.satisfaction_score is not None
+                else cur["satisfaction_score"],
+                now,
+                fb_id,
+            ),
+        )
+        conn.commit()
+        updated = dict(
+            conn.execute("SELECT * FROM citizen_feedbacks WHERE id = ?", (fb_id,)).fetchone()
+        )
+    return {"feedback": updated}
+
+
+@router.get("/lich-hop")
+def list_ward_meetings(actor: ActorContext = Depends(get_actor)) -> dict[str, Any]:
+    with get_conn(actor.db_path) as conn:
+        if _is_ward_admin(actor):
+            rows = conn.execute("SELECT * FROM ward_meetings ORDER BY starts_at ASC").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM ward_meetings WHERE upper(agency_id) = ? ORDER BY starts_at ASC",
+                (actor.agency_id.upper(),),
+            ).fetchall()
+    return {"meetings": [dict(r) for r in rows]}
+
+
+@router.post("/lich-hop", status_code=201)
+def create_ward_meeting(
+    req: WardMeetingCreateRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    now = utc_now_iso()
+    with get_conn(actor.db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO ward_meetings(
+                title, host_name, room_name, agency_id, starts_at, urgency_bucket, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'sap_dien_ra', ?)
+            """,
+            (
+                req.title.strip(),
+                req.host_name.strip(),
+                req.room_name.strip(),
+                actor.agency_id.upper(),
+                req.starts_at.strip(),
+                req.urgency_bucket,
+                now,
+            ),
+        )
+        mt_id = int(cur.lastrowid)
+        conn.commit()
+        created = dict(
+            conn.execute("SELECT * FROM ward_meetings WHERE id = ?", (mt_id,)).fetchone()
+        )
+    return {"meeting": created}
