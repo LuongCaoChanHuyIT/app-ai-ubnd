@@ -1045,3 +1045,177 @@ def process_session_files(
     else:
         base_res["model_used"] = None
     return base_res
+
+
+def synthesize_hybrid_conversation_turn(
+    *,
+    message: str,
+    mode: str,
+    department_id: str,
+    agency_id: str,
+    actor_email: str,
+    prior_messages: list[dict[str, Any]],
+    attached_files: list[dict[str, Any]],
+    air_gapped: bool = False,
+    db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    from backend.services.tool_trace import run_file_inspection_trace
+
+    effective_mode = mode if mode in {"soan_thao", "nghiep_vu", "tham_dinh"} else "nghiep_vu"
+    dept = get_department_info(department_id, db_path)
+    commune_name = get_commune_name(db_path)
+    allow_private = can_access_private_docs(actor_email, department_id, db_path)
+
+    matched_docs = search_official_docs_smart(
+        message,
+        department_id,
+        include_private=allow_private,
+        fallback_on_empty=False,
+        db_path=db_path,
+        agency_id=agency_id,
+    )[:4]
+
+    if not matched_docs and prior_messages:
+        prior_user_text = " ".join(
+            str(m.get("content", ""))
+            for m in prior_messages[-6:]
+            if m.get("role") == "user"
+        )[-500:]
+        if prior_user_text.strip():
+            matched_docs = search_official_docs_smart(
+                f"{prior_user_text} {message}",
+                department_id,
+                include_private=allow_private,
+                fallback_on_empty=False,
+                db_path=db_path,
+                agency_id=agency_id,
+            )[:4]
+
+    tool_steps, verified_report = run_file_inspection_trace(
+        message, attached_files, matched_docs
+    )
+
+    has_secret_file = any(
+        str(f.get("security_level", "thuong")).lower() in {"mat", "toi_mat"}
+        for f in attached_files
+    )
+    force_airgap = bool(air_gapped or has_secret_file)
+
+    citations = [
+        {
+            "id": d["id"],
+            "doc_number": d["doc_number"],
+            "title": d["title"],
+            "tier": d["tier"],
+            "source_url": d.get("source_url", ""),
+            "has_attachment": bool(d.get("has_attachment", False)),
+        }
+        for d in matched_docs
+    ]
+
+    files_snippet = "\n\n".join(
+        f"- Tệp `{f['filename']}` (`[doc:{f['file_code']}]`):\n{str(f.get('extracted_text', ''))[:10000]}"
+        for f in attached_files
+    )
+    docs_snippet = "\n\n".join(
+        f"- Văn bản `{d['doc_number']}` ({d['title']}):\n{str(d.get('content', ''))[:5000]}"
+        for d in matched_docs
+    )
+    auth_notes = "\n".join(_build_authority_guidance(message, matched_docs, dept))
+
+    model_used = ""
+    reply_content = ""
+
+    if not force_airgap and (matched_docs or attached_files or effective_mode != "nghiep_vu"):
+        history_steps = [
+            {
+                "type": "model_output" if m.get("role") == "assistant" else "user_input",
+                "content": [{"type": "text", "text": str(m.get("content", ""))[:3500]}],
+            }
+            for m in prior_messages[-8:]
+            if m.get("content")
+        ]
+        llm_res = generate_llm_text(
+            system_instruction=(
+                f"Bạn là Trợ lý AI công vụ chuyên sâu phục vụ {dept['name']} thuộc {commune_name}. "
+                f"Chỉ dẫn phòng: {dept['instruction']}. "
+                "Trình bày câu trả lời bằng tiếng Việt hành chính chuẩn mực, đi thẳng vào kết luận định lượng ở câu mở đầu, "
+                "kẻ bảng Markdown đầy đủ khi có danh mục/đối chiếu, và luôn gắn mã trích dẫn `[doc:tệp#ID]` khi dẫn số liệu từ tệp đính kèm."
+            ),
+            user_input=(
+                f"Câu hỏi của cán bộ: {message}\n\n"
+                f"Kết quả kiểm tra dữ liệu bằng Python (BẮT BUỘC giữ nguyên con số xác thực này):\n{verified_report or '(Không có tệp bảng biểu)'}\n\n"
+                f"Định hướng thẩm quyền:\n{auth_notes}\n\n"
+                f"Nội dung tệp đính kèm:\n{files_snippet or '(Không có tệp)'}\n\n"
+                f"Văn bản pháp quy nội bộ:\n{docs_snippet or '(Không có văn bản khớp)'}"
+            ),
+            history_steps=history_steps,
+            temperature=0.15,
+            db_path=db_path,
+        )
+        if llm_res.text:
+            reply_content = llm_res.text
+            if attached_files and "[doc:tệp#" not in reply_content:
+                refs = " ".join(f"`[doc:{f['file_code']}]`" for f in attached_files[:4])
+                reply_content = f"{reply_content}\n\nNguồn tệp đối chiếu: {refs}"
+            reply_content = _ensure_legal_note(reply_content)
+            model_used = llm_res.model_used or ""
+
+    if not reply_content:
+        if force_airgap:
+            model_used = "local-airgapped"
+        if attached_files and verified_report:
+            basis_block = (
+                "\n\n### Căn cứ pháp quy đối chiếu\n"
+                + "\n".join(
+                    f"- **{d['doc_number']}** — *{d['title']}*: {_clip(d['content'], 260)}"
+                    for d in matched_docs
+                )
+                if matched_docs
+                else ""
+            )
+            reply_content = (
+                f"{verified_report}"
+                f"{basis_block}\n\n"
+                f"*{LEGAL_RESPONSIBILITY_NOTE}*"
+            )
+        elif matched_docs:
+            doc_lines = "\n".join(
+                f"- **{d['doc_number']}** — *{d['title']}* ({d['issuer']}): {_clip(d['content'], 420)}"
+                for d in matched_docs
+            )
+            reply_content = (
+                f"## Kết quả tra cứu & tham mưu nghiệp vụ · {dept['name']}\n\n"
+                f"{doc_lines}\n\n"
+                f"*{LEGAL_RESPONSIBILITY_NOTE}*"
+            )
+        elif effective_mode == "soan_thao":
+            inferred_type, inferred_subj = _infer_draft_type_and_subject(message)
+            draft_bundle = build_nd30_draft(
+                department=dept,
+                doc_type=inferred_type,
+                title=inferred_subj,
+                key_points="",
+                actor_email=actor_email,
+                authority_mode="auto",
+                db_path=db_path,
+            )
+            reply_content = (
+                f"## Dự thảo {inferred_type} chuẩn Nghị định 30/2020/NĐ-CP\n\n"
+                f"```text\n{draft_bundle['draft_text']}\n```\n\n"
+                f"*{LEGAL_RESPONSIBILITY_NOTE}*"
+            )
+        else:
+            reply_content = (
+                f"## Thông báo tra cứu nghiệp vụ · {dept['name']}\n\n"
+                f"Hiện chưa tìm thấy văn bản pháp quy khớp trực tiếp với nội dung truy vấn trong kho dữ liệu của {commune_name}, và chưa có tệp đính kèm trong hội thoại để đối chiếu.\n\n"
+                f"*{LEGAL_RESPONSIBILITY_NOTE}*"
+            )
+
+    return {
+        "content": reply_content,
+        "mode": effective_mode,
+        "model_used": model_used,
+        "citations": citations,
+        "tool_steps": tool_steps,
+    }

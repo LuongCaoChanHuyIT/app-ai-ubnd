@@ -390,3 +390,26 @@ class BotIntegrationPatch(TrimmedModel):
     zalo_oa_name: str = Field(default="UBND Phường Số", max_length=160)
     webhook_enabled: bool = False
 
+
+class ConversationCreateRequest(TrimmedModel):
+    title: str = Field(default="Cuộc trò chuyện mới", max_length=240)
+    mode: str = Field(default="nghiep_vu", max_length=32)
+    is_sensitive: bool = False
+
+
+class ConversationRenameRequest(TrimmedModel):
+    title: str = Field(..., min_length=1, max_length=240)
+
+
+class ConversationMessageSendRequest(TrimmedModel):
+    message: str = Field(default="", max_length=12000)
+    mode: str | None = Field(default=None, max_length=32)
+    air_gapped: bool = False
+    edit_message_id: int | None = None
+    regenerate_last: bool = False
+
+
+class MessageFeedbackRequest(TrimmedModel):
+    rating: Literal["helpful", "unhelpful"]
+    comment: str = Field(default="", max_length=2000)
+

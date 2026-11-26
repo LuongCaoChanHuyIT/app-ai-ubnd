@@ -585,17 +585,23 @@ def search_official_docs_smart(
     fallback_on_empty: bool = False,
     min_score: int = 8,
     db_path: Path | str | None = None,
+    agency_id: str | None = None,
+    include_expired: bool = False,
 ) -> list[dict[str, Any]]:
     dept_clean = (department_id or "VP").strip().upper()
+    ag_clean = (agency_id or "").strip().upper()
     with get_conn(db_path) as conn:
         if include_private:
             sql = """
                 SELECT id, doc_number, title, doc_type, tier, department_id,
                        issuer, issued_date, status, summary, content,
                        source_url, attachment_filename, attachment_mime,
-                       attachment_size, created_at
+                       attachment_size, agency_id, folder_id, security_level,
+                       effective_date, expiry_date, superseded_by, validity_status,
+                       created_at
                 FROM official_documents
                 WHERE (tier != 'kho_rieng' OR department_id IN (?, 'ALL'))
+                  AND security_level = 'thuong'
             """
             params: list[Any] = [dept_clean]
         else:
@@ -603,12 +609,20 @@ def search_official_docs_smart(
                 SELECT id, doc_number, title, doc_type, tier, department_id,
                        issuer, issued_date, status, summary, content,
                        source_url, attachment_filename, attachment_mime,
-                       attachment_size, created_at
+                       attachment_size, agency_id, folder_id, security_level,
+                       effective_date, expiry_date, superseded_by, validity_status,
+                       created_at
                 FROM official_documents
                 WHERE tier != 'kho_rieng'
+                  AND security_level = 'thuong'
             """
             params = []
 
+        if ag_clean:
+            sql += " AND (tier != 'kho_rieng' OR upper(agency_id) = ?)"
+            params.append(ag_clean)
+        if not include_expired:
+            sql += " AND validity_status != 'het_hieu_luc'"
         if tier and tier in {"trung_uong", "dia_phuong", "kho_rieng"}:
             sql += " AND tier = ?"
             params.append(tier)
