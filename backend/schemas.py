@@ -267,3 +267,126 @@ class CloneTenantRequest(TrimmedModel):
     def check_admin_email(cls, v: str) -> str:
         return _validate_email_format(v)
 
+
+CanonicalRbacRoleLiteral = Literal[
+    "super_admin",
+    "ward_admin",
+    "agency_leader",
+    "dept_head",
+    "clerk",
+    "specialist",
+]
+
+
+class WardProfileUpdate(TrimmedModel):
+    code: str | None = Field(default=None, min_length=2, max_length=80)
+    name: str | None = Field(default=None, min_length=3, max_length=200)
+    unit_type: Literal["Phường", "Xã", "Đặc khu"] | None = None
+    province_name: str | None = Field(default=None, max_length=160)
+    address: str | None = Field(default=None, max_length=300)
+    status: Literal["hoat_dong", "ngung"] | None = None
+
+
+class AgencyCreate(TrimmedModel):
+    code: str = Field(..., min_length=2, max_length=32)
+    short_name: str = Field(..., min_length=2, max_length=32)
+    name: str = Field(..., min_length=3, max_length=200)
+    is_default: bool = False
+
+
+class AgencyUpdate(TrimmedModel):
+    short_name: str | None = Field(default=None, max_length=32)
+    name: str | None = Field(default=None, max_length=200)
+    status: Literal["hoat_dong", "ngung"] | None = None
+
+
+class DepartmentOrgCreate(TrimmedModel):
+    id: str = Field(..., min_length=2, max_length=32)
+    code: str = Field(..., min_length=2, max_length=32)
+    name: str = Field(..., min_length=3, max_length=200)
+    short_code: str = Field(default="", max_length=32)
+    agency_id: str = Field(default="UBND", max_length=32)
+    scope_summary: str = Field(default="", max_length=1000)
+    instruction: str = Field(default="", max_length=8000)
+    leader_email: str = Field(default="", max_length=200)
+    field_codes: list[str] = Field(default_factory=list)
+
+
+class DepartmentOrgPatch(TrimmedModel):
+    name: str | None = Field(default=None, max_length=200)
+    short_code: str | None = Field(default=None, max_length=32)
+    agency_id: str | None = Field(default=None, max_length=32)
+    scope_summary: str | None = Field(default=None, max_length=1000)
+    instruction: str | None = Field(default=None, max_length=8000)
+    leader_email: str | None = Field(default=None, max_length=200)
+    field_codes: list[str] | None = None
+    active: bool | None = None
+
+
+class AdminFieldCreate(TrimmedModel):
+    code: str = Field(..., min_length=2, max_length=24)
+    name: str = Field(..., min_length=2, max_length=160)
+    department_id: str = Field(default="VP", max_length=32)
+    description: str = Field(default="", max_length=600)
+
+
+class AdminFieldUpdate(TrimmedModel):
+    name: str | None = Field(default=None, max_length=160)
+    department_id: str | None = Field(default=None, max_length=32)
+    description: str | None = Field(default=None, max_length=600)
+    status: Literal["dang_dung", "ngung"] | None = None
+
+
+class OfficerOrgCreate(TrimmedModel):
+    email: str = Field(..., min_length=5, max_length=200)
+    full_name: str = Field(..., min_length=2, max_length=200)
+    position: str = Field(default="Chuyên viên", max_length=200)
+    rbac_role: CanonicalRbacRoleLiteral = "specialist"
+    agency_id: str = Field(default="UBND", max_length=32)
+    department_id: str = Field(default="VP", max_length=32)
+    staff_code: str = Field(default="", max_length=40)
+    phone: str = Field(default="", max_length=32)
+    password: str = Field(default="", max_length=200)
+    private_repo_access: bool = True
+
+    @field_validator("email")
+    @classmethod
+    def check_officer_email(cls, v: str) -> str:
+        return _validate_email_format(v)
+
+
+class OfficerOrgPatch(TrimmedModel):
+    full_name: str | None = Field(default=None, max_length=200)
+    position: str | None = Field(default=None, max_length=200)
+    rbac_role: CanonicalRbacRoleLiteral | None = None
+    agency_id: str | None = Field(default=None, max_length=32)
+    department_id: str | None = Field(default=None, max_length=32)
+    staff_code: str | None = Field(default=None, max_length=40)
+    phone: str | None = Field(default=None, max_length=32)
+    active: bool | None = None
+    new_password: str | None = Field(default=None, max_length=200)
+
+
+class ProfileUpdateRequest(TrimmedModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=200)
+    phone: str | None = Field(default=None, max_length=32)
+    position: str | None = Field(default=None, max_length=200)
+    home_launcher_mode: bool | None = None
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=200)
+    new_password: str = Field(..., min_length=6, max_length=200)
+
+
+class SecuritySettingsPatch(TrimmedModel):
+    two_fa_enabled: bool | None = None
+    telegram_linked: bool | None = None
+    telegram_handle: str | None = Field(default=None, max_length=100)
+
+
+class BotIntegrationPatch(TrimmedModel):
+    telegram_bot_name: str = Field(default="NEXGOV_BOT", max_length=120)
+    zalo_oa_name: str = Field(default="UBND Phường Số", max_length=160)
+    webhook_enabled: bool = False
+

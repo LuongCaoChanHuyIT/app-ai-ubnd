@@ -10,6 +10,7 @@ from backend.db import init_db
 from backend.routers.auth_router import router as auth_router
 from backend.routers.docs_and_files import router as docs_and_files_router
 from backend.routers.ops_and_admin import router as ops_and_admin_router
+from backend.routers.org_and_profile import router as org_and_profile_router
 from backend.routers.workspace import router as workspace_router
 
 DEFAULT_DEV_ORIGINS = [
@@ -65,7 +66,7 @@ def create_app() -> FastAPI:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        if request.url.path.startswith(("/api/auth", "/api/m07")):
+        if request.url.path.startswith(("/api/auth", "/api/m07", "/api/org", "/api/me")):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
@@ -73,6 +74,7 @@ def create_app() -> FastAPI:
     application.include_router(workspace_router)
     application.include_router(docs_and_files_router)
     application.include_router(ops_and_admin_router)
+    application.include_router(org_and_profile_router)
 
     @application.get("/api/health")
     def health_check() -> dict[str, str]:

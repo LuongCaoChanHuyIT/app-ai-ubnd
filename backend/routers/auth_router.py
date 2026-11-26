@@ -112,6 +112,20 @@ def login_user(
             detail="Email hoặc mật khẩu không chính xác.",
         )
 
+    from backend.db import utc_now_iso
+
+    now_iso = utc_now_iso()
+    with get_conn(db_path) as conn:
+        conn.execute(
+            "UPDATE users_rbac SET last_login_at = ? WHERE id = ?",
+            (now_iso, row["id"]),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM users_rbac WHERE id = ?",
+            (row["id"],),
+        ).fetchone()
+
     token = create_auth_token(
         row["email"],
         ttl_seconds=COOKIE_MAX_AGE,
@@ -215,13 +229,7 @@ def get_current_user_profile(
 ) -> dict[str, Any]:
     with get_conn(actor.db_path) as conn:
         row = conn.execute(
-            """
-            SELECT id, email, full_name, position, role, department_id,
-                   private_repo_access, can_manage_docs, can_approve_doc_requests,
-                   can_manage_tasks, active, created_at
-            FROM users_rbac
-            WHERE lower(email) = ?
-            """,
+            "SELECT * FROM users_rbac WHERE lower(email) = ?",
             (actor.email.lower(),),
         ).fetchone()
     if not row or not row["active"]:
