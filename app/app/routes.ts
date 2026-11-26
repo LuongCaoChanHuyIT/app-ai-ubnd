@@ -4,6 +4,8 @@ export default [
   layout("routes/workspace-layout.tsx", [
     index("routes/launcher-home.tsx"),
     route("ai/hoi-dap", "routes/ai-hoi-dap.tsx"),
+    route("ai/so-tay", "routes/ai-so-tay-list.tsx"),
+    route("ai/so-tay/:notebookId", "routes/ai-so-tay-detail.tsx"),
     route("van-ban/soan-thao", "routes/m03-drafting.tsx"),
     route("admin/ai/kho-du-lieu-noi-bo", "routes/m04-official-docs.tsx"),
     route("van-ban/cong-viec", "routes/m06-tasks.tsx"),

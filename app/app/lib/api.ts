@@ -827,3 +827,89 @@ export async function fetchBackendHello(options?: {
     };
   }
 }
+
+export interface AiNotebookSummary {
+  id: number;
+  title: string;
+  description: string;
+  owner_email: string;
+  agency_id: string;
+  department_id: string;
+  is_shared: boolean;
+  source_count: number;
+  table_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AiNotebookMessage {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  citations?: { source_id: number; source_code: string; filename: string }[];
+  model_used?: string;
+  created_at?: string;
+}
+
+export interface KbFolderItem {
+  id: number;
+  parent_id: number | null;
+  name: string;
+  agency_id: string;
+  department_id: string;
+  created_at: string;
+}
+
+export interface ExtractedTableItem {
+  id: number;
+  document_id: number;
+  agency_id: string;
+  department_id: string;
+  source_title: string;
+  sheet_name: string;
+  headers: string[];
+  rows: string[][];
+  has_cumulative_warning: boolean;
+  warning_detail: string;
+  created_at: string;
+}
+
+export async function apiMultipartRequest<T>(
+  path: string,
+  form: FormData,
+  options?: { method?: string; baseUrl?: string },
+): Promise<T> {
+  const resolvedBase = (options?.baseUrl ?? resolveClientApiBase())
+    .trim()
+    .replace(/\/+$/, "");
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "X-Actor-Email":
+      typeof window !== "undefined" ? getActiveActorEmail() : "tsh.co@tshorg.vn",
+    "X-Tenant-Slug":
+      typeof window !== "undefined" ? getActiveTenantSlug() : "default",
+  };
+  if (typeof window !== "undefined") {
+    const tok = getActiveAuthToken();
+    if (tok) headers.Authorization = `Bearer ${tok}`;
+  }
+  const response = await fetch(`${resolvedBase}${path}`, {
+    method: options?.method ?? "POST",
+    headers,
+    body: form,
+  });
+  if (!response.ok) {
+    let rawDetail: unknown;
+    try {
+      const errJson = (await response.json()) as { detail?: unknown };
+      rawDetail = errJson?.detail;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(
+      response.status,
+      formatHttpErrorMessage(response.status, rawDetail),
+    );
+  }
+  return parseJsonOrThrow502<T>(response);
+}

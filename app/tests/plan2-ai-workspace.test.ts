@@ -69,3 +69,31 @@ test("Plan 2 Task 3: /ai/hoi-dap dual-pane workspace, FileTocModal, and ToolTrac
   assert.match(tocSrc, /HỒ SƠ/);
   assert.match(tocSrc, /MỤC LỤC/);
 });
+
+test("Plan 2 Task 4: /ai/so-tay and /ai/so-tay/:notebookId render 50-source quota, Chia sẻ control, 4 study starter cards, and strict grounded copy", () => {
+  const listSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/ai-so-tay-list.tsx"),
+    "utf-8",
+  );
+  assert.match(listSrc, /Mỗi sổ tay là một kho tài liệu riêng/);
+  assert.match(listSrc, /Tạo sổ tay mới/);
+
+  const detailSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/ai-so-tay-detail.tsx"),
+    "utf-8",
+  );
+  assert.match(detailSrc, /\/50/);
+  assert.match(detailSrc, /Chia sẻ/);
+  assert.match(detailSrc, /Tóm tắt tài liệu/);
+  assert.match(detailSrc, /Câu hỏi thường gặp/);
+  assert.match(detailSrc, /Dòng thời gian/);
+  assert.match(detailSrc, /Việc cần làm/);
+  assert.match(detailSrc, /Mỗi sổ tay là một kho tài liệu riêng/);
+
+  const routesSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/routes.ts"),
+    "utf-8",
+  );
+  assert.match(routesSrc, /ai\/so-tay/);
+  assert.match(routesSrc, /ai\/so-tay\/:notebookId/);
+});
