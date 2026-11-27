@@ -21,6 +21,7 @@ from backend.services.doc_parser import (
     FileTooLargeError,
     UnsupportedFileError,
     parse_document_full,
+    read_upload_bounded,
 )
 from backend.services.legal_kb import fold_vietnamese
 from backend.services.tool_trace import compute_actor_task_buckets
@@ -206,9 +207,10 @@ def _can_actor_see_dispatch_in_list(actor: ActorContext, row: dict[str, Any], is
     assigned_raw = str(row.get("assigned_to") or "")
     creator = str(row.get("created_by") or "")
     assigned_emails = set(_extract_assigned_tokens(assigned_raw, creator if is_outgoing else ""))
-    is_assigned = (
-        actor.email.lower() in assigned_emails
-        or (actor.full_name and actor.full_name.lower() in assigned_raw.lower())
+    is_assigned = actor.email.lower() in assigned_emails or (
+        not assigned_emails
+        and bool(actor.full_name)
+        and actor.full_name.strip().lower() == assigned_raw.strip().lower()
     )
 
     if row_agency != actor_agency and not is_assigned:
@@ -227,8 +229,8 @@ def _can_actor_see_dispatch_in_list(actor: ActorContext, row: dict[str, Any], is
     row_dept = str(row.get("department_id") or "ALL").upper()
     if row_dept in {"ALL", "", actor.department_id.upper()} or is_assigned:
         return True
-    # Outgoing general dispatches in same agency are visible when non-secret
-    if is_outgoing:
+    # Outgoing issued dispatches in same agency are visible when non-secret; drafts stay dept-scoped
+    if is_outgoing and str(row.get("status") or "") != "du_thao":
         return True
     return False
 
@@ -248,9 +250,9 @@ async def extract_incoming_dispatch(
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
     _require_intake_actor(actor)
-    raw = await main_file.read()
     fname = main_file.filename or "van_ban_den.txt"
     try:
+        raw = await read_upload_bounded(main_file)
         parsed = parse_document_full(fname, raw)
     except UnsupportedFileError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -422,6 +424,7 @@ def assign_incoming_dispatch(
             resource_agency_id=str(doc["agency_id"]),
             security_level=str(doc["security_level"]),
             assigned_emails=_extract_assigned_tokens(str(doc.get("assigned_to") or "")),
+            assigned_department_id=str(doc.get("department_id") or "ALL"),
         )
         u_row = conn.execute(
             "SELECT full_name, department_id FROM users_rbac WHERE lower(email) = ?",
@@ -535,6 +538,18 @@ def create_outgoing_dispatch(
     req: OutgoingDocCreateRequest,
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
+    if req.status != "du_thao" or req.issue_number.strip():
+        _require_intake_actor(actor)
+    target_dept = req.department_id.strip().upper() or actor.department_id
+    if (
+        actor.role != "owner"
+        and actor.rbac_role not in {"super_admin", "ward_admin", "agency_leader", "clerk"}
+        and target_dept != actor.department_id.upper()
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Không được tạo văn bản đi thuộc phòng ban khác.",
+        )
     now = utc_now_iso()
     with get_conn(actor.db_path) as conn:
         cur = conn.execute(
@@ -555,7 +570,7 @@ def create_outgoing_dispatch(
                 req.status,
                 req.content,
                 actor.agency_id.upper(),
-                req.department_id.strip().upper() or actor.department_id,
+                target_dept,
                 actor.email.lower(),
                 now,
                 now,
@@ -583,6 +598,11 @@ def get_outgoing_dispatch_detail(
             resource_agency_id=str(doc["agency_id"]),
             security_level=str(doc["security_level"]),
             assigned_emails=_extract_assigned_tokens("", str(doc.get("created_by") or "")),
+            assigned_department_id=(
+                str(doc.get("department_id") or "ALL")
+                if str(doc.get("status") or "") == "du_thao"
+                else None
+            ),
         )
     return {"document": doc}
 
@@ -599,12 +619,24 @@ def patch_outgoing_dispatch(
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy văn bản đi.")
         doc = dict(row)
+        creator_email = str(doc.get("created_by") or "").strip().lower()
         assert_agency_and_security_access(
             actor,
             resource_agency_id=str(doc["agency_id"]),
             security_level=str(doc["security_level"]),
-            assigned_emails=_extract_assigned_tokens("", str(doc.get("created_by") or "")),
+            assigned_emails=_extract_assigned_tokens("", creator_email),
+            assigned_department_id=str(doc.get("department_id") or "ALL"),
         )
+        is_creator = bool(creator_email) and creator_email == actor.email.lower()
+        if actor.role != "owner" and actor.rbac_role not in INTAKE_ALLOWED_ROLES and not is_creator:
+            raise HTTPException(
+                status_code=403,
+                detail="Chỉ người soạn thảo, Văn thư hoặc Lãnh đạo mới được chỉnh sửa văn bản đi này.",
+            )
+        if (req.issue_number is not None and req.issue_number.strip()) or (
+            req.status is not None and req.status != "du_thao"
+        ):
+            _require_intake_actor(actor)
         conn.execute(
             """
             UPDATE outgoing_documents
@@ -749,6 +781,22 @@ def create_task_v2(
     req: TaskV2CreateRequest,
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
+    is_mgr = actor.role == "owner" or actor.rbac_role in INTAKE_ALLOWED_ROLES
+    if not is_mgr and not actor.can_manage_tasks:
+        raise HTTPException(
+            status_code=403,
+            detail="Tài khoản chưa được phân quyền giao nhiệm vụ công tác.",
+        )
+    target_dept = req.department_id.strip().upper() or actor.department_id
+    if (
+        actor.role != "owner"
+        and actor.rbac_role not in {"super_admin", "ward_admin", "agency_leader", "clerk"}
+        and target_dept != actor.department_id.upper()
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Không được giao việc sang phòng ban khác ngoài phạm vi phụ trách.",
+        )
     now = utc_now_iso()
     with get_conn(actor.db_path) as conn:
         cur = conn.execute(
@@ -762,7 +810,7 @@ def create_task_v2(
             (
                 req.title.strip(),
                 req.description.strip() or req.title.strip(),
-                req.department_id.strip().upper() or actor.department_id,
+                target_dept,
                 req.assignee.strip(),
                 req.due_date.strip(),
                 req.priority,
@@ -836,8 +884,28 @@ def patch_task_v2(
             if next_prog < 80 and req.progress is None:
                 next_prog = 90
         elif req.workflow_stage == "da_xong":
+            if actor.role != "owner" and actor.rbac_role not in {
+                "super_admin",
+                "ward_admin",
+                "agency_leader",
+                "dept_head",
+            }:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Chỉ Lãnh đạo cơ quan, Trưởng phòng hoặc Quản trị viên mới được phê duyệt hoàn thành nhiệm vụ.",
+                )
             next_status = "hoan_thanh"
             next_prog = 100
+        elif req.status == "hoan_thanh" and actor.role != "owner" and actor.rbac_role not in {
+            "super_admin",
+            "ward_admin",
+            "agency_leader",
+            "dept_head",
+        }:
+            raise HTTPException(
+                status_code=403,
+                detail="Chỉ Lãnh đạo cơ quan, Trưởng phòng hoặc Quản trị viên mới được phê duyệt hoàn thành nhiệm vụ.",
+            )
 
         conn.execute(
             """
@@ -863,18 +931,50 @@ def patch_task_v2(
             ),
         )
         if req.workflow_stage == "cho_duyet":
-            conn.execute(
-                """
-                INSERT INTO notifications(recipient_email, agency_id, title, body, link_href, category, is_read, created_at)
-                VALUES ('tsh.co@tshorg.vn', ?, ?, ?, '/van-ban/cong-viec?tab=cho_duyet', 'phe_duyet', 0, ?)
-                """,
-                (
-                    str(t.get("agency_id") or "UBND").upper(),
-                    f"Trình duyệt kết quả nhiệm vụ #{task_id}",
-                    t["title"],
-                    now,
-                ),
-            )
+            task_agency = str(t.get("agency_id") or "UBND").upper()
+            task_dept = str(t.get("department_id") or "").upper()
+            approvers = [
+                str(r["email"]).lower()
+                for r in conn.execute(
+                    """
+                    SELECT email FROM users_rbac
+                    WHERE active = 1
+                      AND (
+                        (upper(agency_id) = ? AND rbac_role = 'agency_leader')
+                        OR (upper(agency_id) = ? AND upper(department_id) = ? AND rbac_role = 'dept_head')
+                      )
+                    ORDER BY id ASC
+                    """,
+                    (task_agency, task_agency, task_dept),
+                ).fetchall()
+            ]
+            if not approvers:
+                approvers = [
+                    str(r["email"]).lower()
+                    for r in conn.execute(
+                        """
+                        SELECT email FROM users_rbac
+                        WHERE active = 1 AND (role = 'owner' OR rbac_role IN ('super_admin', 'ward_admin'))
+                        ORDER BY id ASC LIMIT 2
+                        """
+                    ).fetchall()
+                ]
+            for rcpt in dict.fromkeys(approvers):
+                if rcpt == actor.email.lower() and len(approvers) > 1:
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO notifications(recipient_email, agency_id, title, body, link_href, category, is_read, created_at)
+                    VALUES (?, ?, ?, ?, '/van-ban/cong-viec?tab=cho_duyet', 'phe_duyet', 0, ?)
+                    """,
+                    (
+                        rcpt,
+                        task_agency,
+                        f"Trình duyệt kết quả nhiệm vụ #{task_id}",
+                        t["title"],
+                        now,
+                    ),
+                )
         conn.commit()
         updated = _serialize_task_v2(
             dict(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone())

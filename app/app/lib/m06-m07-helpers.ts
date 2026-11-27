@@ -40,6 +40,24 @@ export function isDepartmentLockedForRole(role: "owner" | "officer"): boolean {
   return role === "officer";
 }
 
+export function isDepartmentLockedForUser(
+  user:
+    | { role: "owner" | "officer"; rbac_role?: string | null }
+    | null
+    | undefined,
+): boolean {
+  if (!user) return true;
+  if (user.role === "owner") return false;
+  if (
+    user.rbac_role === "super_admin" ||
+    user.rbac_role === "ward_admin" ||
+    user.rbac_role === "agency_leader"
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function canAccessM07Admin(role: "owner" | "officer"): boolean {
   return role === "owner";
 }
@@ -77,10 +95,18 @@ export function canManageDepartmentTasks(
 
 export function resolveEffectiveDepartmentForUser(
   requestedDept: DepartmentId,
-  user: { role: "owner" | "officer"; department_id: DepartmentId },
+  user: {
+    role: "owner" | "officer";
+    rbac_role?: string | null;
+    department_id: string;
+  },
 ): DepartmentId {
-  if (user.role === "officer") {
-    return user.department_id;
+  if (isDepartmentLockedForUser(user)) {
+    const u = user.department_id.toUpperCase();
+    if (u === "VP" || u === "KT" || u === "VHXH" || u === "NNMT") {
+      return u;
+    }
+    return "VP";
   }
   return requestedDept;
 }

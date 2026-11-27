@@ -2034,12 +2034,12 @@ def can_access_private_docs(
         return False
     with get_conn(db_path) as conn:
         row = conn.execute(
-            "SELECT role, department_id, private_repo_access, active FROM users_rbac WHERE lower(email) = ?",
+            "SELECT role, rbac_role, department_id, private_repo_access, active FROM users_rbac WHERE lower(email) = ?",
             (email,),
         ).fetchone()
         if not row or not row["active"]:
             return False
-        if row["role"] == "owner":
+        if row["role"] == "owner" or (row["rbac_role"] or "") in {"super_admin", "ward_admin"}:
             return True
         return bool(row["private_repo_access"]) and row["department_id"] == target_dept_id
 

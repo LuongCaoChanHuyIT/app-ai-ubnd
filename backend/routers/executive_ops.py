@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from typing import Any
 
@@ -38,6 +39,32 @@ def _is_ward_admin(actor: ActorContext) -> bool:
     return actor.role == "owner" or actor.rbac_role in {"super_admin", "ward_admin"}
 
 
+_EMAIL_RE = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
+
+
+def _task_matches_officer(task_row: dict[str, Any], email_l: str, full_name_l: str) -> bool:
+    raw = str(task_row.get("assignee") or "").strip()
+    if not raw:
+        return False
+    emails = [m.lower() for m in _EMAIL_RE.findall(raw)]
+    if emails:
+        return email_l in emails
+    return bool(full_name_l) and raw.lower() == full_name_l
+
+
+def _period_cutoff_iso(period: str) -> str:
+    today = date.today()
+    if period == "today":
+        return today.isoformat()
+    if period == "7d":
+        return (today - timedelta(days=7)).isoformat()
+    if period == "30d":
+        return (today - timedelta(days=30)).isoformat()
+    if period == "quarter":
+        return (today - timedelta(days=90)).isoformat()
+    return ""
+
+
 @router.get("/kinh-te-xa-hoi")
 def get_socio_economic_dashboard(
     scope: str = Query(default="dept"),
@@ -55,34 +82,33 @@ def get_socio_economic_dashboard(
         if _is_ward_admin(actor):
             t_rows = [
                 dict(r)
-                for r in conn.execute("SELECT * FROM tasks ORDER BY id DESC LIMIT 20").fetchall()
+                for r in conn.execute("SELECT * FROM tasks ORDER BY id DESC").fetchall()
             ]
         else:
+            all_ag_tasks = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM tasks WHERE upper(agency_id) = ? ORDER BY id DESC",
+                    (actor.agency_id.upper(),),
+                ).fetchall()
+            ]
             if scope == "mine":
                 t_rows = [
-                    dict(r)
-                    for r in conn.execute(
-                        """
-                        SELECT * FROM tasks
-                        WHERE upper(agency_id) = ?
-                          AND (lower(assignee) LIKE ? OR lower(assignee) LIKE ?)
-                        ORDER BY id DESC LIMIT 20
-                        """,
-                        (
-                            actor.agency_id.upper(),
-                            f"%{actor.email.lower()}%",
-                            f"%{actor.full_name.lower()}%",
-                        ),
-                    ).fetchall()
+                    r
+                    for r in all_ag_tasks
+                    if _task_matches_officer(r, actor.email.lower(), actor.full_name.strip().lower())
                 ]
             else:
-                t_rows = [
-                    dict(r)
-                    for r in conn.execute(
-                        "SELECT * FROM tasks WHERE upper(agency_id) = ? ORDER BY id DESC LIMIT 20",
-                        (actor.agency_id.upper(),),
-                    ).fetchall()
-                ]
+                t_rows = all_ag_tasks
+
+        if direction in {"follow", "theo_doi"}:
+            t_rows = [
+                r for r in t_rows if str(r.get("my_role") or "chu_tri") in {"phoi_hop", "theo_doi"}
+            ]
+        elif direction in {"received", "assigned"}:
+            t_rows = [
+                r for r in t_rows if str(r.get("my_role") or "chu_tri") == "chu_tri"
+            ]
 
     status_counts = {
         "vuot_ke_hoach": 0,
@@ -209,14 +235,11 @@ def _compute_officer_workload_rows(
     officers: list[dict[str, Any]] = []
     for u in u_rows:
         email_l = str(u["email"]).lower()
-        name_l = str(u["full_name"]).lower()
-        dept_u = str(u["department_id"]).upper()
+        name_l = str(u["full_name"]).strip().lower()
         matched = [
             t
             for t in t_rows
-            if email_l in str(t.get("assignee") or "").lower()
-            or (name_l and name_l in str(t.get("assignee") or "").lower())
-            or (str(t.get("department_id") or "").upper() == dept_u and u.get("role") != "owner")
+            if _task_matches_officer(t, email_l, name_l)
         ]
         active_cnt = 0
         overdue_cnt = 0
@@ -401,6 +424,21 @@ def get_command_center_snapshot(
             ]
 
         officers, _ = _compute_officer_workload_rows(conn, actor)
+
+    cutoff_iso = _period_cutoff_iso(period)
+    if cutoff_iso:
+        tasks = [
+            t
+            for t in tasks
+            if not str(t.get("created_at") or "")[:10]
+            or str(t.get("created_at") or "")[:10] >= cutoff_iso
+        ]
+        incomings = [
+            inc
+            for inc in incomings
+            if not str(inc.get("received_date") or inc.get("created_at") or "")[:10]
+            or str(inc.get("received_date") or inc.get("created_at") or "")[:10] >= cutoff_iso
+        ]
 
     total_tasks = len(tasks)
     total_intake = total_tasks + len(incomings)
@@ -691,12 +729,22 @@ def patch_citizen_feedback(
     req: CitizenFeedbackPatchRequest,
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
+    if not _is_ward_admin(actor) and actor.rbac_role not in {"agency_leader", "dept_head"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Chỉ Lãnh đạo cơ quan, Trưởng phòng hoặc Quản trị viên mới được cập nhật trạng thái phản ánh hiện trường.",
+        )
     now = utc_now_iso()
     with get_conn(actor.db_path) as conn:
         row = conn.execute("SELECT * FROM citizen_feedbacks WHERE id = ?", (fb_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy phản ánh hiện trường.")
         cur = dict(row)
+        if not _is_ward_admin(actor) and str(cur.get("agency_id") or "UBND").upper() != actor.agency_id.upper():
+            raise HTTPException(
+                status_code=403,
+                detail="Không được cập nhật phản ánh thuộc cơ quan khác.",
+            )
         conn.execute(
             """
             UPDATE citizen_feedbacks

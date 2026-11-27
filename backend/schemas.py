@@ -431,6 +431,7 @@ class NotebookAskRequest(TrimmedModel):
     quick_action: Literal[
         "tom_tat", "cau_hoi_thuong_gap", "dong_thoi_gian", "viec_can_lam"
     ] | None = None
+    air_gapped: bool = False
 
 
 class KbFolderCreateRequest(TrimmedModel):

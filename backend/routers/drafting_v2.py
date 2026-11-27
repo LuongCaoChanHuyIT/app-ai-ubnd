@@ -111,15 +111,21 @@ def create_nd30_draft(
         if not use_title:
             use_title = f"Thực hiện công tác chuyên môn ({spec['doc_type']})"
 
+        default_rcpt_map = {
+            "DU": "Các chi bộ, ban xây dựng Đảng trực thuộc Đảng ủy",
+            "UBMTTQ": "Ban Công tác Mặt trận các khu phố và các đoàn thể",
+        }
         built = build_nd30_draft(
             department=dept,
             doc_type=spec["doc_type"],
             title=use_title,
             key_points=req.key_points.strip() or inc_context,
-            recipient=req.recipient.strip() or "Các bộ phận chuyên môn trực thuộc UBND",
+            recipient=req.recipient.strip()
+            or default_rcpt_map.get(actor.agency_id.upper(), "Các bộ phận chuyên môn trực thuộc UBND"),
             actor_email=actor.email,
             authority_mode="auto",
             db_path=actor.db_path,
+            agency_id=actor.agency_id.upper(),
         )
         content = built["draft_text"]
         audit = audit_nd30_draft(
@@ -342,18 +348,24 @@ def publish_draft_to_outgoing(
             )
             out_id = int(existing_out_id)
         else:
+            draft_ag = str(draft["agency_id"] or "UBND").upper()
+            default_signer = {
+                "DU": "Bí thư Đảng ủy",
+                "UBMTTQ": "Chủ tịch Ủy ban MTTQVN",
+            }.get(draft_ag, "Chủ tịch UBND")
             cur = conn.execute(
                 """
                 INSERT INTO outgoing_documents(
                     issue_number, doc_type, title, recipient, urgency, security_level,
                     signer, status, content, agency_id, department_id, created_by, created_at, updated_at
-                ) VALUES ('', ?, ?, 'Các bộ phận, đơn vị liên quan', 'thuong', 'thuong', 'Chủ tịch UBND', 'du_thao', ?, ?, ?, ?, ?, ?)
+                ) VALUES ('', ?, ?, 'Các bộ phận, đơn vị liên quan', 'thuong', 'thuong', ?, 'du_thao', ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     draft["doc_type"],
                     draft["title"],
+                    default_signer,
                     draft["content"],
-                    str(draft["agency_id"]).upper(),
+                    draft_ag,
                     str(draft["department_id"] or actor.department_id),
                     actor.email.lower(),
                     now,

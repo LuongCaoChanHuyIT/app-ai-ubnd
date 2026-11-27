@@ -38,6 +38,18 @@ class UnsupportedFileError(ValueError):
     """Raised when file extension is not permitted."""
 
 
+async def read_upload_bounded(upload_file: Any, max_bytes: int | None = None) -> bytes:
+    """Read at most `max_bytes + 1` bytes from an UploadFile stream and raise FileTooLargeError immediately."""
+    limit = max_bytes if max_bytes is not None else get_max_upload_bytes()
+    raw = await upload_file.read(limit + 1)
+    if len(raw) > limit:
+        mb = max(1, limit // (1024 * 1024))
+        raise FileTooLargeError(
+            f"Dung lượng tệp vượt quá giới hạn tối đa cho phép ({mb} MB)."
+        )
+    return raw
+
+
 def _extract_docx_text(content: bytes) -> tuple[str, str]:
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as zf:

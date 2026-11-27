@@ -294,7 +294,7 @@ def verify_deployment(
             **common_opts,
         )
         ktxh_json = json.loads(ktxh_body) if status == 200 else {}
-        if status != 200 or len(ktxh_json.get("items") or []) < 32:
+        if status != 200 or len(ktxh_json.get("indicators") or []) < 32:
             raise VerificationError(
                 f"Backend /api/dieu-hanh/kinh-te-xa-hoi expected >=32 indicators (status={status})"
             )
@@ -305,18 +305,18 @@ def verify_deployment(
             **common_opts,
         )
         cmd_json = json.loads(cmd_body) if status == 200 else {}
-        if status != 200 or not isinstance(cmd_json.get("kpis"), dict):
+        if status != 200 or len(cmd_json.get("north_star_kpis") or []) < 6:
             raise VerificationError(f"Backend /api/dieu-hanh/trung-tam check failed (status={status})")
 
         status, _, tpl_body = _request_with_retry(
-            f"{be}/api/van-ban/soan-thao/templates",
+            f"{be}/api/soan-thao/catalog",
             headers=auth_headers,
             **common_opts,
         )
         tpl_json = json.loads(tpl_body) if status == 200 else {}
-        if status != 200 or len(tpl_json.get("templates") or []) < 15:
+        if status != 200 or len(tpl_json.get("doc_types") or []) < 15:
             raise VerificationError(
-                f"Backend /api/van-ban/soan-thao/templates expected >=15 slugs (status={status})"
+                f"Backend /api/soan-thao/catalog expected >=15 slugs (status={status})"
             )
 
         # 9. Frontend Digital Ward SSR routes (/ai/hoi-dap and /dieu-hanh)

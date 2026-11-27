@@ -53,7 +53,7 @@ import {
 } from "~/lib/api";
 import {
   canAccessM07Admin,
-  isDepartmentLockedForRole,
+  isDepartmentLockedForUser,
   normalizeAdminTab,
   normalizeM04Tab,
   resolveEffectiveDepartmentForUser,
@@ -287,11 +287,13 @@ export function WorkspaceShell({
       : currentDeptId,
     currentUser as RbacUser & { department_id: DepartmentId },
   );
-  const deptLocked = isDepartmentLockedForRole(currentUser.role);
+  const deptLocked = isDepartmentLockedForUser(currentUser);
   const showAdminItems =
     canAccessM07Admin(currentUser.role) ||
     currentUser.rbac_role === "super_admin" ||
     currentUser.rbac_role === "ward_admin";
+  const canSwitchTenants =
+    currentUser.role === "owner" || currentUser.rbac_role === "super_admin";
   const isClonedTenant = activeTenantSlug !== "default";
 
   const currentDept =
@@ -647,7 +649,7 @@ export function WorkspaceShell({
               Nền tảng Chính quyền số {communeName}
             </Link>
 
-            {isClonedTenant && showAdminItems && (
+            {isClonedTenant && canSwitchTenants && (
               <Button
                 type="button"
                 variant="outline"

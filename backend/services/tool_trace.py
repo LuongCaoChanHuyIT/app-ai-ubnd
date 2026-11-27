@@ -257,19 +257,23 @@ def compute_actor_task_buckets(conn: Any, actor: ActorContext) -> dict[str, Any]
             for r in conn.execute(
                 """
                 SELECT * FROM tasks
-                WHERE upper(agency_id) = ?
+                WHERE (
+                  upper(agency_id) = ?
                   AND (
                     department_id = ?
                     OR lower(assignee) LIKE ?
-                    OR lower(assignee) LIKE ?
                     OR lower(coordinators_json) LIKE ?
                   )
+                )
+                OR lower(assignee) LIKE ?
+                OR lower(coordinators_json) LIKE ?
                 ORDER BY id DESC
                 """,
                 (
                     actor.agency_id.upper(),
                     actor.department_id,
-                    f"%{actor.full_name.lower()}%",
+                    f"%{actor.email.lower()}%",
+                    f"%{actor.email.lower()}%",
                     f"%{actor.email.lower()}%",
                     f"%{actor.email.lower()}%",
                 ),

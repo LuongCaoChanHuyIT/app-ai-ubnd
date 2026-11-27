@@ -11,7 +11,10 @@ import {
   type RbacUser,
   type TenantSummary,
 } from "~/lib/api";
-import { resolveEffectiveDepartmentForUser } from "~/lib/m06-m07-helpers";
+import {
+  isDepartmentLockedForUser,
+  resolveEffectiveDepartmentForUser,
+} from "~/lib/m06-m07-helpers";
 import {
   AUTH_TOKEN_COOKIE_NAME,
   TENANT_COOKIE_NAME,
@@ -153,9 +156,9 @@ export async function loader({ request }: Route.LoaderArgs) {
     verifiedUser,
   );
 
-  // Lock officer URL ?dept= parameter to their assigned department
+  // Lock department-bound officer URL ?dept= parameter to their assigned department
   if (
-    verifiedUser.role === "officer" &&
+    isDepartmentLockedForUser(verifiedUser) &&
     (rawDeptParam ?? "").toUpperCase() !== verifiedUser.department_id
   ) {
     const redirectUrl = new URL(request.url);

@@ -62,9 +62,7 @@ def list_login_accounts(
         with get_conn(db_path) as conn:
             rows = conn.execute(
                 """
-                SELECT id, email, full_name, position, role, department_id,
-                       private_repo_access, can_manage_docs, can_approve_doc_requests,
-                       can_manage_tasks, active, created_at
+                SELECT *
                 FROM users_rbac
                 WHERE active = 1
                 ORDER BY CASE WHEN role = 'owner' THEN 0 ELSE 1 END, id ASC

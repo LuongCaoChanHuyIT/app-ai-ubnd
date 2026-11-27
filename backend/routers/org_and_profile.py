@@ -544,10 +544,40 @@ def patch_org_officer(
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản cán bộ.")
         curr = dict(row)
+        next_active = (1 if req.active else 0) if req.active is not None else int(curr["active"])
+        if str(curr["email"]).lower() == actor.email.lower() and next_active == 0:
+            raise HTTPException(status_code=400, detail="Không thể tự khóa tài khoản của chính mình.")
+
         next_rbac = req.rbac_role if req.rbac_role is not None else (curr.get("rbac_role") or "specialist")
         next_legacy = "owner" if next_rbac == "super_admin" else (
             "owner" if curr["role"] == "owner" and req.rbac_role is None else "officer"
         )
+        was_super = curr["role"] == "owner" or (curr.get("rbac_role") or "") == "super_admin"
+        will_be_active_super = next_active == 1 and (next_legacy == "owner" or next_rbac == "super_admin")
+        if was_super and not will_be_active_super:
+            other_supers = conn.execute(
+                """
+                SELECT COUNT(*) AS c FROM users_rbac
+                WHERE id != ? AND active = 1 AND (role = 'owner' OR rbac_role = 'super_admin')
+                """,
+                (user_id,),
+            ).fetchone()["c"]
+            if int(other_supers) < 1:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Phải giữ lại ít nhất 01 tài khoản Quản trị hệ thống (Super Admin) đang hoạt động.",
+                )
+
+        if req.rbac_role is not None:
+            is_mgr_role = next_rbac in {"super_admin", "ward_admin", "agency_leader", "dept_head"}
+            next_can_manage_docs = 1 if (is_mgr_role or next_rbac == "clerk") else 0
+            next_can_approve_docs = 1 if is_mgr_role else 0
+            next_can_manage_tasks = 1 if (is_mgr_role or next_rbac == "clerk") else int(curr.get("can_manage_tasks", 1))
+        else:
+            next_can_manage_docs = int(curr.get("can_manage_docs", 0))
+            next_can_approve_docs = int(curr.get("can_approve_doc_requests", 0))
+            next_can_manage_tasks = int(curr.get("can_manage_tasks", 1))
+
         next_pwd_hash = (
             hash_password(req.new_password.strip())
             if req.new_password and req.new_password.strip()
@@ -558,6 +588,7 @@ def patch_org_officer(
             UPDATE users_rbac
             SET full_name = ?, position = ?, role = ?, rbac_role = ?,
                 agency_id = ?, department_id = ?, staff_code = ?, phone = ?,
+                can_manage_docs = ?, can_approve_doc_requests = ?, can_manage_tasks = ?,
                 active = ?, password_hash = ?
             WHERE id = ?
             """,
@@ -570,7 +601,10 @@ def patch_org_officer(
                 req.department_id.upper() if req.department_id is not None else curr["department_id"],
                 req.staff_code if req.staff_code is not None else (curr.get("staff_code") or ""),
                 req.phone if req.phone is not None else (curr.get("phone") or ""),
-                (1 if req.active else 0) if req.active is not None else int(curr["active"]),
+                next_can_manage_docs,
+                next_can_approve_docs,
+                next_can_manage_tasks,
+                next_active,
                 next_pwd_hash,
                 user_id,
             ),

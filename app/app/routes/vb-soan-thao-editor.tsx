@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Link,
+  redirect,
   useNavigate,
   useOutletContext,
   useParams,
   useSearchParams,
+  type LoaderFunctionArgs,
 } from "react-router";
 import {
   ArrowLeft,
@@ -41,6 +43,15 @@ export function meta() {
   return [{ title: "Trình soạn thảo Nghị định 30 | Workspace - Trợ lý cơ sở" }];
 }
 
+export async function loader({ params }: LoaderFunctionArgs) {
+  const slug = (params.docSlug || "").trim().toLowerCase();
+  const exists = ND30_CLIENT_CATALOG.some((item) => item.slug === slug);
+  if (!exists) {
+    return redirect("/van-ban/soan-thao", 302);
+  }
+  return { docSlug: slug };
+}
+
 export default function VbSoanThaoEditorPage() {
   const { docSlug } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -56,9 +67,10 @@ export default function VbSoanThaoEditorPage() {
   const [content, setContent] = useState("");
   const [audit, setAudit] = useState<AuditReport | null>(null);
   const [previewVersion, setPreviewVersion] = useState(0);
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">(
-    "saved",
-  );
+  const [saveStatus, setSaveStatus] = useState<
+    "idle" | "unsaved" | "saving" | "saved"
+  >("saved");
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [aiPanelOpen, setAiPanelOpen] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
   const [publishNotice, setPublishNotice] = useState("");
@@ -135,8 +147,27 @@ export default function VbSoanThaoEditorPage() {
     };
   }, [spec?.slug, draftIdParam, ctx.currentUser?.email, ctx.activeTenantSlug]);
 
+  useEffect(() => {
+    if (!draft || saveStatus !== "unsaved") return;
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+    }
+    autosaveTimerRef.current = setTimeout(() => {
+      void persistChanges(title, content);
+    }, 900);
+    return () => {
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+      }
+    };
+  }, [draft?.id, title, content, saveStatus]);
+
   async function persistChanges(nextTitle: string, nextContent: string) {
     if (!draft) return;
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
     setSaveStatus("saving");
     try {
       const res = await apiRequest<{
@@ -158,6 +189,7 @@ export default function VbSoanThaoEditorPage() {
     if (!draft) return;
     setErrorMsg("");
     try {
+      await persistChanges(title, content);
       const { blob } = await fetchBinaryBlob(
         `/api/soan-thao/drafts/${draft.id}/export-docx`,
       );
@@ -181,6 +213,7 @@ export default function VbSoanThaoEditorPage() {
     setErrorMsg("");
     setPublishNotice("");
     try {
+      await persistChanges(title, content);
       const res = await apiRequest<{
         draft: Nd30DraftItem;
         outgoing_document: OutgoingDocItem;
@@ -291,12 +324,19 @@ export default function VbSoanThaoEditorPage() {
             id="editor-draft-title"
             aria-label="Tiêu đề trích yếu dự thảo"
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setSaveStatus("unsaved");
+            }}
             onBlur={() => void persistChanges(title, content)}
             className="max-w-md h-8 text-xs font-semibold bg-[#F9FAFB] border-[#E5E7EB]"
           />
           <span className="text-[11px] font-mono text-[#15803D] shrink-0">
-            {saveStatus === "saving" ? "Đang lưu…" : "Đã lưu"}
+            {saveStatus === "saving"
+              ? "Đang lưu…"
+              : saveStatus === "unsaved"
+                ? "Chưa lưu…"
+                : "Đã lưu"}
           </span>
         </div>
 
@@ -409,6 +449,7 @@ export default function VbSoanThaoEditorPage() {
             value={content}
             onChange={(nextText) => {
               setContent(nextText);
+              setSaveStatus("unsaved");
             }}
             previewVersion={previewVersion}
             actions={

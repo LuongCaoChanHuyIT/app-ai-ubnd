@@ -20,6 +20,7 @@ from backend.services.doc_parser import (
     FileTooLargeError,
     UnsupportedFileError,
     parse_document_full,
+    read_upload_bounded,
 )
 from backend.services.tool_trace import compute_actor_task_buckets
 
@@ -383,11 +384,11 @@ async def upload_conversation_file(
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
     global _SENSITIVE_NEXT_ID
-    raw_bytes = await file.read()
     fname = file.filename or "tai_lieu.txt"
     sec = security_level if security_level in {"thuong", "mat", "toi_mat"} else "thuong"
 
     try:
+        raw_bytes = await read_upload_bounded(file)
         parsed = parse_document_full(fname, raw_bytes)
     except UnsupportedFileError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -30,6 +30,7 @@ from backend.services.doc_parser import (
     FileTooLargeError,
     UnsupportedFileError,
     parse_document_full,
+    read_upload_bounded,
 )
 from backend.services.legal_kb import fold_vietnamese, search_official_docs_smart
 from backend.services.llm_gateway import generate_llm_text
@@ -250,8 +251,10 @@ def delete_notebook(
 ) -> dict[str, Any]:
     with get_conn(actor.db_path) as conn:
         nb = _load_accessible_notebook(conn, actor, nb_id)
-        if str(nb["owner_email"]).lower() != actor.email.lower() and actor.role != "owner":
-            raise HTTPException(status_code=403, detail="Chỉ người tạo sổ tay mới được xóa.")
+        is_owner = str(nb["owner_email"]).lower() == actor.email.lower()
+        is_admin = actor.role == "owner" or actor.rbac_role in {"super_admin", "ward_admin"}
+        if not is_owner and not is_admin:
+            raise HTTPException(status_code=403, detail="Chỉ người tạo sổ tay hoặc Quản trị viên mới được xóa.")
         conn.execute("DELETE FROM ai_notebooks WHERE id = ?", (nb_id,))
         conn.commit()
     return {"deleted": True, "id": nb_id}
@@ -267,6 +270,13 @@ async def add_notebook_source(
     now = utc_now_iso()
     with get_conn(actor.db_path) as conn:
         nb = _load_accessible_notebook(conn, actor, nb_id)
+        is_owner = str(nb["owner_email"]).lower() == actor.email.lower()
+        is_admin = actor.role == "owner" or actor.rbac_role in {"super_admin", "ward_admin"}
+        if not is_owner and not is_admin:
+            raise HTTPException(
+                status_code=403,
+                detail="Chỉ chủ sở hữu sổ tay hoặc Quản trị viên mới được thêm tài liệu nguồn.",
+            )
         cnt = conn.execute(
             "SELECT COUNT(*) AS c FROM notebook_sources WHERE notebook_id = ?",
             (nb_id,),
@@ -294,11 +304,11 @@ async def add_notebook_source(
             mime = "text/plain"
             sz = len(str(doc["content"]).encode("utf-8"))
         elif file is not None:
-            raw = await file.read()
             fname = file.filename or "nguon_tai_lieu.txt"
             mime = file.content_type or "application/octet-stream"
-            sz = len(raw)
             try:
+                raw = await read_upload_bounded(file)
+                sz = len(raw)
                 parsed = parse_document_full(fname, raw)
             except UnsupportedFileError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -348,7 +358,14 @@ def remove_notebook_source(
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
     with get_conn(actor.db_path) as conn:
-        _load_accessible_notebook(conn, actor, nb_id)
+        nb = _load_accessible_notebook(conn, actor, nb_id)
+        is_owner = str(nb["owner_email"]).lower() == actor.email.lower()
+        is_admin = actor.role == "owner" or actor.rbac_role in {"super_admin", "ward_admin"}
+        if not is_owner and not is_admin:
+            raise HTTPException(
+                status_code=403,
+                detail="Chỉ chủ sở hữu sổ tay hoặc Quản trị viên mới được xóa tài liệu nguồn.",
+            )
         conn.execute(
             "DELETE FROM notebook_sources WHERE id = ? AND notebook_id = ?",
             (src_id, nb_id),
@@ -436,22 +453,7 @@ def ask_notebook(
             f"=== {s['filename']} ([doc:{s['source_code']}]) ===\n{str(s['extracted_text'])[:8000]}"
             for s in matched_sources[:6]
         )
-        llm_res = generate_llm_text(
-            system_instruction=(
-                "Bạn là Trợ lý Sổ tay AI công vụ. CHỈ trả lời dựa hoàn toàn trên các tài liệu nguồn được cung cấp bên dưới. "
-                "Nếu tài liệu nguồn không đề cập, hãy nói rõ 'Không tìm thấy thông tin này trong các tài liệu nguồn của sổ tay'. "
-                "Luôn gắn mã trích dẫn `[doc:nguồn#ID]` ngay cuối mỗi ý."
-            ),
-            user_input=f"Yêu cầu: {effective_q}\n\nTài liệu nguồn trong sổ tay:\n{corpus}",
-            temperature=0.1,
-            db_path=actor.db_path,
-        )
-        if llm_res.text:
-            reply_text = llm_res.text
-            if "[doc:nguồn#" not in reply_text:
-                reply_text += "\n\nNguồn: " + " ".join(f"`[doc:{s['source_code']}]`" for s in matched_sources[:4])
-            model_used = llm_res.model_used or ""
-        else:
+        if req.air_gapped:
             bullets = [
                 f"- **{s['filename']}** (`[doc:{s['source_code']}]`): {str(s['extracted_text']).strip()[:360]}"
                 for s in matched_sources[:5]
@@ -459,8 +461,35 @@ def ask_notebook(
             reply_text = (
                 f"## {effective_q}\n\n"
                 + "\n".join(bullets)
-                + "\n\n*Trích xuất trực tiếp từ kho nguồn đóng khung của sổ tay.*"
+                + "\n\n*Chế độ Mật (Air-Gapped): Tổng hợp cục bộ 100%, không gửi dữ liệu ra mô hình đám mây.*"
             )
+            model_used = "local-airgapped"
+        else:
+            llm_res = generate_llm_text(
+                system_instruction=(
+                    "Bạn là Trợ lý Sổ tay AI công vụ. CHỈ trả lời dựa hoàn toàn trên các tài liệu nguồn được cung cấp bên dưới. "
+                    "Nếu tài liệu nguồn không đề cập, hãy nói rõ 'Không tìm thấy thông tin này trong các tài liệu nguồn của sổ tay'. "
+                    "Luôn gắn mã trích dẫn `[doc:nguồn#ID]` ngay cuối mỗi ý."
+                ),
+                user_input=f"Yêu cầu: {effective_q}\n\nTài liệu nguồn trong sổ tay:\n{corpus}",
+                temperature=0.1,
+                db_path=actor.db_path,
+            )
+            if llm_res.text:
+                reply_text = llm_res.text
+                if "[doc:nguồn#" not in reply_text:
+                    reply_text += "\n\nNguồn: " + " ".join(f"`[doc:{s['source_code']}]`" for s in matched_sources[:4])
+                model_used = llm_res.model_used or ""
+            else:
+                bullets = [
+                    f"- **{s['filename']}** (`[doc:{s['source_code']}]`): {str(s['extracted_text']).strip()[:360]}"
+                    for s in matched_sources[:5]
+                ]
+                reply_text = (
+                    f"## {effective_q}\n\n"
+                    + "\n".join(bullets)
+                    + "\n\n*Trích xuất trực tiếp từ kho nguồn đóng khung của sổ tay.*"
+                )
 
     with get_conn(actor.db_path) as conn:
         conn.execute(
@@ -574,9 +603,9 @@ async def upload_kb_document(
     }:
         raise HTTPException(status_code=403, detail="Tài khoản chưa được phân quyền nạp tài liệu vào Trung tâm dữ liệu.")
 
-    raw = await file.read()
     fname = file.filename or "tai_lieu.txt"
     try:
+        raw = await read_upload_bounded(file)
         parsed = parse_document_full(fname, raw)
     except UnsupportedFileError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -673,55 +702,95 @@ def list_extracted_tables(actor: ActorContext = Depends(get_actor)) -> dict[str,
     return {"tables": out}
 
 
+def _can_actor_see_doc_in_review_queue(actor: ActorContext, row: Any) -> bool:
+    is_admin = actor.role == "owner" or actor.rbac_role in {"super_admin", "ward_admin"}
+    if is_admin:
+        return True
+    doc_agency = str(row["agency_id"] or "UBND").upper()
+    if doc_agency != actor.agency_id.upper():
+        return False
+    sec = str(row["security_level"] or "thuong").lower()
+    if sec in {"mat", "toi_mat"} and actor.rbac_role not in {"agency_leader", "clerk"}:
+        return False
+    if str(row["tier"] or "") == "kho_rieng":
+        if actor.rbac_role == "agency_leader":
+            return True
+        return bool(actor.private_repo_access) and str(row["department_id"] or "").upper() == actor.department_id.upper()
+    return True
+
+
+def _can_actor_see_update_request(
+    actor: ActorContext, req_row: dict[str, Any], dept_agency_map: dict[str, str]
+) -> bool:
+    is_admin = actor.role == "owner" or actor.rbac_role in {"super_admin", "ward_admin"}
+    if is_admin:
+        return True
+    req_dept = str(req_row.get("department_id") or "VP").upper()
+    req_agency = dept_agency_map.get(req_dept, "DU" if req_dept.startswith("DU") else "UBND")
+    if req_agency != actor.agency_id.upper():
+        return False
+    if actor.rbac_role in {"agency_leader", "clerk"} or actor.can_approve_doc_requests:
+        if str(req_row.get("tier") or "") == "kho_rieng" and actor.rbac_role != "agency_leader":
+            return req_dept == actor.department_id.upper()
+        return True
+    return (
+        req_dept == actor.department_id.upper()
+        or str(req_row.get("requested_by") or "").strip().lower() == actor.email.lower()
+    )
+
+
 @router.get("/kb/review-queue")
 def get_kb_review_queue(
     tab: str = Query(default="cho_duyet"),
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
     with get_conn(actor.db_path) as conn:
-        cho_duyet_c = conn.execute(
-            "SELECT COUNT(*) AS c FROM doc_update_requests WHERE status = 'cho_duyet'"
-        ).fetchone()["c"]
-        hieu_luc_c = conn.execute(
-            "SELECT COUNT(*) AS c FROM official_documents WHERE validity_status IN ('sap_het_hieu_luc', 'het_hieu_luc')"
-        ).fetchone()["c"]
-        da_xu_ly_c = conn.execute(
-            "SELECT COUNT(*) AS c FROM doc_update_requests WHERE status != 'cho_duyet'"
-        ).fetchone()["c"]
+        dept_agency_map = {
+            str(r["id"]).upper(): str(r["agency_id"] or "UBND").upper()
+            for r in conn.execute("SELECT id, agency_id FROM departments").fetchall()
+        }
+        all_cho = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM doc_update_requests WHERE status = 'cho_duyet' ORDER BY id DESC"
+            ).fetchall()
+        ]
+        vis_cho = [r for r in all_cho if _can_actor_see_update_request(actor, r, dept_agency_map)]
 
-        if tab == "hieu_luc":
-            items = [
-                serialize_official_doc(r)
-                for r in conn.execute(
-                    """
-                    SELECT * FROM official_documents
-                    WHERE validity_status IN ('sap_het_hieu_luc', 'het_hieu_luc')
-                      AND (tier != 'kho_rieng' OR upper(agency_id) = ?)
-                    ORDER BY id DESC
-                    """,
-                    (actor.agency_id.upper(),),
-                ).fetchall()
-            ]
-        elif tab == "da_xu_ly":
-            items = [
-                dict(r)
-                for r in conn.execute(
-                    "SELECT * FROM doc_update_requests WHERE status != 'cho_duyet' ORDER BY id DESC"
-                ).fetchall()
-            ]
-        else:
-            items = [
-                dict(r)
-                for r in conn.execute(
-                    "SELECT * FROM doc_update_requests WHERE status = 'cho_duyet' ORDER BY id DESC"
-                ).fetchall()
-            ]
+        all_da = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM doc_update_requests WHERE status != 'cho_duyet' ORDER BY id DESC"
+            ).fetchall()
+        ]
+        vis_da = [r for r in all_da if _can_actor_see_update_request(actor, r, dept_agency_map)]
+
+        all_hl_rows = conn.execute(
+            """
+            SELECT * FROM official_documents
+            WHERE validity_status IN ('sap_het_hieu_luc', 'het_hieu_luc')
+            ORDER BY id DESC
+            """
+        ).fetchall()
+        vis_hl = [
+            serialize_official_doc(r)
+            for r in all_hl_rows
+            if _can_actor_see_doc_in_review_queue(actor, r)
+        ]
+
+    if tab == "hieu_luc":
+        items: list[dict[str, Any]] = vis_hl
+    elif tab == "da_xu_ly":
+        items = vis_da
+    else:
+        items = vis_cho
+
     return {
         "tab": tab,
         "counts": {
-            "cho_duyet": int(cho_duyet_c),
-            "hieu_luc": int(hieu_luc_c),
-            "da_xu_ly": int(da_xu_ly_c),
+            "cho_duyet": len(vis_cho),
+            "hieu_luc": len(vis_hl),
+            "da_xu_ly": len(vis_da),
         },
         "items": items,
     }
@@ -737,6 +806,16 @@ def patch_document_validity(
         row = conn.execute("SELECT * FROM official_documents WHERE id = ?", (doc_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy văn bản.")
+        assert_agency_and_security_access(
+            actor,
+            resource_agency_id=str(row["agency_id"] or "UBND"),
+            security_level=str(row["security_level"] or "thuong"),
+            assigned_department_id=(
+                str(row["department_id"] or "ALL")
+                if str(row["tier"] or "") == "kho_rieng"
+                else None
+            ),
+        )
         conn.execute(
             """
             UPDATE official_documents

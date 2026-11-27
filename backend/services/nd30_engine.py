@@ -426,6 +426,7 @@ def build_nd30_draft(
     authority_mode: str = "auto",
     db_path: Path | str | None = None,
     custom_body_lines: list[str] | None = None,
+    agency_id: str = "UBND",
 ) -> dict[str, Any]:
     dept_id = department["id"]
     dept_code = department["code"]
@@ -475,10 +476,28 @@ def build_nd30_draft(
             f"Định kỳ tổng hợp kết quả, báo cáo lãnh đạo UBND {unit_display} xem xét, chỉ đạo kịp thời.",
         ]
 
-    if resolved_auth == "chu_tich":
-        signer_block = "CHỦ TỊCH"
+    ag_upper = (agency_id or "UBND").strip().upper()
+    if ag_upper == "DU":
+        signer_block = "TM. BAN THƯỜNG VỤ ĐẢNG ỦY\n                                 BÍ THƯ"
+        header_block = (
+            f"ĐẢNG BỘ {unit_upper:<24}ĐẢNG CỘNG SẢN VIỆT NAM\n"
+            f"ĐẢNG ỦY {unit_upper:<24}\n"
+        )
+    elif ag_upper == "UBMTTQ":
+        signer_block = "TM. BAN THƯỜNG TRỰC\n                                 CHỦ TỊCH"
+        header_block = (
+            f"ỦY BAN MTTQ VIỆT NAM            CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
+            f"{unit_upper:<32}Độc lập - Tự do - Hạnh phúc\n"
+        )
     else:
-        signer_block = "TM. ỦY BAN NHÂN DÂN\n                                 CHỦ TỊCH"
+        if resolved_auth == "chu_tich":
+            signer_block = "CHỦ TỊCH"
+        else:
+            signer_block = "TM. ỦY BAN NHÂN DÂN\n                                 CHỦ TỊCH"
+        header_block = (
+            f"ỦY BAN NHÂN DÂN                 CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
+            f"{unit_upper:<32}Độc lập - Tự do - Hạnh phúc\n"
+        )
 
     # Build Nơi nhận without self-listing CHỦ TỊCH when CHỦ TỊCH signs directly
     if canonical_type == "Quyết định":
@@ -497,11 +516,6 @@ def build_nd30_draft(
         f"- Lưu: VT, {dept_code}.",
         "                                 (Chữ ký số, đóng dấu)",
     ]
-
-    header_block = (
-        f"ỦY BAN NHÂN DÂN                 CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
-        f"{unit_upper:<32}Độc lập - Tự do - Hạnh phúc\n"
-    )
 
     def _end_sentence(s: str) -> str:
         t = s.rstrip()

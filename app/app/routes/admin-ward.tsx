@@ -36,6 +36,9 @@ interface WardTenantItem {
 
 export default function AdminWardRoute() {
   const outlet = useOutletContext<WorkspaceOutletContext | undefined>();
+  const canSwitchTenants =
+    outlet?.currentUser?.role === "owner" ||
+    outlet?.currentUser?.rbac_role === "super_admin";
   const [ward, setWard] = useState<WardRecord | null>(null);
   const [wards, setWards] = useState<WardTenantItem[]>([]);
   const [name, setName] = useState("");
@@ -161,7 +164,7 @@ export default function AdminWardRoute() {
                     </Badge>
                   </td>
                   <td className="px-3.5 py-3 text-right">
-                    {outlet?.switchTenant && w.slug !== outlet.activeTenantSlug && (
+                    {canSwitchTenants && outlet?.switchTenant && w.slug !== outlet.activeTenantSlug && (
                       <Button
                         type="button"
                         variant="outline"

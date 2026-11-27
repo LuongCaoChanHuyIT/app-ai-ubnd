@@ -124,7 +124,7 @@ class LiveVerifyTests(unittest.TestCase):
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
                     self.wfile.write(
-                        json.dumps({"items": [{"id": i} for i in range(32)]}).encode("utf-8")
+                        json.dumps({"indicators": [{"id": i} for i in range(32)]}).encode("utf-8")
                     )
                     return
                 if self.path == "/api/dieu-hanh/trung-tam":
@@ -132,15 +132,15 @@ class LiveVerifyTests(unittest.TestCase):
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
                     self.wfile.write(
-                        json.dumps({"kpis": {"total_tasks": 12}}).encode("utf-8")
+                        json.dumps({"north_star_kpis": [{"key": f"k{i}"} for i in range(6)]}).encode("utf-8")
                     )
                     return
-                if self.path == "/api/van-ban/soan-thao/templates":
+                if self.path == "/api/soan-thao/catalog":
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
                     self.wfile.write(
-                        json.dumps({"templates": [{"slug": f"s-{i}"} for i in range(15)]}).encode("utf-8")
+                        json.dumps({"doc_types": [{"slug": f"s-{i}"} for i in range(15)]}).encode("utf-8")
                     )
                     return
                 self.send_response(404)
