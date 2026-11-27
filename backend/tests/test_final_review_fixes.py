@@ -22,6 +22,8 @@ def _load_verifier():
     spec = importlib.util.spec_from_file_location("verify_live_deployment", VERIFIER_PATH)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
+    import sys as _sys
+    _sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 

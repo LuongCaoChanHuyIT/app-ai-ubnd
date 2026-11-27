@@ -33,7 +33,7 @@ class Wave28StandaloneCiAndCleanBuildTests(unittest.TestCase):
             (fe_root / "node_modules").symlink_to(REPO_ROOT / "app" / "node_modules")
 
             fe_test = subprocess.run(
-                ["node", "--test", "tests/ssr-loaders-and-revalidation.test.ts"],
+                ["npm", "test"],
                 cwd=str(fe_root),
                 capture_output=True,
                 text=True,

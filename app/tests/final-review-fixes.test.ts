@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -30,56 +31,63 @@ test("Final Review Fix #4 & #14: vb-soan-thao-editor redirects unknown :docSlug 
   );
 
   // 3. Also verify live SSR HTTP 302 redirect on unknown :docSlug when authenticated
-  const mockBe = http.createServer((req, res) => {
-    const u = req.url ?? "/";
-    res.writeHead(200, { "Content-Type": "application/json" });
-    if (u.startsWith("/api/auth/me")) {
+  const serverBuildUrl = new URL("../build/server/index.js", import.meta.url);
+  if (!fs.existsSync(serverBuildUrl)) {
+    execFileSync("npm", ["run", "build"], { cwd: APP_DIR, stdio: "inherit" });
+  }
+  const prevBase = process.env.API_BASE_URL;
+  let mockBe: http.Server | null = null;
+  let ssrSrv: http.Server | null = null;
+  try {
+    mockBe = http.createServer((req, res) => {
+      const u = req.url ?? "/";
+      res.writeHead(200, { "Content-Type": "application/json" });
+      if (u.startsWith("/api/auth/me")) {
+        res.end(
+          JSON.stringify({
+            user: {
+              id: 1,
+              email: "tsh.co@tshorg.vn",
+              full_name: "Admin",
+              position: "Chủ sở hữu",
+              role: "owner",
+              rbac_role: "super_admin",
+              agency_id: "UBND",
+              department_id: "VP",
+              private_repo_access: true,
+              can_manage_docs: true,
+              can_approve_doc_requests: true,
+              can_manage_tasks: true,
+              active: true,
+              created_at: "",
+            },
+            tenant_slug: "default",
+            commune_name: "Phường Chợ Quán",
+          }),
+        );
+        return;
+      }
       res.end(
         JSON.stringify({
-          user: {
-            id: 1,
-            email: "tsh.co@tshorg.vn",
-            full_name: "Admin",
-            position: "Chủ sở hữu",
-            role: "owner",
-            rbac_role: "super_admin",
-            agency_id: "UBND",
-            department_id: "VP",
-            private_repo_access: true,
-            can_manage_docs: true,
-            can_approve_doc_requests: true,
-            can_manage_tasks: true,
-            active: true,
-            created_at: "",
-          },
-          tenant_slug: "default",
           commune_name: "Phường Chợ Quán",
+          active_tenant_slug: "default",
+          available_tenants: [{ slug: "default", commune_name: "Phường Chợ Quán" }],
+          departments: [],
+          demo_accounts: [],
+          notifications: [],
+          unread_count: 0,
         }),
       );
-      return;
-    }
-    res.end(
-      JSON.stringify({
-        commune_name: "Phường Chợ Quán",
-        active_tenant_slug: "default",
-        available_tenants: [{ slug: "default", commune_name: "Phường Chợ Quán" }],
-        departments: [],
-        demo_accounts: [],
-        notifications: [],
-        unread_count: 0,
-      }),
-    );
-  });
-  await new Promise<void>((r) => mockBe.listen(0, "127.0.0.1", () => r()));
-  const bePort = (mockBe.address() as { port: number }).port;
-  const prevBase = process.env.API_BASE_URL;
-  process.env.API_BASE_URL = `http://127.0.0.1:${bePort}`;
-  // @ts-expect-error untyped ESM SSR handler
-  const { default: ssrHandler } = await import("../api/ssr.js");
-  const ssrSrv = http.createServer(ssrHandler);
-  await new Promise<void>((r) => ssrSrv.listen(0, "127.0.0.1", () => r()));
-  const ssrPort = (ssrSrv.address() as { port: number }).port;
-  try {
+    });
+    await new Promise<void>((r) => mockBe!.listen(0, "127.0.0.1", () => r()));
+    const bePort = (mockBe.address() as { port: number }).port;
+    process.env.API_BASE_URL = `http://127.0.0.1:${bePort}`;
+    // @ts-expect-error untyped ESM SSR handler
+    const { default: ssrHandler } = await import("../api/ssr.js");
+    ssrSrv = http.createServer(ssrHandler);
+    await new Promise<void>((r) => ssrSrv!.listen(0, "127.0.0.1", () => r()));
+    const ssrPort = (ssrSrv.address() as { port: number }).port;
+
     const badSlugRes = await fetch(
       `http://127.0.0.1:${ssrPort}/van-ban/soan-thao/khong-ton-tai`,
       {
@@ -92,8 +100,8 @@ test("Final Review Fix #4 & #14: vb-soan-thao-editor redirects unknown :docSlug 
   } finally {
     if (prevBase === undefined) delete process.env.API_BASE_URL;
     else process.env.API_BASE_URL = prevBase;
-    await new Promise<void>((r) => ssrSrv.close(() => r()));
-    await new Promise<void>((r) => mockBe.close(() => r()));
+    if (ssrSrv) await new Promise<void>((r) => ssrSrv!.close(() => r()));
+    if (mockBe) await new Promise<void>((r) => mockBe!.close(() => r()));
   }
 });
 
