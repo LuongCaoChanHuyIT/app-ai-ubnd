@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import http from "node:http";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { proxyApiRequest } from "../app/routes/api-proxy.ts";
 import {
   shouldRevalidateM04,
@@ -226,12 +229,18 @@ test("SSR runtime (api/ssr.js): unauthenticated redirect, fail-closed /api/auth/
     res.end(JSON.stringify({ documents: [], requests: [] }));
   });
 
-  process.env.API_BASE_URL = mockBackend.baseUrl;
-  // @ts-expect-error untyped ESM SSR handler
-  const { default: ssrHandler } = await import("../api/ssr.js");
-  const ssr = await startServer(ssrHandler);
-
+  let ssr: { server: http.Server; baseUrl: string } | null = null;
   try {
+    process.env.API_BASE_URL = mockBackend.baseUrl;
+    const serverBuildUrl = new URL("../build/server/index.js", import.meta.url);
+    if (!fs.existsSync(serverBuildUrl)) {
+      const appRoot = fileURLToPath(new URL("..", import.meta.url));
+      execFileSync("npm", ["run", "build"], { cwd: appRoot, stdio: "inherit" });
+    }
+    // @ts-expect-error untyped ESM SSR handler
+    const { default: ssrHandler } = await import("../api/ssr.js");
+    ssr = await startServer(ssrHandler);
+
     // 1. Unauthenticated request -> 302 to /dang-nhap?next=...
     const unauthRes = await fetch(`${ssr.baseUrl}/soan-thao-kiem-tra?dept=KT`, {
       redirect: "manual",
@@ -296,7 +305,9 @@ test("SSR runtime (api/ssr.js): unauthenticated redirect, fail-closed /api/auth/
     } else {
       process.env.API_BASE_URL = prevApiBase;
     }
-    await closeServer(ssr.server);
+    if (ssr) {
+      await closeServer(ssr.server);
+    }
     await closeServer(mockBackend.server);
   }
 });

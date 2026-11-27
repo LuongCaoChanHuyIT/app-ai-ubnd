@@ -119,6 +119,30 @@ class LiveVerifyTests(unittest.TestCase):
                         ).encode("utf-8")
                     )
                     return
+                if self.path == "/api/dieu-hanh/kinh-te-xa-hoi":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(
+                        json.dumps({"items": [{"id": i} for i in range(32)]}).encode("utf-8")
+                    )
+                    return
+                if self.path == "/api/dieu-hanh/trung-tam":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(
+                        json.dumps({"kpis": {"total_tasks": 12}}).encode("utf-8")
+                    )
+                    return
+                if self.path == "/api/van-ban/soan-thao/templates":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(
+                        json.dumps({"templates": [{"slug": f"s-{i}"} for i in range(15)]}).encode("utf-8")
+                    )
+                    return
                 self.send_response(404)
                 self.end_headers()
 
@@ -127,7 +151,7 @@ class LiveVerifyTests(unittest.TestCase):
                 return
 
             def do_GET(self) -> None:
-                if self.path in ("/", "/?dept=VP"):
+                if self.path in ("/", "/?dept=VP", "/ai/hoi-dap", "/dieu-hanh", "/dashboard/kinh-te-xa-hoi"):
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.end_headers()
@@ -163,6 +187,7 @@ class LiveVerifyTests(unittest.TestCase):
                 timeout_sec=3.0,
                 max_attempts=3,
                 retry_delay_sec=0.05,
+                verify_digital_ward=True,
             )
             self.assertGreaterEqual(state["health_calls"], 2)
             self.assertEqual(report["backend_health"], "PASS")
@@ -173,6 +198,8 @@ class LiveVerifyTests(unittest.TestCase):
             self.assertEqual(report["frontend_ssr_civic_ui"], "PASS")
             self.assertEqual(report["frontend_hello_roundtrip"], "PASS")
             self.assertEqual(report["frontend_api_proxy"], "PASS")
+            self.assertEqual(report["backend_digital_ward_ktxh_32"], "PASS")
+            self.assertEqual(report["frontend_digital_ward_18_routes_ssr"], "PASS")
         finally:
             be_srv.shutdown()
             be_srv.server_close()

@@ -359,9 +359,45 @@ test("Wave 7 WIG & WCAG 2.2 invariants: zero unlabeled Input/Textarea in workspa
   const featureTsx = [
     ...walkTsx(path.join(APP_DIR, "app/routes")),
     ...walkTsx(path.join(APP_DIR, "app/components/ai")),
+    ...walkTsx(path.join(APP_DIR, "app/components/executive")),
     ...walkTsx(path.join(APP_DIR, "app/components/workspace")),
     ...walkTsx(path.join(APP_DIR, "app/components/layout")),
   ];
+
+  for (const file of featureTsx) {
+    const rel = path.relative(APP_DIR, file);
+    const src = fs.readFileSync(file, "utf-8");
+
+    assert.doesNotMatch(
+      src,
+      /\btransition-all\b/,
+      `${rel} must not use transition-all`,
+    );
+    assert.doesNotMatch(
+      src,
+      /"[^"\n]*\.\.\.[^"\n]*"/,
+      `${rel} must use typographic ellipsis (…) instead of ASCII ... in string literals`,
+    );
+  }
+
+  for (const kpiRoute of [
+    "exec-kt-xh.tsx",
+    "exec-command-center.tsx",
+    "exec-officer-workload.tsx",
+    "vb-cong-viec.tsx",
+    "vb-den-list.tsx",
+    "vb-di-list.tsx",
+    "vb-soan-thao-editor.tsx",
+    "kb-data-center.tsx",
+    "kb-review-queue.tsx",
+  ]) {
+    const src = fs.readFileSync(path.join(APP_DIR, "app/routes", kpiRoute), "utf-8");
+    assert.match(
+      src,
+      /\btabular-nums\b/,
+      `${kpiRoute} must use tabular-nums on numeric metrics/tables`,
+    );
+  }
 
   for (const file of featureTsx) {
     const rel = path.relative(APP_DIR, file);

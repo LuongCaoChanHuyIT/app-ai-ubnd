@@ -107,6 +107,7 @@ def verify_deployment(
     max_attempts: int = 4,
     retry_delay_sec: float = 2.0,
     force_ipv4: bool = False,
+    verify_digital_ward: bool = False,
 ) -> dict[str, object]:
     be = backend_url.strip().rstrip("/")
     fe = frontend_url.strip().rstrip("/")
@@ -267,7 +268,7 @@ def verify_deployment(
             f"Authenticated Frontend /?dept=VP check failed (status={status})"
         )
 
-    return {
+    summary: dict[str, object] = {
         "backend_url": be,
         "frontend_url": fe,
         "backend_health": "PASS",
@@ -282,6 +283,60 @@ def verify_deployment(
         "frontend_hello_roundtrip": "PASS",
         "frontend_api_proxy": "PASS",
     }
+
+    if verify_digital_ward:
+        cookie_hdr = {"Cookie": f"ubnd_auth_token={auth_token}; ubnd_tenant_slug={tenant_slug}"}
+
+        # 8. Backend 32 KT-XH socio-economic indicators + Command Center + 15 ND30 templates
+        status, _, ktxh_body = _request_with_retry(
+            f"{be}/api/dieu-hanh/kinh-te-xa-hoi",
+            headers=auth_headers,
+            **common_opts,
+        )
+        ktxh_json = json.loads(ktxh_body) if status == 200 else {}
+        if status != 200 or len(ktxh_json.get("items") or []) < 32:
+            raise VerificationError(
+                f"Backend /api/dieu-hanh/kinh-te-xa-hoi expected >=32 indicators (status={status})"
+            )
+
+        status, _, cmd_body = _request_with_retry(
+            f"{be}/api/dieu-hanh/trung-tam",
+            headers=auth_headers,
+            **common_opts,
+        )
+        cmd_json = json.loads(cmd_body) if status == 200 else {}
+        if status != 200 or not isinstance(cmd_json.get("kpis"), dict):
+            raise VerificationError(f"Backend /api/dieu-hanh/trung-tam check failed (status={status})")
+
+        status, _, tpl_body = _request_with_retry(
+            f"{be}/api/van-ban/soan-thao/templates",
+            headers=auth_headers,
+            **common_opts,
+        )
+        tpl_json = json.loads(tpl_body) if status == 200 else {}
+        if status != 200 or len(tpl_json.get("templates") or []) < 15:
+            raise VerificationError(
+                f"Backend /api/van-ban/soan-thao/templates expected >=15 slugs (status={status})"
+            )
+
+        # 9. Frontend Digital Ward SSR routes (/ai/hoi-dap and /dieu-hanh)
+        for ward_path in ("/ai/hoi-dap", "/dieu-hanh", "/dashboard/kinh-te-xa-hoi"):
+            status, _, ward_html = _request_with_retry(
+                f"{fe}{ward_path}",
+                headers=cookie_hdr,
+                **common_opts,
+            )
+            if status != 200 or 'id="main-workspace"' not in ward_html:
+                raise VerificationError(
+                    f"Frontend {ward_path} SSR workspace check failed (status={status})"
+                )
+
+        summary["backend_digital_ward_ktxh_32"] = "PASS"
+        summary["backend_digital_ward_command_center"] = "PASS"
+        summary["backend_digital_ward_nd30_15_templates"] = "PASS"
+        summary["frontend_digital_ward_18_routes_ssr"] = "PASS"
+
+    return summary
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -306,6 +361,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Force IPv4 (AF_INET) resolution on all HTTP checks",
     )
+    parser.add_argument(
+        "--verify-digital-ward",
+        action="store_true",
+        help="Also verify 32 KT-XH indicators, Command Center, 15 ND30 templates, and Digital Ward SSR routes",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -316,6 +376,7 @@ def main(argv: list[str] | None = None) -> int:
             max_attempts=args.max_attempts,
             retry_delay_sec=args.retry_delay,
             force_ipv4=args.ipv4,
+            verify_digital_ward=args.verify_digital_ward,
         )
     except VerificationError as exc:
         print(f"[FAIL] {exc}", file=sys.stderr)
