@@ -1155,6 +1155,25 @@ def patch_task_v2(
                         """,
                         (now, int(inc_id)),
                     )
+
+        if next_stage in {"dang_xu_ly", "cho_duyet"}:
+            conn.execute(
+                """
+                UPDATE citizen_feedbacks
+                SET status = 'dang_xu_ly', updated_at = ?
+                WHERE task_id = ? AND status = 'tiep_nhan'
+                """,
+                (now, task_id),
+            )
+        elif next_stage == "da_xong" or next_status == "hoan_thanh":
+            conn.execute(
+                """
+                UPDATE citizen_feedbacks
+                SET status = 'da_xu_ly', updated_at = ?
+                WHERE task_id = ? AND status != 'da_xu_ly'
+                """,
+                (now, task_id),
+            )
         if req.workflow_stage == "cho_duyet":
             task_agency = str(t.get("agency_id") or "UBND").upper()
             task_dept = str(t.get("department_id") or "").upper()

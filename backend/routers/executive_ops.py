@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from backend.auth import ActorContext, get_actor
 from backend.db import get_conn, log_audit, utc_now_iso
 from backend.schemas import (
+    CitizenFeedbackAssignRequest,
     CitizenFeedbackCreateRequest,
     CitizenFeedbackPatchRequest,
     KtXhIndicatorPatchRequest,
@@ -766,6 +767,113 @@ def patch_citizen_feedback(
             conn.execute("SELECT * FROM citizen_feedbacks WHERE id = ?", (fb_id,)).fetchone()
         )
     return {"feedback": updated}
+
+
+@router.post("/phan-anh/{fb_id}/assign", status_code=201)
+def assign_citizen_feedback_task(
+    fb_id: int,
+    req: CitizenFeedbackAssignRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    if not _is_ward_admin(actor) and actor.rbac_role not in {"agency_leader", "dept_head"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Chỉ Lãnh đạo cơ quan, Trưởng phòng hoặc Quản trị viên mới được giao nhiệm vụ xử lý phản ánh hiện trường.",
+        )
+
+    now = utc_now_iso()
+    assignee_email = req.assignee_email.strip().lower()
+    with get_conn(actor.db_path) as conn:
+        row = conn.execute("SELECT * FROM citizen_feedbacks WHERE id = ?", (fb_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phản ánh hiện trường.")
+        fb = dict(row)
+        fb_agency = str(fb.get("agency_id") or "UBND").upper()
+        if not _is_ward_admin(actor) and fb_agency != actor.agency_id.upper():
+            raise HTTPException(
+                status_code=403,
+                detail="Không được giao việc đối với phản ánh thuộc cơ quan khác.",
+            )
+
+        u_row = conn.execute(
+            "SELECT full_name, department_id, agency_id FROM users_rbac WHERE lower(email) = ? AND active = 1",
+            (assignee_email,),
+        ).fetchone()
+        target_dept = (
+            req.department_id.strip().upper()
+            or (str(u_row["department_id"]).upper() if u_row else str(fb.get("department_id") or "NNMT").upper())
+        )
+        if actor.rbac_role == "dept_head" and not _is_ward_admin(actor) and target_dept != actor.department_id.upper():
+            raise HTTPException(
+                status_code=403,
+                detail="Trưởng phòng chỉ được giao xử lý phản ánh trong phạm vi bộ phận phụ trách.",
+            )
+
+        assignee_display = f"{u_row['full_name']} ({assignee_email})" if u_row else assignee_email
+        sev = str(fb.get("severity") or "trung_binh")
+        sla_days = 1 if sev == "khan" else 2 if sev == "cao" else 5
+        use_due = req.due_date.strip() or (date.today() + timedelta(days=sla_days)).isoformat()
+        task_prio = "cao" if sev in {"khan", "cao"} else sev
+        task_urg = "khan" if sev == "khan" else "thuong"
+
+        t_cur = conn.execute(
+            """
+            INSERT INTO tasks(
+                title, description, department_id, assignee, due_date, priority, status,
+                progress, ref_doc_number, reminder_count, created_at, updated_at,
+                agency_id, workflow_stage, my_role, urgency, coordinators_json, needs_reply_doc, incoming_doc_id
+            ) VALUES (?, ?, ?, ?, ?, ?, 'cho_xu_ly', 0, ?, 0, ?, ?, ?, 'moi_giao', 'chu_tri', ?, '[]', 0, NULL)
+            """,
+            (
+                f"Xử lý phản ánh {fb['code']}: {fb['title'][:180]}",
+                req.note.strip() or f"Xử lý phản ánh hiện trường {fb['code']} tại {fb['neighborhood']}.",
+                target_dept,
+                assignee_display,
+                use_due,
+                task_prio,
+                str(fb["code"]),
+                now,
+                now,
+                fb_agency,
+                task_urg,
+            ),
+        )
+        task_id = int(t_cur.lastrowid)
+
+        conn.execute(
+            """
+            UPDATE citizen_feedbacks
+            SET task_id = ?, department_id = ?, status = 'dang_xu_ly', updated_at = ?
+            WHERE id = ?
+            """,
+            (task_id, target_dept, now, fb_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO notifications(recipient_email, agency_id, title, body, link_href, category, is_read, created_at)
+            VALUES (?, ?, ?, ?, '/van-ban/cong-viec?tab=can_lam', 'cong_viec', 0, ?)
+            """,
+            (
+                assignee_email,
+                fb_agency,
+                f"Giao xử lý phản ánh hiện trường {fb['code']}",
+                f"{fb['title']} ({fb['neighborhood']} — Hạn SLA: {use_due})",
+                now,
+            ),
+        )
+        conn.commit()
+        updated_fb = dict(conn.execute("SELECT * FROM citizen_feedbacks WHERE id = ?", (fb_id,)).fetchone())
+        created_task = dict(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone())
+
+    log_audit(
+        actor.email,
+        actor.department_id,
+        "PHAN_ANH",
+        "ASSIGN_FEEDBACK",
+        f"Giao phản ánh {fb['code']} -> công việc #{task_id} cho {assignee_email}",
+        actor.db_path,
+    )
+    return {"feedback": updated_fb, "task": created_task}
 
 
 @router.get("/lich-hop")

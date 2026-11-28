@@ -486,12 +486,13 @@ def require_doc_approver_actor(
 
 def enforce_dept_scope(actor: ActorContext, target_dept_id: str) -> None:
     normalized = (target_dept_id or "").strip().upper()
+    actor_dept = (actor.department_id or "").strip().upper()
     is_ward_wide = actor.role == "owner" or actor.rbac_role in {
         "super_admin",
         "ward_admin",
         "agency_leader",
     }
-    if not is_ward_wide and actor.department_id != normalized:
+    if not is_ward_wide and actor_dept != normalized:
         raise HTTPException(
             status_code=403,
             detail=(

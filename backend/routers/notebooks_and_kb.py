@@ -726,7 +726,12 @@ def _can_actor_see_update_request(
     if is_admin:
         return True
     req_dept = str(req_row.get("department_id") or "VP").upper()
-    req_agency = dept_agency_map.get(req_dept, "DU" if req_dept.startswith("DU") else "UBND")
+    stored_ag = str(req_row.get("agency_id") or "").strip().upper()
+    req_agency = (
+        stored_ag
+        if stored_ag and stored_ag != "UBND"
+        else dept_agency_map.get(req_dept, "DU" if req_dept.startswith("DU") else (stored_ag or "UBND"))
+    )
     if req_agency != actor.agency_id.upper():
         return False
     if actor.rbac_role in {"agency_leader", "clerk"} or actor.can_approve_doc_requests:

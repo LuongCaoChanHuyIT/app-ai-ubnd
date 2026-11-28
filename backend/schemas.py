@@ -143,7 +143,8 @@ class DocUpdateRequestCreate(TrimmedModel):
     doc_number: str = Field(..., min_length=2, max_length=120)
     title: str = Field(..., min_length=3, max_length=500)
     tier: DocTier = "trung_uong"
-    department_id: DepartmentId = "VP"
+    department_id: str = Field(default="VP", min_length=2, max_length=32)
+    replaces_doc_number: str = Field(default="", max_length=120)
     reason: str = Field(..., min_length=3, max_length=2000)
     requested_by: str = Field(default="", max_length=200)
 
@@ -590,6 +591,13 @@ class CitizenFeedbackPatchRequest(TrimmedModel):
     status: Literal["tiep_nhan", "dang_xu_ly", "da_xu_ly"] | None = None
     severity: Literal["khan", "cao", "trung_binh", "thap"] | None = None
     satisfaction_score: int | None = Field(default=None, ge=0, le=100)
+
+
+class CitizenFeedbackAssignRequest(TrimmedModel):
+    assignee_email: str = Field(..., min_length=3, max_length=200)
+    department_id: str = Field(default="NNMT", max_length=32)
+    due_date: str = Field(default="", max_length=32)
+    note: str = Field(default="", max_length=1000)
 
 
 class WardMeetingCreateRequest(TrimmedModel):

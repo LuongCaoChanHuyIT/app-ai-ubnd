@@ -623,6 +623,11 @@ def build_nd30_draft(
             )
         articles = "\n".join(f"Điều {idx}. {_end_sentence(pt)}" for idx, pt in enumerate(raw_points, start=1))
         next_art = len(raw_points) + 1
+        proposer_line = (
+            f"Theo đề nghị của {department['name']}."
+            if ag_upper in {"DU", "UBMTTQ"}
+            else f"Theo đề nghị của Công chức phụ trách bộ phận {department['name']}."
+        )
         draft_text = (
             f"{header_block}"
             f"{symbol_dateline_row}\n\n"
@@ -630,7 +635,7 @@ def build_nd30_draft(
             f"{subject_line}\n\n"
             f"{promulgator}\n\n"
             + "\n".join(legal_bases)
-            + f"\nTheo đề nghị của bộ phận {department['name']}.\n\n"
+            + f"\n{proposer_line}\n\n"
             f"QUYẾT ĐỊNH:\n\n"
             f"{articles}\n"
             f"Điều {next_art}. Quyết định này có hiệu lực thi hành kể từ ngày ký. "

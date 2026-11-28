@@ -457,25 +457,22 @@ def list_doc_update_requests(
     department_id: str | None = Query(default=None),
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
-    if not actor.can_approve_doc_requests:
-        if department_id and department_id.upper() != actor.department_id:
+    is_ward_admin = actor.role == "owner" or actor.rbac_role in {"super_admin", "ward_admin"}
+    if not actor.can_approve_doc_requests and actor.rbac_role != "agency_leader":
+        if department_id and department_id.strip().upper() != actor.department_id.upper():
             raise HTTPException(
                 status_code=403,
                 detail=f"Cán bộ phòng {actor.department_id} chỉ được xem đề nghị cập nhật của phòng mình.",
             )
-        effective_dept: str | None = actor.department_id
+        effective_dept: str | None = actor.department_id.upper()
     else:
-        effective_dept = (
-            department_id.upper()
-            if department_id and department_id.upper() in {"VP", "KT", "VHXH", "NNMT"}
-            else None
-        )
+        effective_dept = department_id.strip().upper() if department_id and department_id.strip() else None
 
     with get_conn(actor.db_path) as conn:
-        if actor.role == "owner":
+        if is_ward_admin:
             if effective_dept:
                 rows = conn.execute(
-                    "SELECT * FROM doc_update_requests WHERE department_id = ? ORDER BY id DESC",
+                    "SELECT * FROM doc_update_requests WHERE upper(department_id) = ? ORDER BY id DESC",
                     (effective_dept,),
                 ).fetchall()
             else:
@@ -488,20 +485,33 @@ def list_doc_update_requests(
                 rows = conn.execute(
                     """
                     SELECT * FROM doc_update_requests
-                    WHERE department_id = ?
-                      AND (tier != 'kho_rieng' OR (department_id = ? AND ? = 1))
+                    WHERE upper(agency_id) = ?
+                      AND upper(department_id) = ?
+                      AND (tier != 'kho_rieng' OR (upper(department_id) = ? AND ? = 1) OR ? = 1)
                     ORDER BY id DESC
                     """,
-                    (effective_dept, actor.department_id, priv_flag),
+                    (
+                        actor.agency_id.upper(),
+                        effective_dept,
+                        actor.department_id.upper(),
+                        priv_flag,
+                        1 if actor.rbac_role == "agency_leader" else 0,
+                    ),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     """
                     SELECT * FROM doc_update_requests
-                    WHERE tier != 'kho_rieng' OR (department_id = ? AND ? = 1)
+                    WHERE upper(agency_id) = ?
+                      AND (tier != 'kho_rieng' OR (upper(department_id) = ? AND ? = 1) OR ? = 1)
                     ORDER BY id DESC
                     """,
-                    (actor.department_id, priv_flag),
+                    (
+                        actor.agency_id.upper(),
+                        actor.department_id.upper(),
+                        priv_flag,
+                        1 if actor.rbac_role == "agency_leader" else 0,
+                    ),
                 ).fetchall()
     return {"requests": [dict(r) for r in rows]}
 
@@ -511,23 +521,42 @@ def create_doc_update_request(
     req: DocUpdateRequestCreate,
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
-    enforce_dept_scope(actor, req.department_id)
+    dept_clean = req.department_id.strip().upper()
+    enforce_dept_scope(actor, dept_clean)
     now = utc_now_iso()
     requester = actor.email
+    replaces_clean = req.replaces_doc_number.strip()
     with get_conn(actor.db_path) as conn:
+        dept_exists = conn.execute(
+            "SELECT id, agency_id FROM departments WHERE upper(id) = ?",
+            (dept_clean,),
+        ).fetchone()
+        if not dept_exists and dept_clean not in {"VP", "KT", "VHXH", "NNMT", "TTPVHCC", "DU_VP", "DU_XD", "DU_UBKT", "MTTQ"}:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Mã bộ phận '{dept_clean}' không thuộc danh mục phòng ban của đơn vị.",
+            )
+        req_agency = (
+            str(dept_exists["agency_id"]).upper()
+            if dept_exists and (actor.role == "owner" or actor.rbac_role in {"super_admin", "ward_admin"})
+            else actor.agency_id.upper()
+        )
         cur = conn.execute(
             """
             INSERT INTO doc_update_requests(
-                doc_number, title, tier, department_id, reason, requested_by, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'cho_duyet', ?)
+                doc_number, title, tier, department_id, reason, requested_by, status,
+                agency_id, replaces_doc_number, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'cho_duyet', ?, ?, ?)
             """,
             (
                 req.doc_number.strip(),
                 req.title.strip(),
                 req.tier,
-                req.department_id,
+                dept_clean,
                 req.reason.strip(),
                 requester,
+                req_agency,
+                replaces_clean,
                 now,
             ),
         )
@@ -542,7 +571,7 @@ def create_doc_update_request(
 
     log_audit(
         actor_email=actor.email,
-        department_id=req.department_id,
+        department_id=dept_clean,
         module_code="M04",
         action="REQUEST_DOC_UPDATE",
         detail=f"Đề nghị cập nhật văn bản {req.doc_number}: {req.title[:80]}",
@@ -557,18 +586,27 @@ def review_doc_update_request(
     req: DocUpdateReviewRequest,
     actor: ActorContext = Depends(require_doc_approver_actor),
 ) -> dict[str, Any]:
+    from backend.auth import assert_agency_and_security_access
+
     now = utc_now_iso()
     inserted_doc: dict[str, Any] | None = None
     with get_conn(actor.db_path) as conn:
-        existing = conn.execute(
+        existing_row = conn.execute(
             "SELECT * FROM doc_update_requests WHERE id = ?",
             (request_id,),
         ).fetchone()
-        if not existing:
+        if not existing_row:
             raise HTTPException(status_code=404, detail="Không tìm thấy đề nghị cập nhật.")
+        existing = dict(existing_row)
+        req_agency = str(existing.get("agency_id") or "UBND").upper()
+        assert_agency_and_security_access(
+            actor,
+            resource_agency_id=req_agency,
+            security_level="thuong",
+        )
         if str(existing["tier"]) == "kho_rieng":
             enforce_dept_scope(actor, str(existing["department_id"]))
-            if actor.role != "owner" and not actor.private_repo_access:
+            if actor.role != "owner" and not actor.private_repo_access and actor.rbac_role not in {"super_admin", "ward_admin", "agency_leader"}:
                 raise HTTPException(
                     status_code=403,
                     detail="Tài khoản không được cấp quyền thao tác Kho dữ liệu riêng của phòng.",
@@ -586,7 +624,7 @@ def review_doc_update_request(
 
         if req.status == "da_duyet":
             target_dept = (
-                existing["department_id"]
+                str(existing["department_id"]).upper()
                 if existing["tier"] == "kho_rieng"
                 else "ALL"
             )
@@ -602,8 +640,9 @@ def review_doc_update_request(
                 """
                 INSERT INTO official_documents(
                     doc_number, title, doc_type, tier, department_id,
-                    issuer, issued_date, status, summary, content, source_url, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'moi_cap_nhat', ?, ?, ?, ?)
+                    issuer, issued_date, status, summary, content, source_url,
+                    agency_id, validity_status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'moi_cap_nhat', ?, ?, ?, ?, 'con_hieu_luc', ?)
                 """,
                 (
                     existing["doc_number"],
@@ -616,13 +655,50 @@ def review_doc_update_request(
                     doc_summary,
                     doc_content,
                     doc_source_url,
+                    req_agency,
                     now,
                 ),
             )
+            new_doc_id = int(cur.lastrowid)
+            replaces_num = str(existing.get("replaces_doc_number") or "").strip()
+            if replaces_num:
+                replaces_folded = replaces_num.casefold()
+                if str(existing["tier"]) == "kho_rieng":
+                    cand_rows = conn.execute(
+                        """
+                        SELECT id, doc_number FROM official_documents
+                        WHERE id != ? AND tier = 'kho_rieng' AND upper(agency_id) = ?
+                        """,
+                        (new_doc_id, req_agency),
+                    ).fetchall()
+                else:
+                    cand_rows = conn.execute(
+                        """
+                        SELECT id, doc_number FROM official_documents
+                        WHERE id != ? AND tier != 'kho_rieng'
+                        """,
+                        (new_doc_id,),
+                    ).fetchall()
+                expired_ids = [
+                    int(r["id"])
+                    for r in cand_rows
+                    if str(r["doc_number"] or "").strip().casefold() == replaces_folded
+                ]
+                for old_id in expired_ids:
+                    conn.execute(
+                        """
+                        UPDATE official_documents
+                        SET validity_status = 'het_hieu_luc',
+                            status = 'het_hieu_luc',
+                            superseded_by = ?
+                        WHERE id = ?
+                        """,
+                        (str(existing["doc_number"]).strip(), old_id),
+                    )
             inserted_doc = serialize_official_doc(
                 conn.execute(
                     "SELECT * FROM official_documents WHERE id = ?",
-                    (cur.lastrowid,),
+                    (new_doc_id,),
                 ).fetchone()
             )
 

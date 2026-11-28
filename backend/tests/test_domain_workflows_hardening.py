@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from backend.db import get_conn, hash_password, init_db, utc_now_iso
 from backend.main import app
+from backend.services.legal_kb import search_official_docs_smart
 from backend.services.nd30_engine import (
     audit_nd30_draft,
     export_nd30_docx_bytes,
@@ -313,6 +314,168 @@ class DomainWorkflowsHardeningTests(unittest.TestCase):
         )
         self.assertEqual(res.status_code, 200, msg=res.text)
         self.assertIn("Trần Hưng Đạo", res.json()["extracted_text"])
+
+    def test_06_doc_update_request_preserves_8_depts_enforces_agency_and_auto_expires_replaced_rag_doc(self) -> None:
+        now = utc_now_iso()
+        with get_conn(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO official_documents(
+                    doc_number, title, doc_type, tier, department_id,
+                    issuer, issued_date, status, summary, content,
+                    agency_id, validity_status, created_at
+                ) VALUES (
+                    '01-HD/ĐU', 'Hướng dẫn sinh hoạt chi bộ năm 2024', 'Hướng dẫn', 'kho_rieng', 'DU_XD',
+                    'Đảng ủy Phường Chợ Quán', '2024-03-10', 'con_hieu_luc',
+                    'Quy trình sinh hoạt chi bộ định kỳ cũ năm 2024',
+                    'Quy trình sinh hoạt chi bộ định kỳ cũ năm 2024 tại các khu phố trực thuộc Đảng bộ phường.',
+                    'DU', 'con_hieu_luc', ?
+                )
+                """,
+                (now,),
+            )
+            conn.commit()
+
+        before_hits = search_official_docs_smart(
+            "sinh hoạt chi bộ",
+            "DU_XD",
+            db_path=self.db_path,
+            agency_id="DU",
+        )
+        self.assertIn("01-HD/ĐU", [d["doc_number"] for d in before_hits])
+
+        du_spec_hdr = self._auth_headers("du.spec@ubnd.vn")
+        du_leader_hdr = self._auth_headers("du.leader@ubnd.vn")
+        ubnd_head_hdr = self._auth_headers("vp.head@ubnd.vn")
+
+        create_req = self.client.post(
+            "/api/m04/update-requests",
+            headers=du_spec_hdr,
+            json={
+                "doc_number": "12-HD/ĐU",
+                "title": "Hướng dẫn sinh hoạt chi bộ điện tử năm 2026",
+                "tier": "kho_rieng",
+                "department_id": "DU_XD",
+                "replaces_doc_number": "01-HD/ĐU",
+                "reason": "Thay thế hướng dẫn 01-HD/ĐU đã hết hiệu lực thi hành",
+            },
+        )
+        self.assertEqual(create_req.status_code, 200, msg=create_req.text)
+        req_row = create_req.json()
+        self.assertEqual(req_row["department_id"], "DU_XD")
+        self.assertEqual(req_row["agency_id"], "DU")
+        self.assertEqual(req_row["replaces_doc_number"], "01-HD/ĐU")
+
+        # Cross-agency approver (UBND dept_head) must be blocked with 403
+        cross_review = self.client.patch(
+            f"/api/m04/update-requests/{req_row['id']}/review",
+            headers=ubnd_head_hdr,
+            json={"status": "da_duyet"},
+        )
+        self.assertEqual(cross_review.status_code, 403)
+
+        # Same-agency Party leader approves -> inserts DU doc & auto-expires 01-HD/ĐU
+        ok_review = self.client.patch(
+            f"/api/m04/update-requests/{req_row['id']}/review",
+            headers=du_leader_hdr,
+            json={
+                "status": "da_duyet",
+                "issuer": "Đảng ủy Phường Chợ Quán",
+                "issued_date": "2026-11-28",
+                "doc_type": "Hướng dẫn",
+                "summary": "Hướng dẫn sinh hoạt chi bộ trên Sổ tay đảng viên điện tử",
+                "content": "Quy trình sinh hoạt chi bộ định kỳ mới năm 2026 trên nền tảng Sổ tay đảng viên điện tử.",
+            },
+        )
+        self.assertEqual(ok_review.status_code, 200, msg=ok_review.text)
+        inserted = ok_review.json()["inserted_document"]
+        self.assertEqual(inserted["agency_id"], "DU")
+        self.assertEqual(inserted["department_id"], "DU_XD")
+
+        with get_conn(self.db_path) as conn:
+            old_doc = dict(
+                conn.execute(
+                    "SELECT status, validity_status, superseded_by FROM official_documents WHERE doc_number = '01-HD/ĐU'"
+                ).fetchone()
+            )
+        self.assertEqual(old_doc["validity_status"], "het_hieu_luc")
+        self.assertEqual(old_doc["status"], "het_hieu_luc")
+        self.assertEqual(old_doc["superseded_by"], "12-HD/ĐU")
+
+        after_hits = search_official_docs_smart(
+            "sinh hoạt chi bộ",
+            "DU_XD",
+            db_path=self.db_path,
+            agency_id="DU",
+        )
+        hit_nums = [d["doc_number"] for d in after_hits]
+        self.assertIn("12-HD/ĐU", hit_nums)
+        self.assertNotIn("01-HD/ĐU", hit_nums)
+
+    def test_07_citizen_feedback_assign_creates_sla_task_and_auto_resolves_on_completion(self) -> None:
+        vp_spec_hdr = self._auth_headers("canbo.vp@ubnd.vn")
+        owner_hdr = self._auth_headers("tsh.co@tshorg.vn")
+
+        fb = self.client.post(
+            "/api/dieu-hanh/phan-anh",
+            headers=vp_spec_hdr,
+            json={
+                "title": "Ngập nước cục bộ hẻm 142 Trần Bình Trọng sau mưa lớn",
+                "neighborhood": "Khu phố 3",
+                "field_code": "DT",
+                "severity": "khan",
+                "department_id": "NNMT",
+            },
+        ).json()["feedback"]
+        fb_id = fb["id"]
+
+        # Specialist cannot assign SLA task
+        forbidden = self.client.post(
+            f"/api/dieu-hanh/phan-anh/{fb_id}/assign",
+            headers=vp_spec_hdr,
+            json={
+                "assignee_email": "canbo.nnmt@ubnd.vn",
+                "department_id": "NNMT",
+                "due_date": "2026-12-01",
+            },
+        )
+        self.assertEqual(forbidden.status_code, 403)
+
+        assigned = self.client.post(
+            f"/api/dieu-hanh/phan-anh/{fb_id}/assign",
+            headers=owner_hdr,
+            json={
+                "assignee_email": "canbo.nnmt@ubnd.vn",
+                "department_id": "NNMT",
+                "due_date": "2026-12-01",
+                "note": "Kiểm tra hiện trường và khơi thông miệng thu nước trong 24 giờ",
+            },
+        )
+        self.assertIn(assigned.status_code, {200, 201}, msg=assigned.text)
+        payload = assigned.json()
+        task_id = payload["task"]["id"]
+        self.assertEqual(payload["feedback"]["task_id"], task_id)
+        self.assertEqual(payload["feedback"]["status"], "dang_xu_ly")
+        self.assertEqual(payload["task"]["ref_doc_number"], fb["code"])
+
+        with get_conn(self.db_path) as conn:
+            notif = conn.execute(
+                "SELECT title FROM notifications WHERE lower(recipient_email) = 'canbo.nnmt@ubnd.vn' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertIsNotNone(notif)
+        self.assertIn(fb["code"], str(notif["title"]))
+
+        # Completing the linked task automatically resolves the citizen feedback hotspot
+        done_res = self.client.patch(
+            f"/api/van-ban/cong-viec/{task_id}",
+            headers=owner_hdr,
+            json={"workflow_stage": "da_xong"},
+        )
+        self.assertEqual(done_res.status_code, 200, msg=done_res.text)
+
+        fb_list = self.client.get("/api/dieu-hanh/phan-anh", headers=owner_hdr).json()["feedbacks"]
+        matched_fb = next(item for item in fb_list if item["id"] == fb_id)
+        self.assertEqual(matched_fb["status"], "da_xu_ly")
 
 
 if __name__ == "__main__":
