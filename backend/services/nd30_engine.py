@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -170,17 +171,58 @@ def parse_commune_identity(commune_name: str) -> tuple[str, str, str]:
     return unit_upper, stripped, place_candidate
 
 
-def resolve_doc_symbol_and_kind(doc_type: str, dept_code: str) -> tuple[str, str]:
+PARTY_DOC_SYMBOLS: dict[str, str] = {
+    "Công văn": "CV/ĐU",
+    "Quyết định": "QĐ/ĐU",
+    "Nghị quyết": "NQ/ĐU",
+    "Kế hoạch": "KH/ĐU",
+    "Báo cáo": "BC/ĐU",
+    "Thông báo": "TB/ĐU",
+    "Tờ trình": "TTr/ĐU",
+    "Chỉ thị": "CT/ĐU",
+    "Chương trình": "CTr/ĐU",
+    "Phương án": "PA/ĐU",
+    "Quy chế": "QC/ĐU",
+    "Quy định": "QĐ/ĐU",
+    "Công điện": "CĐ/ĐU",
+    "Hướng dẫn": "HD/ĐU",
+    "Giấy mời": "GM/ĐU",
+    "Biên bản": "BB/ĐU",
+    "Giấy giới thiệu": "GGT/ĐU",
+}
+
+
+def format_nd30_dateline(target_date: date | None = None) -> str:
+    """Format date per Phụ lục I Nghị định 30/2020/NĐ-CP (zero-pad days <10 and months 01, 02 only)."""
+    d = target_date or date.today()
+    day_fmt = f"{d.day:02d}" if d.day < 10 else str(d.day)
+    month_fmt = f"{d.month:02d}" if d.month in {1, 2} else str(d.month)
+    return f"ngày {day_fmt} tháng {month_fmt} năm {d.year}"
+
+
+def resolve_doc_symbol_and_kind(
+    doc_type: str, dept_code: str, agency_id: str = "UBND"
+) -> tuple[str, str]:
     raw_norm = unicodedata.normalize("NFC", doc_type or "Công văn")
     key = " ".join(raw_norm.strip().lower().split())
-    if key in APPENDIX_I_SYMBOLS:
-        return APPENDIX_I_SYMBOLS[key]
     folded = fold_vietnamese(raw_norm)
-    if folded in FOLDED_APPENDIX_I_SYMBOLS:
-        return FOLDED_APPENDIX_I_SYMBOLS[folded]
-    if key == "công văn" or folded == "cong van":
-        return ("Công văn", f"UBND-{dept_code}")
-    return (raw_norm.strip().title(), f"UBND-{dept_code}")
+    if key in APPENDIX_I_SYMBOLS:
+        canonical_type, ubnd_sym = APPENDIX_I_SYMBOLS[key]
+    elif folded in FOLDED_APPENDIX_I_SYMBOLS:
+        canonical_type, ubnd_sym = FOLDED_APPENDIX_I_SYMBOLS[folded]
+    elif key == "công văn" or folded == "cong van":
+        canonical_type, ubnd_sym = ("Công văn", f"UBND-{dept_code}")
+    else:
+        canonical_type, ubnd_sym = (raw_norm.strip().title(), f"UBND-{dept_code}")
+
+    ag = (agency_id or "UBND").strip().upper()
+    if ag == "DU":
+        return (canonical_type, PARTY_DOC_SYMBOLS.get(canonical_type, "CV/ĐU"))
+    if ag == "UBMTTQ":
+        if canonical_type == "Công văn":
+            return (canonical_type, "MTTQ-BTT")
+        return (canonical_type, ubnd_sym.replace("-UBND", "-MTTQ"))
+    return (canonical_type, ubnd_sym)
 
 
 def _lower_first_unless_acronym(text: str) -> str:
@@ -427,12 +469,17 @@ def build_nd30_draft(
     db_path: Path | str | None = None,
     custom_body_lines: list[str] | None = None,
     agency_id: str = "UBND",
+    issued_date: date | None = None,
 ) -> dict[str, Any]:
     dept_id = department["id"]
     dept_code = department["code"]
+    ag_upper = (agency_id or "UBND").strip().upper()
     commune_raw = get_commune_name(db_path)
     unit_upper, unit_display, place_name = parse_commune_identity(commune_raw)
-    canonical_type, symbol_code = resolve_doc_symbol_and_kind(doc_type, dept_code)
+    canonical_type, symbol_code = resolve_doc_symbol_and_kind(doc_type, dept_code, ag_upper)
+    dateline_phrase = format_nd30_dateline(issued_date)
+    symbol_prefix = f"Số: ...-{symbol_code}" if ag_upper == "DU" else f"Số: .../{symbol_code}"
+    symbol_dateline_row = f"{symbol_prefix:<32}{place_name}, {dateline_phrase}"
     subject_line = clean_subject_title(title, canonical_type)
     resolved_auth = resolve_issuing_authority(authority_mode, canonical_type, title, key_points)
 
@@ -476,19 +523,28 @@ def build_nd30_draft(
             f"Định kỳ tổng hợp kết quả, báo cáo lãnh đạo UBND {unit_display} xem xét, chỉ đạo kịp thời.",
         ]
 
-    ag_upper = (agency_id or "UBND").strip().upper()
     if ag_upper == "DU":
         signer_block = "TM. BAN THƯỜNG VỤ ĐẢNG ỦY\n                                 BÍ THƯ"
         header_block = (
             f"ĐẢNG BỘ {unit_upper:<24}ĐẢNG CỘNG SẢN VIỆT NAM\n"
             f"ĐẢNG ỦY {unit_upper:<24}\n"
         )
+        luu_line = f"- Lưu: VPĐU, {dept_code}."
+        middle_rcpts = [
+            f"- Thường trực Đảng ủy {unit_display} (để b/c);",
+            "- Các chi bộ trực thuộc;",
+        ]
     elif ag_upper == "UBMTTQ":
         signer_block = "TM. BAN THƯỜNG TRỰC\n                                 CHỦ TỊCH"
         header_block = (
             f"ỦY BAN MTTQ VIỆT NAM            CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
             f"{unit_upper:<32}Độc lập - Tự do - Hạnh phúc\n"
         )
+        luu_line = "- Lưu: VT, MTTQ."
+        middle_rcpts = [
+            f"- Thường trực Đảng ủy, UBND {unit_display};",
+            "- Ban Công tác Mặt trận các khu phố;",
+        ]
     else:
         if resolved_auth == "chu_tich":
             signer_block = "CHỦ TỊCH"
@@ -498,12 +554,17 @@ def build_nd30_draft(
             f"ỦY BAN NHÂN DÂN                 CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
             f"{unit_upper:<32}Độc lập - Tự do - Hạnh phúc\n"
         )
+        luu_line = f"- Lưu: VT, {dept_code}."
+        middle_rcpts = [
+            f"- Thường trực Đảng ủy, HĐND {unit_display} (để b/c);",
+            f"- Các Phó Chủ tịch UBND {unit_display};",
+        ]
 
     # Build Nơi nhận without self-listing CHỦ TỊCH when CHỦ TỊCH signs directly
     if canonical_type == "Quyết định":
         last_art_num = len(raw_points) + 1
         first_recipient = f"- Như Điều {last_art_num};"
-    elif canonical_type in {"Công văn", "Tờ trình"}:
+    elif canonical_type in {"Công văn", "Tờ trình", "Giấy mời", "Giấy giới thiệu", "Công điện"}:
         first_recipient = "- Như trên;"
     else:
         first_recipient = f"- {recipient};"
@@ -511,9 +572,8 @@ def build_nd30_draft(
     noi_nhan_lines = [
         f"Nơi nhận:                        {signer_block}",
         first_recipient,
-        f"- Thường trực Đảng ủy, HĐND {unit_display} (để b/c);",
-        f"- Các Phó Chủ tịch UBND {unit_display};",
-        f"- Lưu: VT, {dept_code}.",
+        *middle_rcpts,
+        luu_line,
         "                                 (Chữ ký số, đóng dấu)",
     ]
 
@@ -521,47 +581,60 @@ def build_nd30_draft(
         t = s.rstrip()
         return t if t.endswith((".", "!", "?", ";", ":")) else f"{t}."
 
+    org_subject_name = {
+        "DU": f"Ban Thường vụ Đảng ủy {unit_display}",
+        "UBMTTQ": f"Ban Thường trực Ủy ban MTTQ Việt Nam {unit_display}",
+    }.get(
+        ag_upper,
+        f"Chủ tịch Ủy ban nhân dân {unit_display}"
+        if resolved_auth == "chu_tich"
+        else f"Ủy ban nhân dân {unit_display}",
+    )
+
     if canonical_type == "Công văn":
         numbered_body = "\n".join(f"{idx}. {_end_sentence(pt)}" for idx, pt in enumerate(raw_points, start=1))
-        basis_intro = legal_bases[-1].rstrip(";.")
-        issuing_subject = (
-            f"Chủ tịch Ủy ban nhân dân {unit_display}"
-            if resolved_auth == "chu_tich"
-            else f"Ủy ban nhân dân {unit_display}"
+        basis_intro = (
+            f"Thực hiện chương trình công tác của Đảng bộ {unit_display}"
+            if ag_upper == "DU"
+            else legal_bases[-1].rstrip(";.")
         )
         draft_text = (
             f"{header_block}"
-            f"Số: .../{symbol_code:<24}{place_name}, ngày 18 tháng 11 năm 2026\n"
+            f"{symbol_dateline_row}\n"
             f"{subject_line}\n\n"
             f"Kính gửi: {recipient}\n\n"
-            f"{basis_intro}; thực hiện nhiệm vụ quản lý nhà nước tại địa phương, "
-            f"{issuing_subject} đề nghị triển khai các nội dung sau:\n"
+            f"{basis_intro}; nhằm bảo đảm tiến độ nhiệm vụ trọng tâm tại địa phương, "
+            f"{org_subject_name} đề nghị triển khai các nội dung sau:\n"
             f"{numbered_body}\n\n"
             f"Đề nghị {recipient} nghiêm túc tổ chức thực hiện; nếu có vướng mắc kịp thời phản ánh qua "
             f"bộ phận {department['name']} để tổng hợp, báo cáo./.\n\n"
             + "\n".join(noi_nhan_lines)
         )
     elif canonical_type == "Quyết định":
-        promulgator = (
-            f"CHỦ TỊCH ỦY BAN NHÂN DÂN {unit_upper}"
-            if resolved_auth == "chu_tich"
-            else f"ỦY BAN NHÂN DÂN {unit_upper}"
-        )
+        if ag_upper == "DU":
+            promulgator = f"BAN THƯỜNG VỤ ĐẢNG ỦY {unit_upper}"
+        elif ag_upper == "UBMTTQ":
+            promulgator = f"BAN THƯỜNG TRỰC ỦY BAN MTTQ VIỆT NAM {unit_upper}"
+        else:
+            promulgator = (
+                f"CHỦ TỊCH ỦY BAN NHÂN DÂN {unit_upper}"
+                if resolved_auth == "chu_tich"
+                else f"ỦY BAN NHÂN DÂN {unit_upper}"
+            )
         articles = "\n".join(f"Điều {idx}. {_end_sentence(pt)}" for idx, pt in enumerate(raw_points, start=1))
         next_art = len(raw_points) + 1
         draft_text = (
             f"{header_block}"
-            f"Số: .../{symbol_code:<24}{place_name}, ngày 18 tháng 11 năm 2026\n\n"
+            f"{symbol_dateline_row}\n\n"
             f"QUYẾT ĐỊNH\n"
             f"{subject_line}\n\n"
             f"{promulgator}\n\n"
             + "\n".join(legal_bases)
-            + f"\nTheo đề nghị của Công chức phụ trách bộ phận {department['name']}.\n\n"
+            + f"\nTheo đề nghị của bộ phận {department['name']}.\n\n"
             f"QUYẾT ĐỊNH:\n\n"
             f"{articles}\n"
             f"Điều {next_art}. Quyết định này có hiệu lực thi hành kể từ ngày ký. "
-            f"Văn phòng HĐND và UBND, Công chức phụ trách bộ phận {department['name']} "
-            f"và {recipient} chịu trách nhiệm thi hành Quyết định này./.\n\n"
+            f"Bộ phận {department['name']} và {recipient} chịu trách nhiệm thi hành Quyết định này./.\n\n"
             + "\n".join(noi_nhan_lines)
         )
     elif canonical_type == "Tờ trình":
@@ -569,28 +642,103 @@ def build_nd30_draft(
         bases_period = legal_bases[:-1] + [legal_bases[-1].rstrip(";.") + "."]
         draft_text = (
             f"{header_block}"
-            f"Số: .../{symbol_code:<24}{place_name}, ngày 18 tháng 11 năm 2026\n\n"
+            f"{symbol_dateline_row}\n\n"
             f"TỜ TRÌNH\n"
             f"{subject_line}\n\n"
             f"Kính gửi: {recipient}\n\n"
             + "\n".join(bases_period)
-            + f"\n\nỦy ban nhân dân {unit_display} kính trình {recipient} xem xét, phê duyệt các nội dung trọng tâm sau:\n"
+            + f"\n\n{org_subject_name} kính trình {recipient} xem xét, phê duyệt các nội dung trọng tâm sau:\n"
             f"{numbered_body}\n\n"
-            f"Ủy ban nhân dân {unit_display} kính trình {recipient} xem xét, quyết định./.\n\n"
+            f"{org_subject_name} kính trình {recipient} xem xét, quyết định./.\n\n"
+            + "\n".join(noi_nhan_lines)
+        )
+    elif canonical_type == "Giấy mời":
+        prep_lines = "\n".join(f"- {_end_sentence(pt)}" for pt in raw_points)
+        meet_date = format_nd30_dateline((issued_date or date.today()) + timedelta(days=2))
+        draft_text = (
+            f"{header_block}"
+            f"{symbol_dateline_row}\n\n"
+            f"GIẤY MỜI\n"
+            f"{subject_line}\n\n"
+            f"Trân trọng kính mời: {recipient}.\n\n"
+            f"{org_subject_name} tổ chức buổi làm việc với các nội dung cụ thể như sau:\n"
+            f"1. Thành phần: Lãnh đạo {unit_display}, đại diện {department['name']} và thành phần được mời.\n"
+            f"2. Thời gian: 08 giờ 00 phút, {meet_date}.\n"
+            f"3. Địa điểm: Phòng họp trụ sở {unit_display}.\n"
+            f"4. Nội dung và phân công chuẩn bị:\n{prep_lines}\n\n"
+            f"Đề nghị các đại biểu sắp xếp công việc tham dự đúng thành phần và thời gian quy định./.\n\n"
+            + "\n".join(noi_nhan_lines)
+        )
+    elif canonical_type == "Biên bản":
+        discussion_lines = "\n".join(f"{idx}. {_end_sentence(pt)}" for idx, pt in enumerate(raw_points, start=1))
+        draft_text = (
+            f"{header_block}"
+            f"{symbol_dateline_row}\n\n"
+            f"BIÊN BẢN\n"
+            f"{subject_line}\n\n"
+            f"Hôm nay, vào lúc 08 giờ 30 phút, {dateline_phrase}, tại trụ sở {unit_display}, chúng tôi gồm:\n\n"
+            f"I. THÀNH PHẦN THAM DỰ\n"
+            f"1. Chủ trì: Đại diện Lãnh đạo {unit_display}.\n"
+            f"2. Thư ký: Công chức bộ phận {department['name']}.\n"
+            f"3. Thành phần tham gia: {recipient}.\n\n"
+            f"II. NỘI DUNG LÀM VIỆC\n"
+            f"{discussion_lines}\n\n"
+            f"III. KẾT LUẬN VÀ THỐNG NHẤT\n"
+            f"Các thành viên tham dự thống nhất nội dung biên bản để phối hợp tổ chức thực hiện theo đúng quy định pháp luật.\n"
+            f"Biên bản kết thúc vào lúc 10 giờ 30 phút cùng ngày, đã đọc lại cho toàn thể thành phần tham dự cùng nghe, nhất trí thông qua và ký tên dưới đây./.\n\n"
+            f"THƯ KÝ                           NGƯỜI CHỦ TRÌ\n"
+            f"(Ký, ghi rõ họ tên)              (Ký, ghi rõ họ tên, đóng dấu)"
+        )
+    elif canonical_type == "Giấy giới thiệu":
+        valid_until = format_nd30_dateline((issued_date or date.today()) + timedelta(days=15))
+        purpose_clean = clean_subject_title(title, "Báo cáo")
+        draft_text = (
+            f"{header_block}"
+            f"{symbol_dateline_row}\n\n"
+            f"GIẤY GIỚI THIỆU\n\n"
+            f"{org_subject_name}\n"
+            f"Trân trọng giới thiệu:\n"
+            f"Ông/Bà: Cán bộ chuyên trách bộ phận {department['name']}.\n"
+            f"Chức vụ: Công chức {department['name']} — {unit_display}.\n"
+            f"Được cử đến: {recipient}.\n"
+            f"Về việc: {_end_sentence(purpose_clean)}\n\n"
+            f"Đề nghị Quý cơ quan, đơn vị tạo điều kiện thuận lợi để Ông/Bà có tên nêu trên hoàn thành nhiệm vụ.\n"
+            f"Giấy này có giá trị đến hết {valid_until}./.\n\n"
+            + "\n".join(noi_nhan_lines)
+        )
+    elif canonical_type == "Công điện":
+        numbered_body = "\n".join(f"{idx}. {_end_sentence(pt)}" for idx, pt in enumerate(raw_points, start=1))
+        basis_intro = legal_bases[-1].rstrip(";.")
+        draft_text = (
+            f"{header_block}"
+            f"{symbol_dateline_row}\n\n"
+            f"CÔNG ĐIỆN\n"
+            f"{subject_line}\n\n"
+            f"{org_subject_name.upper()} ĐIỆN:\n"
+            f"- {recipient};\n"
+            f"- Bộ phận {department['name']}.\n\n"
+            f"{basis_intro}; trước yêu cầu xử lý khẩn trương nhiệm vụ tại địa bàn, yêu cầu triển khai ngay các nội dung sau:\n"
+            f"{numbered_body}\n\n"
+            f"Yêu cầu các đơn vị, bộ phận nghiêm túc trực ban, tổ chức thực hiện và báo cáo kết quả kịp thời./.\n\n"
             + "\n".join(noi_nhan_lines)
         )
     else:
-        # Kế hoạch, Báo cáo, Thông báo, Chương trình...
+        # Kế hoạch, Báo cáo, Thông báo, Chương trình, Hướng dẫn, Quy chế, Quy định, Phương án...
         numbered_body = "\n".join(f"{idx}. {_end_sentence(pt)}" for idx, pt in enumerate(raw_points, start=1))
         bases_period = legal_bases[:-1] + [legal_bases[-1].rstrip(";.") + "."]
+        header_bases = (
+            f"Căn cứ Quy chế làm việc của Đảng ủy {unit_display}."
+            if ag_upper == "DU"
+            else "\n".join(bases_period)
+        )
         section_one = "I. KẾT QUẢ VÀ NỘI DUNG ĐÁNH GIÁ" if canonical_type == "Báo cáo" else "I. NỘI DUNG TRIỂN KHAI TRỌNG TÂM"
         section_two = "II. ĐỀ XUẤT, KIẾN NGHỊ" if canonical_type == "Báo cáo" else "II. TỔ CHỨC THỰC HIỆN"
         draft_text = (
             f"{header_block}"
-            f"Số: .../{symbol_code:<24}{place_name}, ngày 18 tháng 11 năm 2026\n\n"
+            f"{symbol_dateline_row}\n\n"
             f"{canonical_type.upper()}\n"
             f"{subject_line}\n\n"
-            + "\n".join(bases_period)
+            + header_bases
             + f"\n\n{section_one}\n{numbered_body}\n\n"
             f"{section_two}\n"
             f"Giao bộ phận {department['name']} chủ trì theo dõi, đôn đốc thực hiện {canonical_type.lower()} này, "
@@ -603,7 +751,7 @@ def build_nd30_draft(
         "doc_type": doc_type,
         "title": title,
         "authority_mode": resolved_auth,
-        "symbol": f".../{symbol_code}",
+        "symbol": f"...-{symbol_code}" if ag_upper == "DU" else f".../{symbol_code}",
         "draft_text": draft_text,
     }
 
@@ -613,12 +761,22 @@ def audit_nd30_draft(
     doc_type: str,
     draft_text: str,
     db_path: Path | str | None = None,
+    agency_id: str = "UBND",
 ) -> dict[str, Any]:
     text = unicodedata.normalize("NFC", draft_text or "")
     text_upper = text.upper()
     text_lower = text.lower()
     text_folded = fold_vietnamese(text)
-    canonical_type, expected_symbol = resolve_doc_symbol_and_kind(doc_type, department_id)
+    ag_clean = (agency_id or "").strip().upper()
+    if ag_clean == "DU" or "ĐẢNG CỘNG SẢN VIỆT NAM" in text_upper:
+        eff_agency = "DU"
+    elif ag_clean == "UBMTTQ" or "ỦY BAN MTTQ" in text_upper:
+        eff_agency = "UBMTTQ"
+    else:
+        eff_agency = "UBND"
+    canonical_type, expected_symbol = resolve_doc_symbol_and_kind(
+        doc_type, department_id, eff_agency
+    )
 
     score = 100
     issues: list[dict[str, str]] = []
@@ -650,7 +808,19 @@ def audit_nd30_draft(
     bo_cuc_fail = False
     bo_cuc_warn = False
 
-    if "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM" not in text_upper or "ĐỘC LẬP - TỰ DO - HẠNH PHÚC" not in text_upper:
+    if eff_agency == "DU":
+        if "ĐẢNG CỘNG SẢN VIỆT NAM" not in text_upper or ("ĐẢNG ỦY" not in text_upper and "ĐẢNG BỘ" not in text_upper):
+            bo_cuc_fail = True
+            bo_cuc_notes.append("Thiếu tiêu đề 'ĐẢNG CỘNG SẢN VIỆT NAM' hoặc tên cấp ủy ban hành theo Quy định 66-QĐ/TW.")
+            add_issue(
+                "MISSING_PARTY_HEADER",
+                "bo_cuc",
+                18,
+                "error",
+                "Thiếu tiêu đề 'ĐẢNG CỘNG SẢN VIỆT NAM' hoặc tên Đảng ủy ban hành.",
+                "Trình bày tên Đảng bộ / Đảng ủy góc trên trái và 'ĐẢNG CỘNG SẢN VIỆT NAM' góc trên phải theo Quy định 66-QĐ/TW.",
+            )
+    elif "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM" not in text_upper or "ĐỘC LẬP - TỰ DO - HẠNH PHÚC" not in text_upper:
         bo_cuc_fail = True
         bo_cuc_notes.append("Thiếu Quốc hiệu hoặc Tiêu ngữ chuẩn.")
         add_issue(
@@ -674,7 +844,19 @@ def audit_nd30_draft(
             "Bổ sung dòng '[Địa danh], ngày ... tháng ... năm 2026' (ngày < 10 và tháng 01, 02 có số 0 phía trước).",
         )
 
-    if "NƠI NHẬN" not in text_upper:
+    if canonical_type == "Biên bản":
+        if "THƯ KÝ" not in text_upper or "CHỦ TRÌ" not in text_upper:
+            bo_cuc_fail = True
+            bo_cuc_notes.append("Biên bản thiếu khối chữ ký 'THƯ KÝ' và 'NGƯỜI CHỦ TRÌ'.")
+            add_issue(
+                "MISSING_MINUTES_SIGNERS",
+                "bo_cuc",
+                14,
+                "error",
+                "Biên bản thiếu hai cột chữ ký 'THƯ KÝ' và 'NGƯỜI CHỦ TRÌ' ở cuối văn bản.",
+                "Trình bày hai cột chữ ký THƯ KÝ (bên trái) và NGƯỜI CHỦ TRÌ (bên phải) theo mẫu Biên bản Phụ lục III Nghị định 30/2020/NĐ-CP.",
+            )
+    elif "NƠI NHẬN" not in text_upper:
         bo_cuc_fail = True
         bo_cuc_notes.append("Thiếu mục 'Nơi nhận:'.")
         add_issue(
@@ -685,6 +867,18 @@ def audit_nd30_draft(
             "Thiếu khối 'Nơi nhận:' ở cuối văn bản.",
             "Bổ sung mục 'Nơi nhận:' ngang hàng với quyền hạn, chức vụ của người ký.",
         )
+    elif eff_agency == "DU":
+        if not re.search(r"lưu\s*:\s*(?:vpđu|vt)", text_lower):
+            bo_cuc_fail = True
+            bo_cuc_notes.append("Mục Nơi nhận thiếu dòng 'Lưu: VPĐU...'.")
+            add_issue(
+                "MISSING_LUU_VPDU",
+                "bo_cuc",
+                12,
+                "error",
+                "Khối Nơi nhận thiếu dòng lưu trữ 'Lưu: VPĐU...'.",
+                "Thêm dòng '- Lưu: VPĐU.' ở cuối mục Nơi nhận theo Quy định 66-QĐ/TW.",
+            )
     elif not re.search(r"lưu\s*:\s*vt", text_lower):
         bo_cuc_fail = True
         bo_cuc_notes.append("Mục Nơi nhận thiếu dòng 'Lưu: VT, ...'.")
@@ -729,8 +923,32 @@ def audit_nd30_draft(
                     )
                 break
 
-    # Check (c): Symbol mismatch against doc_type
-    if canonical_type == "Công văn":
+    # Check (c): Symbol mismatch against doc_type & agency standard
+    if eff_agency == "DU":
+        if f"-{expected_symbol.lower()}" not in text_lower:
+            bo_cuc_fail = True
+            bo_cuc_notes.append(f"Ký hiệu văn bản Đảng chưa khớp chuẩn 'Số: ...-{expected_symbol}'.")
+            add_issue(
+                "SYMBOL_MISMATCH",
+                "bo_cuc",
+                14,
+                "error",
+                f"Số và ký hiệu văn bản Đảng chưa đúng mẫu 'Số: ...-{expected_symbol}' theo Quy định 66-QĐ/TW.",
+                f"Sửa dòng số và ký hiệu thành 'Số: ...-{expected_symbol}'.",
+            )
+    elif eff_agency == "UBMTTQ":
+        if f"/{expected_symbol.lower()}" not in text_lower:
+            bo_cuc_fail = True
+            bo_cuc_notes.append(f"Ký hiệu văn bản Mặt trận chưa khớp chuẩn '.../{expected_symbol}'.")
+            add_issue(
+                "SYMBOL_MISMATCH",
+                "bo_cuc",
+                14,
+                "error",
+                f"Số và ký hiệu văn bản Mặt trận thiếu '/{expected_symbol}'.",
+                f"Sửa dòng số và ký hiệu thành 'Số: .../{expected_symbol}'.",
+            )
+    elif canonical_type == "Công văn":
         has_valid_cv_sym = bool(re.search(r"/ubnd-[a-z0-9]+", text_lower)) and "/cv-ubnd" not in text_lower
         if not has_valid_cv_sym:
             bo_cuc_fail = True
@@ -770,7 +988,11 @@ def audit_nd30_draft(
     can_cu_fail = False
     can_cu_warn = False
 
-    has_can_cu = ("CĂN CỨ" in text_upper) or (canonical_type == "Công văn" and "THỰC HIỆN" in text_upper)
+    has_can_cu = (
+        ("CĂN CỨ" in text_upper)
+        or (canonical_type in {"Công văn", "Công điện"} and "THỰC HIỆN" in text_upper)
+        or canonical_type in {"Giấy mời", "Biên bản", "Giấy giới thiệu"}
+    )
     if not has_can_cu:
         can_cu_warn = True
         can_cu_notes.append("Chưa viện dẫn căn cứ pháp lý hoặc văn bản chỉ đạo đầu văn bản.")
@@ -829,7 +1051,16 @@ def audit_nd30_draft(
     has_kt_ct = "KT. CHỦ TỊCH" in text_upper
     has_chu_tich_sig = "CHỦ TỊCH" in text_upper
 
-    if not (has_tm_ubnd or has_chu_tich_sig):
+    if canonical_type == "Biên bản":
+        has_valid_sig = "THƯ KÝ" in text_upper and "CHỦ TRÌ" in text_upper
+    elif eff_agency == "DU":
+        has_valid_sig = any(k in text_upper for k in ("BÍ THƯ", "BAN THƯỜNG VỤ", "T/M ĐẢNG ỦY", "TM. ĐẢNG ỦY"))
+    elif eff_agency == "UBMTTQ":
+        has_valid_sig = "BAN THƯỜNG TRỰC" in text_upper or has_chu_tich_sig
+    else:
+        has_valid_sig = has_tm_ubnd or has_chu_tich_sig
+
+    if not has_valid_sig:
         tq_warn = True
         tq_notes.append("Thiếu thể thức quyền hạn, chức vụ người ký.")
         add_issue(
@@ -838,10 +1069,22 @@ def audit_nd30_draft(
             18,
             "error",
             "Chưa ghi rõ chức vụ và thẩm quyền người ký ban hành văn bản.",
-            "Ghi 'TM. ỦY BAN NHÂN DÂN / CHỦ TỊCH' (thẩm quyền tập thể UBND) hoặc 'CHỦ TỊCH' (thẩm quyền riêng Chủ tịch UBND).",
+            "Ghi đúng quyền hạn, chức vụ người ký theo cơ quan ban hành (TM. ỦY BAN NHÂN DÂN / CHỦ TỊCH, TM. BAN THƯỜNG VỤ / BÍ THƯ, hoặc THƯ KÝ - NGƯỜI CHỦ TRÌ).",
         )
 
-    if canonical_type == "Quyết định":
+    if canonical_type == "Giấy giới thiệu" and "CÓ GIÁ TRỊ ĐẾN HẾT" not in text_upper:
+        tq_warn = True
+        tq_notes.append("Giấy giới thiệu thiếu thời hạn hiệu lực ('Giấy này có giá trị đến hết ngày...').")
+        add_issue(
+            "MISSING_GGT_EXPIRY",
+            "tham_quyen",
+            12,
+            "warning",
+            "Giấy giới thiệu chưa ghi rõ thời hạn hiệu lực sử dụng.",
+            "Bổ sung dòng 'Giấy này có giá trị đến hết ngày ... tháng ... năm ...' cuối Giấy giới thiệu.",
+        )
+
+    if eff_agency == "UBND" and canonical_type == "Quyết định":
         if "ĐIỀU 1" not in text_upper:
             tq_fail = True
             tq_notes.append("Quyết định thiếu kết cấu 'Điều 1...'.")
@@ -895,7 +1138,7 @@ def audit_nd30_draft(
                 "Quyết định ban hành nhân danh tập thể 'ỦY BAN NHÂN DÂN' nhưng chữ ký cuối trang không ghi 'TM. ỦY BAN NHÂN DÂN'.",
                 "Thêm dòng 'TM. ỦY BAN NHÂN DÂN' phía trên chức vụ 'CHỦ TỊCH' theo khoản 7 Điều 8 Nghị định 30/2020/NĐ-CP.",
             )
-    else:
+    elif eff_agency == "UBND" and canonical_type != "Biên bản":
         speaks_as_collective_ubnd = (
             bool(re.search(r"(?<!chủ tịch\s)ủy\s+ban\s+nhân\s+dân\s+[^\n]{0,50}\b(?:đề\s+nghị|kính\s+trình|báo\s+cáo|thông\s+báo|ban\s+hành)", text_lower))
             or canonical_type in {"Kế hoạch", "Báo cáo", "Tờ trình"}

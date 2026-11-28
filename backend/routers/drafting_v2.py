@@ -133,6 +133,7 @@ def create_nd30_draft(
             doc_type=spec["doc_type"],
             draft_text=content,
             db_path=actor.db_path,
+            agency_id=actor.agency_id.upper(),
         )
         cur = conn.execute(
             """
@@ -173,6 +174,7 @@ def get_nd30_draft(
         doc_type=str(draft["doc_type"]),
         draft_text=str(draft["content"]),
         db_path=actor.db_path,
+        agency_id=str(draft["agency_id"] or "UBND"),
     )
     return {"draft": draft, "audit": audit}
 
@@ -195,6 +197,7 @@ def patch_nd30_draft(
             doc_type=str(draft["doc_type"]),
             draft_text=next_content,
             db_path=actor.db_path,
+            agency_id=str(draft["agency_id"] or "UBND"),
         )
         conn.execute(
             """
@@ -283,6 +286,7 @@ def run_nd30_draft_copilot(
             authority_mode="auto",
             db_path=actor.db_path,
             custom_body_lines=merged_clauses,
+            agency_id=str(draft["agency_id"] or "UBND"),
         )
         new_content = rebuilt["draft_text"]
         audit = audit_nd30_draft(
@@ -290,6 +294,7 @@ def run_nd30_draft_copilot(
             doc_type=str(draft["doc_type"]),
             draft_text=new_content,
             db_path=actor.db_path,
+            agency_id=str(draft["agency_id"] or "UBND"),
         )
         conn.execute(
             "UPDATE draft_documents SET content = ?, audit_score = ?, updated_at = ? WHERE id = ?",

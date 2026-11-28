@@ -352,7 +352,10 @@ class Plan3DispatchesTasksAndNd30Tests(unittest.TestCase):
             self.assertEqual(cr.status_code, 201, f"{slug}: {cr.text}")
             draft = cr.json()["draft"]
             self.assertIn("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", draft["content"])
-            self.assertIn("Nơi nhận:", draft["content"])
+            if slug == "bien-ban":
+                self.assertIn("NGƯỜI CHỦ TRÌ", draft["content"])
+            else:
+                self.assertIn("Nơi nhận:", draft["content"])
             audit_map = {c["id"]: c["status"] for c in cr.json()["audit"]["criteria"]}
             self.assertNotEqual(
                 audit_map["bo_cuc"],
