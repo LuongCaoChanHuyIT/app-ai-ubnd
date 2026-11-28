@@ -561,6 +561,29 @@ class FinalReviewFixesBackendTests(unittest.TestCase):
         self.assertEqual(m_pub.status_code, 200)
         self.assertIn("MTTQ", m_pub.json()["outgoing_document"]["signer"])
 
+    def test_10_ward_overview_returns_distinct_per_tenant_officer_counts(self) -> None:
+        owner_hdr = self._auth_headers("tsh.co@tshorg.vn")
+        clone_res = self.client.post(
+            "/api/m07/clone-tenant",
+            headers=owner_hdr,
+            json={
+                "commune_name": "UBND Phường Đa Kao",
+                "admin_email": "admin.dakao@ubnd.vn",
+            },
+        )
+        self.assertEqual(clone_res.status_code, 200, msg=clone_res.text)
+        cloned_slug = clone_res.json()["slug"]
+
+        ward_res = self.client.get("/api/org/ward", headers=owner_hdr)
+        self.assertEqual(ward_res.status_code, 200)
+        wards = ward_res.json()["wards"]
+        default_item = next(w for w in wards if w["slug"] == "default")
+        cloned_item = next(w for w in wards if w["slug"] == cloned_slug)
+        self.assertIn("officer_count", default_item)
+        self.assertIn("officer_count", cloned_item)
+        # Default ward has extra test personas seeded in setUp (> cloned ward's default 6 accounts)
+        self.assertGreater(default_item["officer_count"], cloned_item["officer_count"])
+
 
 if __name__ == "__main__":
     unittest.main()

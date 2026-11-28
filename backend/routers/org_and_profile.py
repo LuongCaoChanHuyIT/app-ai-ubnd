@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -64,18 +65,33 @@ def get_ward_overview(actor: ActorContext = Depends(get_actor)) -> dict[str, Any
         }
         ward["officer_count"] = int(officer_count)
 
+    def _count_active_officers(target_db: Path | str) -> int:
+        try:
+            p = Path(target_db)
+            if not p.is_file():
+                return 1
+            with get_conn(p) as tc:
+                return int(
+                    tc.execute(
+                        "SELECT COUNT(*) AS c FROM users_rbac WHERE active = 1"
+                    ).fetchone()["c"]
+                )
+        except Exception:
+            return 1
+
     tenants = [
         {
             "slug": "default",
             "commune_name": get_commune_name(root_db),
             "unit_type": "Phường",
             "province_name": "TP. Hồ Chí Minh",
+            "officer_count": _count_active_officers(root_db),
             "status": "hoat_dong",
         }
     ]
     with get_conn(root_db) as rconn:
         for r in rconn.execute(
-            "SELECT slug, commune_name, admin_email, created_at FROM cloned_tenants ORDER BY id ASC"
+            "SELECT slug, commune_name, admin_email, db_path, created_at FROM cloned_tenants ORDER BY id ASC"
         ).fetchall():
             tenants.append(
                 {
@@ -84,6 +100,7 @@ def get_ward_overview(actor: ActorContext = Depends(get_actor)) -> dict[str, Any
                     "admin_email": r["admin_email"],
                     "unit_type": "Phường",
                     "province_name": ward.get("province_name", "TP. Hồ Chí Minh"),
+                    "officer_count": _count_active_officers(r["db_path"]),
                     "status": "hoat_dong",
                     "created_at": r["created_at"],
                 }

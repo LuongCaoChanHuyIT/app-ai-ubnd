@@ -31,6 +31,7 @@ interface WardTenantItem {
   commune_name: string;
   unit_type: string;
   province_name: string;
+  officer_count?: number;
   status: string;
 }
 
@@ -157,7 +158,7 @@ export default function AdminWardRoute() {
                   <td className="px-3.5 py-3 border-r border-[#E5E7EB] font-mono">{w.slug === "default" ? (ward?.code ?? "phuongchoquan") : w.slug}</td>
                   <td className="px-3.5 py-3 border-r border-[#E5E7EB]">{w.unit_type}</td>
                   <td className="px-3.5 py-3 border-r border-[#E5E7EB]">{w.province_name}</td>
-                  <td className="px-3.5 py-3 border-r border-[#E5E7EB] tabular-nums">{ward?.officer_count ?? 1}</td>
+                  <td className="px-3.5 py-3 border-r border-[#E5E7EB] tabular-nums">{w.officer_count ?? ward?.officer_count ?? 1}</td>
                   <td className="px-3.5 py-3 border-r border-[#E5E7EB]">
                     <Badge className="bg-emerald-50 text-[#15803D] border border-emerald-200 text-[11px]">
                       Hoạt động

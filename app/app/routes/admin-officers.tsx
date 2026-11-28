@@ -61,6 +61,7 @@ export default function AdminOfficersRoute() {
   const [deptId, setDeptId] = useState("VP");
   const [staffCode, setStaffCode] = useState("");
   const [activeFlag, setActiveFlag] = useState(true);
+  const [newPassword, setNewPassword] = useState("");
 
   async function loadAll() {
     const [offRes, agRes, dpRes] = await Promise.all([
@@ -89,6 +90,7 @@ export default function AdminOfficersRoute() {
     setDeptId("VP");
     setStaffCode("");
     setActiveFlag(true);
+    setNewPassword("");
     setDialogOpen(true);
   }
 
@@ -102,6 +104,7 @@ export default function AdminOfficersRoute() {
     setDeptId(String(u.department_id));
     setStaffCode(u.staff_code ?? "");
     setActiveFlag(u.active);
+    setNewPassword("");
     setDialogOpen(true);
   }
 
@@ -120,6 +123,7 @@ export default function AdminOfficersRoute() {
             department_id: deptId,
             staff_code: staffCode,
             active: activeFlag,
+            ...(newPassword.trim() ? { new_password: newPassword.trim() } : {}),
           },
         });
         setStatusMsg(`Đã cập nhật tài khoản ${editingUser.email}.`);
@@ -389,6 +393,41 @@ export default function AdminOfficersRoute() {
                 </Select>
               </div>
             </div>
+            {editingUser && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div className="space-y-1">
+                  <Label>Trạng thái tài khoản</Label>
+                  <Select
+                    value={activeFlag ? "active" : "inactive"}
+                    onValueChange={(v) => setActiveFlag(v === "active")}
+                  >
+                    <SelectTrigger aria-label="Chọn trạng thái tài khoản" className="h-9 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="active" className="text-xs">
+                        Đang hoạt động
+                      </SelectItem>
+                      <SelectItem value="inactive" className="text-xs">
+                        Ngừng hoạt động (Khóa phiên)
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="off-new-password">Đặt lại mật khẩu mới (tùy chọn)</Label>
+                  <Input
+                    id="off-new-password"
+                    type="password"
+                    spellCheck={false}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Để trống nếu giữ nguyên…"
+                  />
+                </div>
+              </div>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="outline" size="sm" onClick={() => setDialogOpen(false)}>
                 Hủy

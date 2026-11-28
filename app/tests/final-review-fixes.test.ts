@@ -138,4 +138,12 @@ test("Final Review Fix #8 & #12: ward_admin / agency_leader are not department-l
     "utf-8",
   );
   assert.match(adminWardSrc, /canSwitchTenants/);
+  assert.match(adminWardSrc, /w\.officer_count/);
+
+  const adminOfficersSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/admin-officers.tsx"),
+    "utf-8",
+  );
+  assert.match(adminOfficersSrc, /id="off-new-password"/);
+  assert.match(adminOfficersSrc, /Chọn trạng thái tài khoản/);
 });
