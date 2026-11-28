@@ -1,6 +1,6 @@
 import { useEffect, useState, ViewTransition } from "react";
 import { Link, useOutletContext, useParams } from "react-router";
-import { ArrowLeft, CheckCircle2 } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Hash } from "lucide-react";
 import {
   apiRequest,
   type OutgoingDocItem,
@@ -8,6 +8,7 @@ import {
 } from "~/lib/api";
 import { ModuleHeader } from "~/components/workspace/module-surface";
 import { DocumentPaperSheet } from "~/components/workspace/nd30-paper";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 
@@ -20,9 +21,38 @@ export default function VbDiDetailPage() {
   const ctx = useOutletContext<WorkspaceOutletContext>();
   const [doc, setDoc] = useState<OutgoingDocItem | null>(null);
   const [issueNum, setIssueNum] = useState("");
+  const [suggestedNum, setSuggestedNum] = useState("");
   const [signer, setSigner] = useState("");
   const [saving, setSaving] = useState(false);
+  const [fetchingNext, setFetchingNext] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+
+  async function fetchNextIssueNumber(
+    docType: string,
+    departmentId: string,
+    applyImmediately = false,
+  ) {
+    setFetchingNext(true);
+    try {
+      const qs = new URLSearchParams({
+        doc_type: docType || "Công văn",
+        department_id: departmentId || "VP",
+      });
+      const res = await apiRequest<{
+        suggested_issue_number: string;
+        next_seq: number;
+        year: number;
+      }>(`/api/van-ban/di/next-number?${qs.toString()}`);
+      setSuggestedNum(res.suggested_issue_number);
+      if (applyImmediately) {
+        setIssueNum(res.suggested_issue_number);
+      }
+    } catch {
+      // ignore suggestion fetch errors
+    } finally {
+      setFetchingNext(false);
+    }
+  }
 
   async function loadDetail() {
     if (!docId) return;
@@ -34,6 +64,13 @@ export default function VbDiDetailPage() {
       setDoc(res.document);
       setIssueNum(res.document.issue_number || "");
       setSigner(res.document.signer || "");
+      if (!res.document.issue_number) {
+        void fetchNextIssueNumber(
+          res.document.doc_type,
+          res.document.department_id,
+          false,
+        );
+      }
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Không thể mở văn bản đi.",
@@ -114,16 +151,62 @@ export default function VbDiDetailPage() {
               <h3 className="text-sm font-bold text-[#111827]">
                 Cấp số phát hành
               </h3>
+              {doc.incoming_doc_id && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-2">
+                  <span className="text-[#4B5563]">Hồ sơ phúc đáp:</span>
+                  <Link
+                    to={`/van-ban/den/${doc.incoming_doc_id}`}
+                    className="font-mono font-bold tabular-nums text-[#004B8F] hover:underline"
+                  >
+                    Văn bản đến #{doc.incoming_doc_id}
+                  </Link>
+                </div>
+              )}
               <div className="space-y-1">
-                <label htmlFor="di-issue-num" className="font-semibold">
-                  Số và ký hiệu chính thức
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="di-issue-num" className="font-semibold">
+                    Số và ký hiệu chính thức
+                  </label>
+                  <button
+                    type="button"
+                    disabled={fetchingNext}
+                    onClick={() => {
+                      if (suggestedNum && !issueNum) {
+                        setIssueNum(suggestedNum);
+                      } else if (doc) {
+                        void fetchNextIssueNumber(
+                          doc.doc_type,
+                          doc.department_id,
+                          true,
+                        );
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-[#004B8F]/30 bg-[#EBF4FC] px-2 py-0.5 text-[11px] font-semibold text-[#004B8F] hover:bg-[#CFE3F7] transition-colors"
+                  >
+                    <Hash aria-hidden="true" className="h-3 w-3" />
+                    Lấy số tự động
+                  </button>
+                </div>
                 <Input
                   id="di-issue-num"
                   value={issueNum}
                   onChange={(e) => setIssueNum(e.target.value)}
-                  placeholder="Ví dụ: 418/UBND-VP"
+                  placeholder={
+                    suggestedNum
+                      ? `Gợi ý số kế tiếp: ${suggestedNum}`
+                      : "Ví dụ: 419/UBND-VP"
+                  }
                 />
+                {suggestedNum && !issueNum && (
+                  <div className="pt-0.5">
+                    <Badge
+                      variant="outline"
+                      className="font-mono tabular-nums text-[11px] border-[#E5E7EB]"
+                    >
+                      Số kế tiếp khả dụng: {suggestedNum}
+                    </Badge>
+                  </div>
+                )}
               </div>
               <div className="space-y-1">
                 <label htmlFor="di-signer" className="font-semibold">

@@ -38,7 +38,6 @@ import {
   type AiMessageEntry,
   type LiveTaskCard,
 } from "~/lib/ai-workspace-helpers";
-import { buildM06TaskHandoffUrl } from "~/lib/m03-m05-helpers";
 import {
   getActiveActorEmail,
   getActiveAuthToken,
@@ -739,16 +738,15 @@ export default function AiHoiDapRoute() {
                             </button>
                             <button
                               type="button"
-                              onClick={() =>
-                                navigate(
-                                  buildM06TaskHandoffUrl({
-                                    deptId,
-                                    title: `Triển khai: ${msg.content.slice(0, 90).replace(/[#*`|]/g, "")}`,
-                                    desc: msg.content.slice(0, 280),
-                                    ref: msg.citations?.[0]?.doc_number || "Trợ lý AI",
-                                  }),
-                                )
-                              }
+                              onClick={() => {
+                                const qs = new URLSearchParams({
+                                  newTask: "1",
+                                  title: `Triển khai: ${msg.content.slice(0, 90).replace(/[#*`|]/g, "").trim()}`,
+                                  desc: msg.content.slice(0, 280).trim(),
+                                  ref: msg.citations?.[0]?.doc_number || "Trợ lý AI",
+                                });
+                                navigate(`/van-ban/cong-viec?${qs.toString()}`);
+                              }}
                               className="inline-flex h-7 items-center gap-1 rounded-md border border-[#004B8F]/25 bg-white px-2.5 text-[#004B8F] hover:bg-[#EBF4FC]"
                             >
                               <CheckSquare aria-hidden="true" className="h-3.5 w-3.5" />

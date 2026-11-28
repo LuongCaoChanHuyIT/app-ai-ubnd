@@ -1,6 +1,6 @@
 import { useEffect, useState, ViewTransition } from "react";
 import { Link, useOutletContext, useParams } from "react-router";
-import { ArrowLeft, FilePenLine, Send } from "lucide-react";
+import { ArrowLeft, Ban, CheckCircle2, FilePenLine, Send } from "lucide-react";
 import {
   apiRequest,
   type IncomingDocItem,
@@ -17,6 +17,33 @@ export function meta() {
   return [{ title: "Chi tiết Văn bản đến | Workspace - Trợ lý cơ sở" }];
 }
 
+const INCOMING_STATUS_LABELS: Record<string, { label: string; badgeClass: string }> = {
+  tiep_nhan: {
+    label: "Mới tiếp nhận",
+    badgeClass: "bg-slate-100 text-[#374151] border border-slate-300",
+  },
+  cho_phan_cong: {
+    label: "Chờ phân công",
+    badgeClass: "bg-amber-50 text-[#A16207] border border-amber-200",
+  },
+  da_phan_cong: {
+    label: "Đã phân công",
+    badgeClass: "bg-[#EBF4FC] text-[#004B8F] border border-[#004B8F]/25",
+  },
+  dang_xu_ly: {
+    label: "Đang xử lý",
+    badgeClass: "bg-blue-50 text-[#004B8F] border border-blue-200",
+  },
+  da_xu_ly: {
+    label: "Đã xử lý",
+    badgeClass: "bg-emerald-50 text-[#15803D] border border-emerald-200",
+  },
+  thu_hoi: {
+    label: "Đã thu hồi",
+    badgeClass: "bg-red-50 text-[#B91C1C] border border-red-200",
+  },
+};
+
 export default function VbDenDetailPage() {
   const { docId } = useParams();
   const ctx = useOutletContext<WorkspaceOutletContext>();
@@ -29,6 +56,7 @@ export default function VbDenDetailPage() {
   const [note, setNote] = useState("");
   const [needsReply, setNeedsReply] = useState(true);
   const [assigning, setAssigning] = useState(false);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
 
   const canAssign =
     ctx.currentUser?.role === "owner" ||
@@ -90,6 +118,27 @@ export default function VbDenDetailPage() {
     }
   }
 
+  async function handlePatchStatus(nextStatus: "da_xu_ly" | "thu_hoi") {
+    if (!docId || updatingStatus) return;
+    setUpdatingStatus(true);
+    setErrorMsg("");
+    try {
+      await apiRequest(`/api/van-ban/den/${docId}`, {
+        method: "PATCH",
+        body: { status: nextStatus },
+      });
+      await loadDetail();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Không thể cập nhật trạng thái văn bản đến.",
+      );
+    } finally {
+      setUpdatingStatus(false);
+    }
+  }
+
   return (
     <ViewTransition>
       <div className="space-y-5">
@@ -131,10 +180,53 @@ export default function VbDenDetailPage() {
         {doc && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
             <div className="lg:col-span-7 rounded-xl border border-[#E5E7EB] bg-white p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E5E7EB]">
+                <div className="flex items-center gap-2">
+                  <span className="text-[#6B7280]">Trạng thái sổ đến:</span>
+                  <Badge
+                    className={
+                      INCOMING_STATUS_LABELS[doc.status]?.badgeClass ||
+                      "bg-slate-100 text-[#374151]"
+                    }
+                  >
+                    {INCOMING_STATUS_LABELS[doc.status]?.label || doc.status}
+                  </Badge>
+                </div>
+                {canAssign && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {doc.status !== "da_xu_ly" && doc.status !== "thu_hoi" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={updatingStatus}
+                        onClick={() => void handlePatchStatus("da_xu_ly")}
+                        className="h-7 text-xs border-emerald-200 text-[#15803D] hover:bg-emerald-50"
+                      >
+                        <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 mr-1" />
+                        Đánh dấu đã xử lý
+                      </Button>
+                    )}
+                    {doc.status !== "thu_hoi" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={updatingStatus}
+                        onClick={() => void handlePatchStatus("thu_hoi")}
+                        className="h-7 text-xs border-red-200 text-[#B91C1C] hover:bg-red-50"
+                      >
+                        <Ban aria-hidden="true" className="h-3.5 w-3.5 mr-1" />
+                        Thu hồi văn bản
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div>
                   <span className="text-[#6B7280]">Số đến: </span>
-                  <span className="font-mono font-bold">#{doc.arrival_number}</span>
+                  <span className="font-mono font-bold tabular-nums">#{doc.arrival_number}</span>
                 </div>
                 <div>
                   <span className="text-[#6B7280]">Cơ quan: </span>

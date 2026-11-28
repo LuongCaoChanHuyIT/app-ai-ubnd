@@ -98,6 +98,7 @@ export default function VbCongViecPage() {
   );
   const [newTitle, setNewTitle] = useState(searchParams.get("title") || "");
   const [newDesc, setNewDesc] = useState(searchParams.get("desc") || "");
+  const [newRefDoc, setNewRefDoc] = useState(searchParams.get("ref") || "");
   const [newAssignee, setNewAssignee] = useState(
     ctx.currentUser?.email || "canbo.vp@ubnd.vn",
   );
@@ -202,17 +203,22 @@ export default function VbCongViecPage() {
         body: {
           title: newTitle.trim(),
           description: newDesc.trim() || newTitle.trim(),
-          department_id: ctx.currentUser?.department_id || "VP",
+          department_id:
+            ctx.currentUser?.org_department_id ||
+            ctx.currentUser?.department_id ||
+            "VP",
           assignee: newAssignee.trim(),
           due_date: newDue,
           priority: newPrio,
           urgency: newUrgency,
           needs_reply_doc: newNeedsReply,
+          ref_doc_number: newRefDoc.trim(),
         },
       });
       setCreateOpen(false);
       setNewTitle("");
       setNewDesc("");
+      setNewRefDoc("");
       await loadTasks();
     } catch (err) {
       setErrorMsg(
@@ -542,7 +548,7 @@ export default function VbCongViecPage() {
                     <Link
                       to={`/van-ban/soan-thao/cong-van?title=${encodeURIComponent(
                         `Phúc đáp ${task.ref_doc_number || task.title}`,
-                      )}${task.incoming_doc_id ? `&incoming_doc_id=${task.incoming_doc_id}` : ""}`}
+                      )}${task.incoming_doc_id ? `&incoming_doc_id=${task.incoming_doc_id}` : ""}&task_id=${task.id}`}
                       className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#004B8F] hover:bg-[#EBF4FC] transition-colors"
                     >
                       <FilePenLine aria-hidden="true" className="h-3.5 w-3.5" />
@@ -641,6 +647,20 @@ export default function VbCongViecPage() {
                   onChange={(e) => setNewDesc(e.target.value)}
                   rows={3}
                   placeholder="Yêu cầu cụ thể, sản phẩm đầu ra…"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="nt-ref-doc"
+                  className="text-xs font-semibold text-[#111827]"
+                >
+                  Số hiệu văn bản / hồ sơ căn cứ
+                </label>
+                <Input
+                  id="nt-ref-doc"
+                  value={newRefDoc}
+                  onChange={(e) => setNewRefDoc(e.target.value)}
+                  placeholder="Ví dụ: 31/2024/QH15 hoặc PA-2026-10"
                 />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -17,7 +17,6 @@ import {
 } from "lucide-react";
 import {
   apiRequest,
-  normalizeDepartmentId,
   type DocTier,
   type OfficialDoc,
   type WorkspaceOutletContext,
@@ -58,6 +57,8 @@ interface UpdateRequestRow {
   title: string;
   tier: DocTier;
   department_id: string;
+  agency_id?: string;
+  replaces_doc_number?: string;
   reason: string;
   requested_by: string;
   status: string;
@@ -96,6 +97,7 @@ export default function KbReviewQueuePage() {
   const [propNumber, setPropNumber] = useState("");
   const [propTitle, setPropTitle] = useState("");
   const [propTier, setPropTier] = useState<DocTier>("dia_phuong");
+  const [propReplacesDoc, setPropReplacesDoc] = useState("");
   const [propReason, setPropReason] = useState("");
 
   // Validity replacement modal
@@ -177,13 +179,19 @@ export default function KbReviewQueuePage() {
           doc_number: propNumber.trim(),
           title: propTitle.trim(),
           tier: propTier,
-          department_id: normalizeDepartmentId(ctx.currentUser?.department_id),
+          department_id: (
+            ctx.currentUser?.org_department_id ||
+            ctx.currentUser?.department_id ||
+            "VP"
+          ).trim(),
+          replaces_doc_number: propReplacesDoc.trim(),
           reason: propReason.trim(),
         },
       });
       setProposeOpen(false);
       setPropNumber("");
       setPropTitle("");
+      setPropReplacesDoc("");
       setPropReason("");
       selectTab("cho_duyet");
       await loadQueue("cho_duyet");
@@ -409,6 +417,14 @@ export default function KbReviewQueuePage() {
                     <Badge variant="outline" className="text-[11px]">
                       {req.department_id}
                     </Badge>
+                    {req.replaces_doc_number && (
+                      <Badge
+                        variant="outline"
+                        className="font-mono text-[11px] border-amber-300 bg-amber-50 text-[#A16207]"
+                      >
+                        Thay thế: {req.replaces_doc_number}
+                      </Badge>
+                    )}
                     <span className="text-[11px] text-[#6B7280]">
                       Người gửi: {req.requested_by}
                     </span>
@@ -535,6 +551,20 @@ export default function KbReviewQueuePage() {
                   onChange={(e) => setPropTitle(e.target.value)}
                   placeholder="Tên hoặc nội dung chính của văn bản"
                   required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="prop-replaces-doc"
+                  className="text-xs font-semibold text-[#111827]"
+                >
+                  Thay thế văn bản số hiệu (nếu có)
+                </label>
+                <Input
+                  id="prop-replaces-doc"
+                  value={propReplacesDoc}
+                  onChange={(e) => setPropReplacesDoc(e.target.value)}
+                  placeholder="Ví dụ: 01-HD/ĐU hoặc 12/2024/QĐ-UBND (tự động ngắt khỏi RAG khi duyệt)"
                 />
               </div>
               <div className="space-y-1.5">

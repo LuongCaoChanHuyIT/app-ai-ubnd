@@ -73,7 +73,11 @@ function extractFooterColumns(lines: string[]): {
   recipientLines: string[];
   signerLines: string[];
 } {
-  const footerStart = lines.findIndex((l) => /^Nơi nhận\s*:/i.test(l.trim()));
+  const footerStart = lines.findIndex(
+    (l) =>
+      /^Nơi nhận\s*:/i.test(l.trim()) ||
+      /^THƯ KÝ\s{3,}NGƯỜI CHỦ TRÌ\s*$/i.test(l.trim()),
+  );
   if (footerStart === -1) {
     return { bodyLines: lines, recipientLines: [], signerLines: [] };
   }
@@ -123,9 +127,11 @@ export function parseNd30PreviewSections(rawText: string): Nd30PreviewSections {
   const firstSplit = lines[0] ? splitTwoColumnLine(lines[0]) : null;
   const secondSplit = lines[1] ? splitSecondHeaderLine(lines[1]) : null;
 
+  const isPartyHeader =
+    firstSplit !== null && /^ĐẢNG CỘNG SẢN VIỆT NAM\s*$/i.test(firstSplit[1]);
   const isQuocHieu =
     firstSplit !== null &&
-    /CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM/i.test(firstSplit[1]);
+    (/CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM/i.test(firstSplit[1]) || isPartyHeader);
 
   if (!isQuocHieu || !firstSplit) {
     const extracted = extractFooterColumns(lines);
@@ -148,6 +154,14 @@ export function parseNd30PreviewSections(rawText: string): Nd30PreviewSections {
   if (secondSplit) {
     agencyLines.push(secondSplit[0]);
     mottoLines.push(secondSplit[1]);
+    cursor = 2;
+  } else if (
+    isPartyHeader &&
+    lines[1] &&
+    lines[1].trim() &&
+    !/^Số\s*:/i.test(lines[1].trim())
+  ) {
+    agencyLines.push(lines[1].trim());
     cursor = 2;
   }
 

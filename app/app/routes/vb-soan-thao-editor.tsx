@@ -20,6 +20,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import {
+  apiMultipartRequest,
   apiRequest,
   fetchBinaryBlob,
   type AuditReport,
@@ -87,6 +88,7 @@ export default function VbSoanThaoEditorPage() {
 
   const draftIdParam = searchParams.get("draftId");
   const incomingDocIdParam = searchParams.get("incoming_doc_id");
+  const taskIdParam = searchParams.get("task_id");
 
   useEffect(() => {
     if (!spec) return;
@@ -119,6 +121,7 @@ export default function VbSoanThaoEditorPage() {
               incoming_doc_id: incomingDocIdParam
                 ? Number(incomingDocIdParam)
                 : null,
+              task_id: taskIdParam ? Number(taskIdParam) : null,
             },
           });
           if (!active) return;
@@ -273,14 +276,28 @@ export default function VbSoanThaoEditorPage() {
     }
   }
 
-  function handleAttachRefFile(file: File | null) {
+  async function handleAttachRefFile(file: File | null) {
     if (!file) return;
     setRefFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = () => {
-      setRefFileText(String(reader.result || "").slice(0, 15000));
-    };
-    reader.readAsText(file);
+    setErrorMsg("");
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await apiMultipartRequest<{
+        filename: string;
+        extracted_text: string;
+        warnings: string[];
+      }>("/api/soan-thao/extract-reference", fd);
+      setRefFileText(res.extracted_text || "");
+    } catch (err) {
+      setRefFileName("");
+      setRefFileText("");
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Không thể trích xuất văn bản căn cứ đính kèm.",
+      );
+    }
   }
 
   if (!spec) {
@@ -582,11 +599,13 @@ export default function VbSoanThaoEditorPage() {
                 id="copilot-ref-file"
                 aria-label="Đính kèm văn bản căn cứ cho AI Copilot"
                 type="file"
-                accept=".txt,.md,.csv"
+                accept=".txt,.md,.csv,.docx,.pdf,.xlsx"
                 className="hidden"
-                onChange={(e) =>
-                  handleAttachRefFile(e.target.files?.[0] ?? null)
-                }
+                onChange={(e) => {
+                  const chosen = e.target.files?.[0] ?? null;
+                  e.target.value = "";
+                  void handleAttachRefFile(chosen);
+                }}
               />
               <div className="flex items-end gap-1.5">
                 <button

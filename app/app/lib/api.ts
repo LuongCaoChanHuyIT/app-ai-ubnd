@@ -185,7 +185,9 @@ export interface DocUpdateRequest {
   doc_number: string;
   title: string;
   tier: DocTier;
-  department_id: DepartmentId;
+  department_id: DepartmentId | string;
+  agency_id?: string;
+  replaces_doc_number?: string;
   reason: string;
   requested_by: string;
   status: string;
@@ -952,6 +954,8 @@ export interface OutgoingDocItem {
   content: string;
   agency_id: string;
   department_id: string;
+  incoming_doc_id?: number | null;
+  task_id?: number | null;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -998,6 +1002,7 @@ export interface Nd30DraftItem {
   owner_email: string;
   incoming_doc_id?: number | null;
   outgoing_doc_id?: number | null;
+  task_id?: number | null;
   audit_score: number;
   status: string;
   created_at: string;
@@ -1047,6 +1052,7 @@ export interface CitizenFeedbackItem {
   svg_y: number;
   agency_id: string;
   department_id: string;
+  task_id?: number | null;
   satisfaction_score?: number | null;
   created_at: string;
   updated_at: string;
