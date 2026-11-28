@@ -12,6 +12,7 @@ from backend.db import get_conn, log_audit, utc_now_iso
 from backend.schemas import (
     IncomingDocAssignRequest,
     IncomingDocCreateRequest,
+    IncomingDocPatchRequest,
     OutgoingDocCreateRequest,
     OutgoingDocPatchRequest,
     TaskV2CreateRequest,
@@ -24,6 +25,7 @@ from backend.services.doc_parser import (
     read_upload_bounded,
 )
 from backend.services.legal_kb import fold_vietnamese
+from backend.services.nd30_engine import resolve_doc_symbol_and_kind
 from backend.services.tool_trace import compute_actor_task_buckets
 
 router = APIRouter(prefix="/api/van-ban", tags=["dispatches-and-tasks"])
@@ -405,6 +407,52 @@ def get_incoming_dispatch_detail(
     return {"document": doc, "linked_tasks": linked_tasks}
 
 
+@router.patch("/den/{doc_id}")
+def patch_incoming_dispatch(
+    doc_id: int,
+    req: IncomingDocPatchRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    _require_intake_actor(actor)
+    now = utc_now_iso()
+    with get_conn(actor.db_path) as conn:
+        row = conn.execute("SELECT * FROM incoming_documents WHERE id = ?", (doc_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy văn bản đến.")
+        doc = _serialize_incoming(row)
+        assert_agency_and_security_access(
+            actor,
+            resource_agency_id=str(doc["agency_id"]),
+            security_level=str(doc["security_level"]),
+            assigned_emails=_extract_assigned_tokens(str(doc.get("assigned_to") or "")),
+            assigned_department_id=str(doc.get("department_id") or "ALL"),
+        )
+        next_status = req.status if req.status is not None else str(doc["status"])
+        next_due = req.due_date.strip() if req.due_date is not None else str(doc.get("due_date") or "")
+        next_assigned = req.assigned_to.strip() if req.assigned_to is not None else str(doc.get("assigned_to") or "")
+        conn.execute(
+            """
+            UPDATE incoming_documents
+            SET status = ?, due_date = ?, assigned_to = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (next_status, next_due, next_assigned, now, doc_id),
+        )
+        conn.commit()
+        updated = _serialize_incoming(
+            conn.execute("SELECT * FROM incoming_documents WHERE id = ?", (doc_id,)).fetchone()
+        )
+    log_audit(
+        actor.email,
+        actor.department_id,
+        "VB_DEN",
+        "PATCH_INCOMING",
+        f"Cập nhật VB đến #{doc_id} -> {next_status}",
+        actor.db_path,
+    )
+    return {"document": updated}
+
+
 @router.post("/den/{doc_id}/assign", status_code=201)
 def assign_incoming_dispatch(
     doc_id: int,
@@ -533,6 +581,99 @@ def list_outgoing_dispatches(
     return {"total": len(out), "documents": out}
 
 
+def _normalize_issue_number_key(issue_number: str) -> str:
+    cleaned = re.sub(r"\s+", "", (issue_number or "").strip()).lower()
+    return re.sub(r"^0+(\d+)(?=[/-])", r"\1", cleaned)
+
+
+def _assert_unique_outgoing_issue_number(
+    conn: Any,
+    *,
+    agency_id: str,
+    issue_number: str,
+    year_str: str,
+    exclude_id: int = 0,
+) -> None:
+    norm_key = _normalize_issue_number_key(issue_number)
+    if not norm_key:
+        return
+    rows = conn.execute(
+        """
+        SELECT id, issue_number FROM outgoing_documents
+        WHERE id != ?
+          AND upper(agency_id) = ?
+          AND substr(created_at, 1, 4) = ?
+          AND trim(issue_number) != ''
+        """,
+        (exclude_id, agency_id.upper(), year_str),
+    ).fetchall()
+    for r in rows:
+        if _normalize_issue_number_key(str(r["issue_number"])) == norm_key:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Số phát hành '{issue_number.strip()}' đã được cấp cho văn bản đi #{r['id']} trong năm {year_str}.",
+            )
+
+
+def _inject_issue_number_into_content(content: str, issue_number: str) -> str:
+    clean_num = (issue_number or "").strip()
+    if not clean_num or not content:
+        return content
+    return re.sub(
+        r"Số\s*:?\s*(?:\.{2,}|…)(?:\s*[/-]\s*[^\s]+)?",
+        f"Số: {clean_num}",
+        content,
+        count=1,
+    )
+
+
+@router.get("/di/next-number")
+def get_next_outgoing_issue_number(
+    doc_type: str = Query(default="Công văn"),
+    department_id: str = Query(default=""),
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    year = date.today().year
+    year_str = f"{year:04d}"
+    agency_code = actor.agency_id.upper()
+    dept_code = (department_id.strip().upper() or actor.department_id.upper() or "VP")
+
+    with get_conn(actor.db_path) as conn:
+        dept_row = conn.execute(
+            "SELECT short_code, code FROM departments WHERE upper(id) = ?",
+            (dept_code,),
+        ).fetchone()
+        if dept_row and dept_code not in {"VP", "KT", "VHXH", "NNMT"}:
+            dept_short = str(dept_row["short_code"] or dept_row["code"] or dept_code).upper()
+        else:
+            dept_short = dept_code
+
+        rows = conn.execute(
+            """
+            SELECT issue_number FROM outgoing_documents
+            WHERE upper(agency_id) = ?
+              AND substr(created_at, 1, 4) = ?
+              AND trim(issue_number) != ''
+            """,
+            (agency_code, year_str),
+        ).fetchall()
+
+    max_seq = 0
+    for r in rows:
+        m = re.match(r"^\s*0*(\d+)", str(r["issue_number"] or ""))
+        if m:
+            max_seq = max(max_seq, int(m.group(1)))
+    next_seq = max_seq + 1
+    seq_str = f"{next_seq:02d}" if next_seq < 10 else str(next_seq)
+    _, sym = resolve_doc_symbol_and_kind(doc_type.strip() or "Công văn", dept_short, agency_code)
+    sep = "-" if agency_code == "DU" else "/"
+    return {
+        "suggested_issue_number": f"{seq_str}{sep}{sym}",
+        "next_seq": next_seq,
+        "year": year,
+    }
+
+
 @router.post("/di", status_code=201)
 def create_outgoing_dispatch(
     req: OutgoingDocCreateRequest,
@@ -551,16 +692,27 @@ def create_outgoing_dispatch(
             detail="Không được tạo văn bản đi thuộc phòng ban khác.",
         )
     now = utc_now_iso()
+    clean_issue = req.issue_number.strip()
+    next_content = _inject_issue_number_into_content(req.content, clean_issue) if clean_issue else req.content
     with get_conn(actor.db_path) as conn:
+        if clean_issue:
+            _assert_unique_outgoing_issue_number(
+                conn,
+                agency_id=actor.agency_id.upper(),
+                issue_number=clean_issue,
+                year_str=now[:4],
+                exclude_id=0,
+            )
         cur = conn.execute(
             """
             INSERT INTO outgoing_documents(
                 issue_number, doc_type, title, recipient, urgency, security_level,
-                signer, status, content, agency_id, department_id, created_by, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                signer, status, content, agency_id, department_id, incoming_doc_id, task_id,
+                created_by, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                req.issue_number.strip(),
+                clean_issue,
                 req.doc_type.strip(),
                 req.title.strip(),
                 req.recipient.strip(),
@@ -568,15 +720,26 @@ def create_outgoing_dispatch(
                 req.security_level,
                 req.signer.strip(),
                 req.status,
-                req.content,
+                next_content,
                 actor.agency_id.upper(),
                 target_dept,
+                req.incoming_doc_id,
+                req.task_id,
                 actor.email.lower(),
                 now,
                 now,
             ),
         )
         doc_id = int(cur.lastrowid)
+        if req.status == "hoan_thanh" and req.incoming_doc_id:
+            conn.execute(
+                """
+                UPDATE incoming_documents
+                SET status = 'da_xu_ly', updated_at = ?
+                WHERE id = ? AND status != 'thu_hoi'
+                """,
+                (now, int(req.incoming_doc_id)),
+            )
         conn.commit()
         doc = dict(conn.execute("SELECT * FROM outgoing_documents WHERE id = ?", (doc_id,)).fetchone())
     log_audit(actor.email, actor.department_id, "VB_DI", "CREATE_OUTGOING", f"Tạo VB đi #{doc_id}: {req.title[:80]}", actor.db_path)
@@ -637,6 +800,22 @@ def patch_outgoing_dispatch(
             req.status is not None and req.status != "du_thao"
         ):
             _require_intake_actor(actor)
+
+        next_issue = req.issue_number.strip() if req.issue_number is not None else str(doc["issue_number"] or "")
+        year_str = str(doc.get("created_at") or now)[:4] or str(date.today().year)
+        if next_issue:
+            _assert_unique_outgoing_issue_number(
+                conn,
+                agency_id=str(doc["agency_id"] or "UBND"),
+                issue_number=next_issue,
+                year_str=year_str,
+                exclude_id=doc_id,
+            )
+
+        base_content = req.content if req.content is not None else str(doc["content"] or "")
+        next_content = _inject_issue_number_into_content(base_content, next_issue) if next_issue else base_content
+        next_status = req.status if req.status is not None else str(doc["status"])
+
         conn.execute(
             """
             UPDATE outgoing_documents
@@ -645,18 +824,32 @@ def patch_outgoing_dispatch(
             WHERE id = ?
             """,
             (
-                req.issue_number.strip() if req.issue_number is not None else doc["issue_number"],
+                next_issue,
                 req.title.strip() if req.title is not None else doc["title"],
                 req.recipient.strip() if req.recipient is not None else doc["recipient"],
                 req.urgency if req.urgency is not None else doc["urgency"],
                 req.security_level if req.security_level is not None else doc["security_level"],
                 req.signer.strip() if req.signer is not None else doc["signer"],
-                req.status if req.status is not None else doc["status"],
-                req.content if req.content is not None else doc["content"],
+                next_status,
+                next_content,
                 now,
                 doc_id,
             ),
         )
+        if next_issue:
+            conn.execute(
+                "UPDATE draft_documents SET content = ?, status = CASE WHEN ? = 'hoan_thanh' THEN 'da_ban_hanh' ELSE status END, updated_at = ? WHERE outgoing_doc_id = ?",
+                (next_content, next_status, now, doc_id),
+            )
+        if next_status == "hoan_thanh" and doc.get("incoming_doc_id"):
+            conn.execute(
+                """
+                UPDATE incoming_documents
+                SET status = 'da_xu_ly', updated_at = ?
+                WHERE id = ? AND status != 'thu_hoi'
+                """,
+                (now, int(doc["incoming_doc_id"])),
+            )
         conn.commit()
         updated = dict(conn.execute("SELECT * FROM outgoing_documents WHERE id = ?", (doc_id,)).fetchone())
     log_audit(actor.email, actor.department_id, "VB_DI", "PATCH_OUTGOING", f"Cập nhật VB đi #{doc_id}", actor.db_path)
@@ -930,6 +1123,38 @@ def patch_task_v2(
                 task_id,
             ),
         )
+        inc_id = t.get("incoming_doc_id")
+        if inc_id:
+            if next_stage in {"dang_xu_ly", "cho_duyet"}:
+                conn.execute(
+                    """
+                    UPDATE incoming_documents
+                    SET status = 'dang_xu_ly', updated_at = ?
+                    WHERE id = ? AND status IN ('tiep_nhan', 'cho_phan_cong', 'da_phan_cong')
+                    """,
+                    (now, int(inc_id)),
+                )
+            elif next_stage == "da_xong" or next_status == "hoan_thanh":
+                open_cnt = int(
+                    conn.execute(
+                        """
+                        SELECT COUNT(*) AS c FROM tasks
+                        WHERE incoming_doc_id = ?
+                          AND workflow_stage != 'da_xong'
+                          AND status != 'hoan_thanh'
+                        """,
+                        (int(inc_id),),
+                    ).fetchone()["c"]
+                )
+                if open_cnt == 0:
+                    conn.execute(
+                        """
+                        UPDATE incoming_documents
+                        SET status = 'da_xu_ly', updated_at = ?
+                        WHERE id = ? AND status != 'thu_hoi'
+                        """,
+                        (now, int(inc_id)),
+                    )
         if req.workflow_stage == "cho_duyet":
             task_agency = str(t.get("agency_id") or "UBND").upper()
             task_dept = str(t.get("department_id") or "").upper()

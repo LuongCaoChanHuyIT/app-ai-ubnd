@@ -207,6 +207,8 @@ CREATE TABLE IF NOT EXISTS doc_update_requests (
     reason TEXT NOT NULL,
     requested_by TEXT NOT NULL,
     status TEXT NOT NULL,
+    agency_id TEXT NOT NULL DEFAULT 'UBND',
+    replaces_doc_number TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 
@@ -470,6 +472,8 @@ CREATE TABLE IF NOT EXISTS outgoing_documents (
     content TEXT NOT NULL DEFAULT '',
     agency_id TEXT NOT NULL DEFAULT 'UBND',
     department_id TEXT NOT NULL DEFAULT 'VP',
+    incoming_doc_id INTEGER,
+    task_id INTEGER,
     created_by TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -486,6 +490,7 @@ CREATE TABLE IF NOT EXISTS draft_documents (
     owner_email TEXT NOT NULL,
     incoming_doc_id INTEGER,
     outgoing_doc_id INTEGER,
+    task_id INTEGER,
     audit_score INTEGER NOT NULL DEFAULT 100,
     status TEXT NOT NULL DEFAULT 'da_luu',
     created_at TEXT NOT NULL,
@@ -1341,6 +1346,19 @@ def init_db(
             conn, "tasks", "needs_reply_doc", "INTEGER NOT NULL DEFAULT 0"
         )
         _ensure_column(conn, "tasks", "incoming_doc_id", "INTEGER")
+        _ensure_column(conn, "outgoing_documents", "incoming_doc_id", "INTEGER")
+        _ensure_column(conn, "outgoing_documents", "task_id", "INTEGER")
+        _ensure_column(conn, "draft_documents", "task_id", "INTEGER")
+        _ensure_column(conn, "citizen_feedbacks", "task_id", "INTEGER")
+        _ensure_column(
+            conn, "doc_update_requests", "agency_id", "TEXT NOT NULL DEFAULT 'UBND'"
+        )
+        _ensure_column(
+            conn,
+            "doc_update_requests",
+            "replaces_doc_number",
+            "TEXT NOT NULL DEFAULT ''",
+        )
         existing_meta = conn.execute(
             "SELECT value FROM tenant_meta WHERE key = 'commune_name'"
         ).fetchone()

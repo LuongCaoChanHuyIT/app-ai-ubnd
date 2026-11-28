@@ -12,6 +12,7 @@ from backend.db import get_conn, hash_password, init_db, utc_now_iso
 from backend.main import app
 from backend.services.nd30_engine import (
     audit_nd30_draft,
+    export_nd30_docx_bytes,
     format_nd30_dateline,
     resolve_doc_symbol_and_kind,
 )
@@ -147,6 +148,171 @@ class DomainWorkflowsHardeningTests(unittest.TestCase):
         ).json()
         self.assertIn("ĐIỆN:", cd["draft"]["content"])
         self.assertGreaterEqual(cd["audit"]["score"], 90, msg=cd["audit"])
+
+    def test_03_incoming_task_lifecycle_sync_and_recall(self) -> None:
+        clerk_hdr = self._auth_headers("vp.clerk@ubnd.vn")
+        head_hdr = self._auth_headers("vp.head@ubnd.vn")
+        vp_spec_hdr = self._auth_headers("canbo.vp@ubnd.vn")
+
+        inc = self.client.post(
+            "/api/van-ban/den",
+            headers=clerk_hdr,
+            json={
+                "doc_number": "712/UBND-TP",
+                "issued_date": "2026-11-25",
+                "issuer": "UBND Thành phố",
+                "title": "Rà soát danh mục TTHC liên thông điện tử",
+                "department_id": "VP",
+            },
+        ).json()["document"]
+        inc_id = inc["id"]
+
+        asg = self.client.post(
+            f"/api/van-ban/den/{inc_id}/assign",
+            headers=head_hdr,
+            json={
+                "assignee_email": "canbo.vp@ubnd.vn",
+                "department_id": "VP",
+                "due_date": "2026-12-05",
+                "needs_reply_doc": True,
+            },
+        ).json()
+        task_id = asg["task"]["id"]
+
+        # Officer starts processing -> incoming_documents.status syncs to 'dang_xu_ly'
+        r_start = self.client.patch(
+            f"/api/van-ban/cong-viec/{task_id}",
+            headers=vp_spec_hdr,
+            json={"workflow_stage": "dang_xu_ly"},
+        )
+        self.assertEqual(r_start.status_code, 200)
+        inc_mid = self.client.get(f"/api/van-ban/den/{inc_id}", headers=head_hdr).json()["document"]
+        self.assertEqual(inc_mid["status"], "dang_xu_ly")
+
+        # Dept head approves da_xong -> incoming_documents.status syncs to 'da_xu_ly'
+        r_done = self.client.patch(
+            f"/api/van-ban/cong-viec/{task_id}",
+            headers=head_hdr,
+            json={"workflow_stage": "da_xong"},
+        )
+        self.assertEqual(r_done.status_code, 200)
+        inc_done = self.client.get(f"/api/van-ban/den/{inc_id}", headers=head_hdr).json()["document"]
+        self.assertEqual(inc_done["status"], "da_xu_ly")
+
+        # Clerk can explicitly mark thu_hoi via PATCH /api/van-ban/den/{id}, while specialist gets 403
+        spec_recall = self.client.patch(
+            f"/api/van-ban/den/{inc_id}",
+            headers=vp_spec_hdr,
+            json={"status": "thu_hoi"},
+        )
+        self.assertEqual(spec_recall.status_code, 403)
+
+        clerk_recall = self.client.patch(
+            f"/api/van-ban/den/{inc_id}",
+            headers=clerk_hdr,
+            json={"status": "thu_hoi"},
+        )
+        self.assertEqual(clerk_recall.status_code, 200)
+        self.assertEqual(clerk_recall.json()["document"]["status"], "thu_hoi")
+
+    def test_04_outgoing_sequential_numbering_duplicate_409_content_injection_and_incoming_closure(self) -> None:
+        clerk_hdr = self._auth_headers("vp.clerk@ubnd.vn")
+        vp_spec_hdr = self._auth_headers("canbo.vp@ubnd.vn")
+
+        inc = self.client.post(
+            "/api/van-ban/den",
+            headers=clerk_hdr,
+            json={
+                "doc_number": "880/SNV-CCHC",
+                "issued_date": "2026-11-26",
+                "issuer": "Sở Nội vụ",
+                "title": "Báo cáo công tác cải cách hành chính năm 2026",
+                "department_id": "VP",
+                "assigned_to": "canbo.vp@ubnd.vn",
+            },
+        ).json()["document"]
+
+        draft_res = self.client.post(
+            "/api/soan-thao/drafts",
+            headers=vp_spec_hdr,
+            json={
+                "doc_slug": "cong-van",
+                "title": "Báo cáo phúc đáp Sở Nội vụ về CCHC năm 2026",
+                "incoming_doc_id": inc["id"],
+            },
+        )
+        self.assertEqual(draft_res.status_code, 201)
+        draft_id = draft_res.json()["draft"]["id"]
+
+        pub = self.client.post(
+            f"/api/soan-thao/drafts/{draft_id}/publish-outgoing",
+            headers=vp_spec_hdr,
+        ).json()
+        out_id = pub["outgoing_document"]["id"]
+        self.assertEqual(pub["outgoing_document"]["incoming_doc_id"], inc["id"])
+
+        # Clerk queries sequential next-number
+        nxt = self.client.get(
+            "/api/van-ban/di/next-number?doc_type=Công+văn&department_id=VP",
+            headers=clerk_hdr,
+        )
+        self.assertEqual(nxt.status_code, 200, msg=nxt.text)
+        suggested_num = nxt.json()["suggested_issue_number"]
+        self.assertTrue(suggested_num.endswith("/UBND-VP"), msg=suggested_num)
+
+        # Clerk issues official number -> replaces 'Số: .../UBND-VP' in content & closes incoming doc
+        issued = self.client.patch(
+            f"/api/van-ban/di/{out_id}",
+            headers=clerk_hdr,
+            json={"issue_number": suggested_num, "status": "hoan_thanh"},
+        )
+        self.assertEqual(issued.status_code, 200, msg=issued.text)
+        out_doc = issued.json()["document"]
+        self.assertIn(f"Số: {suggested_num}", out_doc["content"])
+        self.assertNotIn("Số: .../", out_doc["content"])
+
+        inc_after = self.client.get(f"/api/van-ban/den/{inc['id']}", headers=clerk_hdr).json()["document"]
+        self.assertEqual(inc_after["status"], "da_xu_ly")
+
+        # Second outgoing doc attempting duplicate issue_number in same agency & year -> 409
+        dup_draft = self.client.post(
+            "/api/van-ban/di",
+            headers=vp_spec_hdr,
+            json={
+                "issue_number": "",
+                "doc_type": "Công văn",
+                "title": "Dự thảo công văn thứ hai",
+                "department_id": "VP",
+                "status": "du_thao",
+            },
+        ).json()["document"]
+        dup_issue = self.client.patch(
+            f"/api/van-ban/di/{dup_draft['id']}",
+            headers=clerk_hdr,
+            json={"issue_number": suggested_num, "status": "hoan_thanh"},
+        )
+        self.assertEqual(dup_issue.status_code, 409)
+
+    def test_05_binary_docx_copilot_reference_extraction(self) -> None:
+        import io
+        vp_spec_hdr = self._auth_headers("canbo.vp@ubnd.vn")
+        docx_bytes = export_nd30_docx_bytes(
+            "ỦY BAN NHÂN DÂN THÀNH PHỐ\nNội dung chỉ đạo kiểm tra trật tự đô thị tuyến đường Trần Hưng Đạo.",
+            "Công văn chỉ đạo",
+        )
+        res = self.client.post(
+            "/api/soan-thao/extract-reference",
+            headers=vp_spec_hdr,
+            files={
+                "file": (
+                    "chi_dao_tp.docx",
+                    io.BytesIO(docx_bytes),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+        )
+        self.assertEqual(res.status_code, 200, msg=res.text)
+        self.assertIn("Trần Hưng Đạo", res.json()["extracted_text"])
 
 
 if __name__ == "__main__":

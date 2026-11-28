@@ -4,7 +4,7 @@ import re
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 
 from backend.auth import ActorContext, assert_agency_and_security_access, get_actor
 from backend.db import get_conn, log_audit, utc_now_iso
@@ -12,6 +12,12 @@ from backend.schemas import (
     DraftCopilotRequest,
     DraftV2CreateRequest,
     DraftV2PatchRequest,
+)
+from backend.services.doc_parser import (
+    FileTooLargeError,
+    UnsupportedFileError,
+    parse_document_full,
+    read_upload_bounded,
 )
 from backend.services.llm_gateway import generate_llm_text
 from backend.services.nd30_engine import (
@@ -100,10 +106,21 @@ def create_nd30_draft(
         use_title = req.title.strip()
         if req.incoming_doc_id:
             inc = conn.execute(
-                "SELECT doc_number, issuer, title, extracted_text FROM incoming_documents WHERE id = ?",
+                "SELECT doc_number, issuer, title, extracted_text, agency_id, security_level, assigned_to, department_id FROM incoming_documents WHERE id = ?",
                 (req.incoming_doc_id,),
             ).fetchone()
             if inc:
+                assert_agency_and_security_access(
+                    actor,
+                    resource_agency_id=str(inc["agency_id"] or "UBND"),
+                    security_level=str(inc["security_level"] or "thuong"),
+                    assigned_emails=[
+                        p.strip().lower()
+                        for p in re.split(r"[,;|\s]+", str(inc["assigned_to"] or ""))
+                        if "@" in p
+                    ],
+                    assigned_department_id=str(inc["department_id"] or "ALL"),
+                )
                 if not use_title:
                     use_title = f"Phúc đáp văn bản {inc['doc_number']} của {inc['issuer']}"
                 inc_context = f"Căn cứ văn bản đến số {inc['doc_number']} của {inc['issuer']} về {inc['title']}."
@@ -139,8 +156,8 @@ def create_nd30_draft(
             """
             INSERT INTO draft_documents(
                 doc_slug, doc_type, title, content, agency_id, department_id,
-                owner_email, incoming_doc_id, outgoing_doc_id, audit_score, status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'da_luu', ?, ?)
+                owner_email, incoming_doc_id, outgoing_doc_id, task_id, audit_score, status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'da_luu', ?, ?)
             """,
             (
                 slug,
@@ -151,6 +168,7 @@ def create_nd30_draft(
                 dept["code"],
                 actor.email.lower(),
                 req.incoming_doc_id,
+                req.task_id,
                 int(audit["score"]),
                 now,
                 now,
@@ -333,6 +351,27 @@ def export_nd30_draft_docx(
     )
 
 
+@router.post("/extract-reference")
+async def extract_copilot_reference_file(
+    file: UploadFile = File(...),
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    fname = file.filename or "tai_lieu_can_cu.txt"
+    try:
+        raw = await read_upload_bounded(file)
+        parsed = parse_document_full(fname, raw)
+    except UnsupportedFileError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+
+    return {
+        "filename": fname,
+        "extracted_text": str(parsed.get("extracted_text") or "")[:15000],
+        "warnings": list(parsed.get("warnings") or []),
+    }
+
+
 @router.post("/drafts/{draft_id}/publish-outgoing")
 def publish_draft_to_outgoing(
     draft_id: int,
@@ -346,10 +385,21 @@ def publish_draft_to_outgoing(
             conn.execute(
                 """
                 UPDATE outgoing_documents
-                SET doc_type = ?, title = ?, content = ?, updated_at = ?
+                SET doc_type = ?, title = ?, content = ?,
+                    incoming_doc_id = COALESCE(incoming_doc_id, ?),
+                    task_id = COALESCE(task_id, ?),
+                    updated_at = ?
                 WHERE id = ?
                 """,
-                (draft["doc_type"], draft["title"], draft["content"], now, existing_out_id),
+                (
+                    draft["doc_type"],
+                    draft["title"],
+                    draft["content"],
+                    draft.get("incoming_doc_id"),
+                    draft.get("task_id"),
+                    now,
+                    existing_out_id,
+                ),
             )
             out_id = int(existing_out_id)
         else:
@@ -362,8 +412,9 @@ def publish_draft_to_outgoing(
                 """
                 INSERT INTO outgoing_documents(
                     issue_number, doc_type, title, recipient, urgency, security_level,
-                    signer, status, content, agency_id, department_id, created_by, created_at, updated_at
-                ) VALUES ('', ?, ?, 'Các bộ phận, đơn vị liên quan', 'thuong', 'thuong', ?, 'du_thao', ?, ?, ?, ?, ?, ?)
+                    signer, status, content, agency_id, department_id, incoming_doc_id, task_id,
+                    created_by, created_at, updated_at
+                ) VALUES ('', ?, ?, 'Các bộ phận, đơn vị liên quan', 'thuong', 'thuong', ?, 'du_thao', ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     draft["doc_type"],
@@ -372,6 +423,8 @@ def publish_draft_to_outgoing(
                     draft["content"],
                     draft_ag,
                     str(draft["department_id"] or actor.department_id),
+                    draft.get("incoming_doc_id"),
+                    draft.get("task_id"),
                     actor.email.lower(),
                     now,
                     now,

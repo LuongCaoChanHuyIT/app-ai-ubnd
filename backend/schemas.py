@@ -477,6 +477,12 @@ class IncomingDocCreateRequest(TrimmedModel):
     attachments: list[dict[str, str | int]] = Field(default_factory=list)
 
 
+class IncomingDocPatchRequest(TrimmedModel):
+    status: IncomingStatusLiteral | None = None
+    due_date: str | None = Field(default=None, max_length=32)
+    assigned_to: str | None = Field(default=None, max_length=240)
+
+
 class IncomingDocAssignRequest(TrimmedModel):
     assignee_email: str = Field(..., min_length=3, max_length=200)
     department_id: str = Field(default="VP", max_length=32)
@@ -499,6 +505,8 @@ class OutgoingDocCreateRequest(TrimmedModel):
     status: Literal["du_thao", "cho_ky", "hoan_thanh"] = "du_thao"
     content: str = Field(default="", max_length=80000)
     department_id: str = Field(default="VP", max_length=32)
+    incoming_doc_id: int | None = None
+    task_id: int | None = None
 
 
 class OutgoingDocPatchRequest(TrimmedModel):
@@ -544,6 +552,7 @@ class DraftV2CreateRequest(TrimmedModel):
     key_points: str = Field(default="", max_length=8000)
     recipient: str = Field(default="", max_length=300)
     incoming_doc_id: int | None = None
+    task_id: int | None = None
 
 
 class DraftV2PatchRequest(TrimmedModel):
