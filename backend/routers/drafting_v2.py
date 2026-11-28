@@ -268,8 +268,24 @@ def run_nd30_draft_copilot(
     with get_conn(actor.db_path) as conn:
         draft = _load_accessible_draft(conn, actor, draft_id)
         dept = _resolve_dept_row(conn, actor)
-        dept["code"] = str(draft["department_id"] or dept["code"])
-        dept["id"] = dept["code"] if dept["code"] in {"VP", "KT", "VHXH", "NNMT"} else "VP"
+        draft_ag = str(draft["agency_id"] or "UBND").upper()
+        draft_dept_code = str(draft["department_id"] or dept["code"]).strip().upper()
+        matched_dept = conn.execute(
+            """
+            SELECT * FROM departments
+            WHERE upper(id) = ?
+               OR (upper(agency_id) = ? AND upper(short_code) = ?)
+            ORDER BY CASE WHEN upper(id) = ? THEN 0 ELSE 1 END
+            LIMIT 1
+            """,
+            (draft_dept_code, draft_ag, draft_dept_code, draft_dept_code),
+        ).fetchone()
+        if matched_dept:
+            dept = dict(matched_dept)
+            if dept["id"] not in {"VP", "KT", "VHXH", "NNMT"}:
+                dept["code"] = dept.get("short_code") or draft_dept_code
+        else:
+            dept["code"] = draft_dept_code
 
         existing_body = sanitize_llm_nd30_body(str(draft["content"]))
         llm_res = generate_llm_text(

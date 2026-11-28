@@ -30,6 +30,7 @@ export default function VbDiDetailPage() {
   async function fetchNextIssueNumber(
     docType: string,
     departmentId: string,
+    agencyId: string,
     applyImmediately = false,
   ) {
     setFetchingNext(true);
@@ -37,6 +38,7 @@ export default function VbDiDetailPage() {
       const qs = new URLSearchParams({
         doc_type: docType || "Công văn",
         department_id: departmentId || "VP",
+        agency_id: agencyId || "UBND",
       });
       const res = await apiRequest<{
         suggested_issue_number: string;
@@ -68,6 +70,7 @@ export default function VbDiDetailPage() {
         void fetchNextIssueNumber(
           res.document.doc_type,
           res.document.department_id,
+          res.document.agency_id,
           false,
         );
       }
@@ -162,6 +165,17 @@ export default function VbDiDetailPage() {
                   </Link>
                 </div>
               )}
+              {doc.task_id && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-2">
+                  <span className="text-[#4B5563]">Nhiệm vụ liên kết:</span>
+                  <Link
+                    to="/van-ban/cong-viec"
+                    className="font-mono font-bold tabular-nums text-[#004B8F] hover:underline"
+                  >
+                    Công việc #{doc.task_id}
+                  </Link>
+                </div>
+              )}
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="di-issue-num" className="font-semibold">
@@ -177,6 +191,7 @@ export default function VbDiDetailPage() {
                         void fetchNextIssueNumber(
                           doc.doc_type,
                           doc.department_id,
+                          doc.agency_id,
                           true,
                         );
                       }

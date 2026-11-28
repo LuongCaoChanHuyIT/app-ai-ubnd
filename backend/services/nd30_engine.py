@@ -370,14 +370,21 @@ def sanitize_llm_nd30_body(raw_text: str) -> list[str]:
         "nơi nhận",
         "tm. ủy ban nhân dân",
         "tm. ubnd",
+        "tm. ban thường vụ",
+        "tm. ban thường trực",
         "kt. chủ tịch",
+        "kt. bí thư",
         "tl. chủ tịch",
         "quyền chủ tịch",
+        "thư ký",
         "(chữ ký số",
+        "(ký, ghi rõ",
+        "(ký, đóng dấu",
     )
     skip_exact_upper = {
         "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM",
         "ĐỘC LẬP - TỰ DO - HẠNH PHÚC",
+        "ĐẢNG CỘNG SẢN VIỆT NAM",
         "QUYẾT ĐỊNH",
         "QUYẾT ĐỊNH:",
         "CÔNG VĂN",
@@ -394,8 +401,12 @@ def sanitize_llm_nd30_body(raw_text: str) -> list[str]:
         "CHỈ THỊ",
         "BIÊN BẢN",
         "GIẤY MỜI",
+        "GIẤY GIỚI THIỆU",
+        "CÔNG ĐIỆN",
         "CHỦ TỊCH",
         "PHÓ CHỦ TỊCH",
+        "BÍ THƯ",
+        "PHÓ BÍ THƯ",
     }
 
     in_kinh_gui_block = False
@@ -429,11 +440,28 @@ def sanitize_llm_nd30_body(raw_text: str) -> list[str]:
             in_kinh_gui_block = False
         if upper in skip_exact_upper:
             continue
-        if "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM" in upper or "ĐỘC LẬP - TỰ DO - HẠNH PHÚC" in upper:
+        if (
+            "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM" in upper
+            or "ĐỘC LẬP - TỰ DO - HẠNH PHÚC" in upper
+            or "ĐẢNG CỘNG SẢN VIỆT NAM" in upper
+        ):
             continue
-        if upper.startswith("ỦY BAN NHÂN DÂN") or upper.startswith("CHỦ TỊCH ỦY BAN NHÂN DÂN"):
+        if upper.startswith(
+            (
+                "ỦY BAN NHÂN DÂN",
+                "CHỦ TỊCH ỦY BAN NHÂN DÂN",
+                "ĐẢNG BỘ ",
+                "ĐẢNG ỦY ",
+                "BAN THƯỜNG VỤ ĐẢNG ỦY",
+                "ỦY BAN MTTQ",
+                "BAN THƯỜNG TRỰC ỦY BAN MTTQ",
+            )
+        ):
             continue
-        if re.match(r"^(?:số\s*:|về\s+việc\b|v/v\b|căn\s+cứ\b|theo\s+đề\s+nghị\s+của\b)", lower):
+        if re.match(
+            r"^(?:số\s*:|số\s+\d|về\s+việc\b|v/v\b|căn\s+cứ\b|theo\s+đề\s+nghị\s+của\b|trân\s+trọng\s+kính\s+mời\s*:|trân\s+trọng\s+giới\s+thiệu\s*:|điện\s*:)",
+            lower,
+        ):
             continue
         if re.search(r"ngày\s+(?:\d{1,2}|\.{2,})\s+tháng\s+(?:\d{1,2}|\.{2,})\s+năm\s+\d{4}", lower):
             continue
@@ -477,9 +505,13 @@ def build_nd30_draft(
     commune_raw = get_commune_name(db_path)
     unit_upper, unit_display, place_name = parse_commune_identity(commune_raw)
     canonical_type, symbol_code = resolve_doc_symbol_and_kind(doc_type, dept_code, ag_upper)
+    def _two_col(left_col: str, right_col: str, min_width: int = 32) -> str:
+        pad = max(len(left_col) + 4, min_width)
+        return f"{left_col:<{pad}}{right_col}"
+
     dateline_phrase = format_nd30_dateline(issued_date)
     symbol_prefix = f"Số: ...-{symbol_code}" if ag_upper == "DU" else f"Số: .../{symbol_code}"
-    symbol_dateline_row = f"{symbol_prefix:<32}{place_name}, {dateline_phrase}"
+    symbol_dateline_row = _two_col(symbol_prefix, f"{place_name}, {dateline_phrase}")
     subject_line = clean_subject_title(title, canonical_type)
     resolved_auth = resolve_issuing_authority(authority_mode, canonical_type, title, key_points)
 
@@ -526,8 +558,8 @@ def build_nd30_draft(
     if ag_upper == "DU":
         signer_block = "TM. BAN THƯỜNG VỤ ĐẢNG ỦY\n                                 BÍ THƯ"
         header_block = (
-            f"ĐẢNG BỘ {unit_upper:<24}ĐẢNG CỘNG SẢN VIỆT NAM\n"
-            f"ĐẢNG ỦY {unit_upper:<24}\n"
+            _two_col(f"ĐẢNG BỘ {unit_upper}", "ĐẢNG CỘNG SẢN VIỆT NAM")
+            + f"\nĐẢNG ỦY {unit_upper}\n"
         )
         luu_line = f"- Lưu: VPĐU, {dept_code}."
         middle_rcpts = [
@@ -537,8 +569,10 @@ def build_nd30_draft(
     elif ag_upper == "UBMTTQ":
         signer_block = "TM. BAN THƯỜNG TRỰC\n                                 CHỦ TỊCH"
         header_block = (
-            f"ỦY BAN MTTQ VIỆT NAM            CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
-            f"{unit_upper:<32}Độc lập - Tự do - Hạnh phúc\n"
+            _two_col("ỦY BAN MTTQ VIỆT NAM", "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM")
+            + "\n"
+            + _two_col(unit_upper, "Độc lập - Tự do - Hạnh phúc")
+            + "\n"
         )
         luu_line = "- Lưu: VT, MTTQ."
         middle_rcpts = [
@@ -551,8 +585,10 @@ def build_nd30_draft(
         else:
             signer_block = "TM. ỦY BAN NHÂN DÂN\n                                 CHỦ TỊCH"
         header_block = (
-            f"ỦY BAN NHÂN DÂN                 CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
-            f"{unit_upper:<32}Độc lập - Tự do - Hạnh phúc\n"
+            _two_col("ỦY BAN NHÂN DÂN", "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM")
+            + "\n"
+            + _two_col(unit_upper, "Độc lập - Tự do - Hạnh phúc")
+            + "\n"
         )
         luu_line = f"- Lưu: VT, {dept_code}."
         middle_rcpts = [
@@ -773,9 +809,14 @@ def audit_nd30_draft(
     text_lower = text.lower()
     text_folded = fold_vietnamese(text)
     ag_clean = (agency_id or "").strip().upper()
-    if ag_clean == "DU" or "ĐẢNG CỘNG SẢN VIỆT NAM" in text_upper:
+    header_zone = "\n".join(text_upper.splitlines()[:3]).lstrip()
+    if "ĐẢNG CỘNG SẢN VIỆT NAM" in header_zone or (
+        ag_clean == "DU" and "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM" not in header_zone
+    ):
         eff_agency = "DU"
-    elif ag_clean == "UBMTTQ" or "ỦY BAN MTTQ" in text_upper:
+    elif header_zone.startswith("ỦY BAN MTTQ") or (
+        ag_clean == "UBMTTQ" and not header_zone.startswith("ỦY BAN NHÂN DÂN")
+    ):
         eff_agency = "UBMTTQ"
     else:
         eff_agency = "UBND"
@@ -1436,15 +1477,22 @@ def export_nd30_docx_bytes(draft_text: str, title: str = "Du thao van ban") -> b
     header_lines: list[str] = []
     body_start_idx = 0
     for idx, ln in enumerate(lines[:6]):
+        up = ln.upper()
+        st = ln.strip().upper()
+        if not st:
+            if header_lines:
+                body_start_idx = idx + 1
+                break
+            continue
         if (
-            "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM" in ln.upper()
-            or "ĐỘC LẬP - TỰ DO - HẠNH PHÚC" in ln.upper()
-            or ln.strip().upper().startswith("SỐ:")
+            "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM" in up
+            or "ĐỘC LẬP - TỰ DO - HẠNH PHÚC" in up
+            or "ĐẢNG CỘNG SẢN VIỆT NAM" in up
+            or st.startswith(("ĐẢNG BỘ ", "ĐẢNG ỦY ", "ỦY BAN MTTQ", "SỐ:", "SỐ "))
         ):
             header_lines.append(ln)
             body_start_idx = idx + 1
-        elif header_lines and not ln.strip():
-            body_start_idx = idx + 1
+        elif header_lines:
             break
 
     if header_lines:
@@ -1453,29 +1501,33 @@ def export_nd30_docx_bytes(draft_text: str, title: str = "Du thao van ban") -> b
             parts = re.split(r"\s{3,}", raw_ln.strip(), maxsplit=1)
             left_txt = parts[0] if parts else raw_ln.strip()
             right_txt = parts[1] if len(parts) > 1 else ""
+            is_symbol_row = left_txt.upper().startswith(("SỐ:", "SỐ "))
             c0 = hdr_table.cell(r_idx, 0).paragraphs[0]
             c0.alignment = WD_ALIGN_PARAGRAPH.CENTER
             r0 = c0.add_run(left_txt)
             r0.font.name = "Times New Roman"
             r0.font.size = Pt(13)
-            r0.bold = r_idx < 2
+            r0.bold = not is_symbol_row
 
             c1 = hdr_table.cell(r_idx, 1).paragraphs[0]
             c1.alignment = WD_ALIGN_PARAGRAPH.CENTER
             r1 = c1.add_run(right_txt)
             r1.font.name = "Times New Roman"
             r1.font.size = Pt(13)
-            r1.bold = r_idx < 2
-            r1.italic = r_idx >= 2
+            r1.bold = not is_symbol_row
+            r1.italic = is_symbol_row
         document.add_paragraph("")
 
-    noi_nhan_idx: int | None = None
+    footer_start_idx: int | None = None
     for idx in range(body_start_idx, len(lines)):
-        if lines[idx].strip().upper().startswith("NƠI NHẬN"):
-            noi_nhan_idx = idx
+        st_ln = lines[idx].strip()
+        if st_ln.upper().startswith("NƠI NHẬN") or re.match(
+            r"^THƯ KÝ\s{3,}NGƯỜI CHỦ TRÌ\s*$", st_ln, flags=re.IGNORECASE
+        ):
+            footer_start_idx = idx
             break
 
-    body_slice = lines[body_start_idx : (noi_nhan_idx if noi_nhan_idx is not None else len(lines))]
+    body_slice = lines[body_start_idx : (footer_start_idx if footer_start_idx is not None else len(lines))]
     for raw_ln in body_slice:
         stripped = raw_ln.strip()
         if not stripped:
@@ -1494,24 +1546,33 @@ def export_nd30_docx_bytes(draft_text: str, title: str = "Du thao van ban") -> b
         if stripped.startswith(("Căn cứ ", "Theo đề nghị ")):
             run.italic = True
 
-    if noi_nhan_idx is not None:
-        footer_lines = [ln for ln in lines[noi_nhan_idx:] if ln.strip()]
+    if footer_start_idx is not None:
+        footer_lines = [ln for ln in lines[footer_start_idx:] if ln.strip()]
+        is_bien_ban_footer = bool(
+            footer_lines and footer_lines[0].strip().upper().startswith("THƯ KÝ")
+        )
         ft_table = document.add_table(rows=1, cols=2)
         left_items: list[str] = []
         right_items: list[str] = []
-        for idx, fln in enumerate(footer_lines):
-            if idx == 0 and re.search(r"\s{3,}", fln):
+        for fln in footer_lines:
+            if re.search(r"\s{3,}", fln.strip()):
                 l_part, r_part = re.split(r"\s{3,}", fln.strip(), maxsplit=1)
-                left_items.append(l_part)
-                right_items.append(r_part)
+                if l_part.strip():
+                    left_items.append(l_part.strip())
+                if r_part.strip():
+                    right_items.append(r_part.strip())
             elif fln.startswith("            "):
                 right_items.append(fln.strip())
             else:
                 left_items.append(fln.strip())
         lp = ft_table.cell(0, 0).paragraphs[0]
+        if is_bien_ban_footer:
+            lp.alignment = WD_ALIGN_PARAGRAPH.CENTER
         lrun = lp.add_run("\n".join(left_items))
         lrun.font.name = "Times New Roman"
-        lrun.font.size = Pt(11)
+        lrun.font.size = Pt(13 if is_bien_ban_footer else 11)
+        if is_bien_ban_footer:
+            lrun.bold = True
 
         rp = ft_table.cell(0, 1).paragraphs[0]
         rp.alignment = WD_ALIGN_PARAGRAPH.CENTER

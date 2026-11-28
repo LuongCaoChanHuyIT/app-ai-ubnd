@@ -18,6 +18,17 @@ const CENTERED_DOC_HEADINGS = new Set([
   "THÔNG BÁO",
   "CÔNG VĂN",
   "CHƯƠNG TRÌNH",
+  "PHƯƠNG ÁN",
+  "ĐỀ ÁN",
+  "QUY CHẾ",
+  "QUY ĐỊNH",
+  "HƯỚNG DẪN",
+  "CHỈ THỊ",
+  "NGHỊ QUYẾT",
+  "GIẤY MỜI",
+  "BIÊN BẢN",
+  "GIẤY GIỚI THIỆU",
+  "CÔNG ĐIỆN",
   "QUYẾT ĐỊNH:",
 ]);
 

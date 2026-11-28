@@ -121,3 +121,35 @@ test("Citizen feedback page wires SLA task assignment modal (/api/dieu-hanh/phan
   assert.match(execFb, /Giao xử lý/);
   assert.match(execFb, /assignee_email/);
 });
+
+test("Final review fixes: nd30-paper centers all 15 NĐ30 headings, vb-di-detail passes agency_id & renders task_id, and vb-den-detail hides assign form on thu_hoi", () => {
+  const paperSrc = fs.readFileSync(
+    path.join(APP_DIR, "app/components/workspace/nd30-paper.tsx"),
+    "utf-8",
+  );
+  for (const heading of [
+    "GIẤY MỜI",
+    "BIÊN BẢN",
+    "GIẤY GIỚI THIỆU",
+    "CÔNG ĐIỆN",
+    "HƯỚNG DẪN",
+    "QUY CHẾ",
+    "QUY ĐỊNH",
+    "PHƯƠNG ÁN",
+  ]) {
+    assert.match(paperSrc, new RegExp(`"${heading}"`));
+  }
+
+  const vbDiDetail = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/vb-di-detail.tsx"),
+    "utf-8",
+  );
+  assert.match(vbDiDetail, /agency_id:/);
+  assert.match(vbDiDetail, /doc\.task_id/);
+
+  const vbDenDetail = fs.readFileSync(
+    path.join(APP_DIR, "app/routes/vb-den-detail.tsx"),
+    "utf-8",
+  );
+  assert.match(vbDenDetail, /canAssign && doc\.status !== "thu_hoi"/);
+});

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
+import unicodedata
 import unittest
 from datetime import date
 from pathlib import Path
 
+from docx import Document
 from fastapi.testclient import TestClient
 
 from backend.db import get_conn, hash_password, init_db, utc_now_iso
@@ -13,6 +16,7 @@ from backend.main import app
 from backend.services.legal_kb import search_official_docs_smart
 from backend.services.nd30_engine import (
     audit_nd30_draft,
+    build_nd30_draft,
     export_nd30_docx_bytes,
     format_nd30_dateline,
     resolve_doc_symbol_and_kind,
@@ -476,6 +480,276 @@ class DomainWorkflowsHardeningTests(unittest.TestCase):
         fb_list = self.client.get("/api/dieu-hanh/phan-anh", headers=owner_hdr).json()["feedbacks"]
         matched_fb = next(item for item in fb_list if item["id"] == fb_id)
         self.assertEqual(matched_fb["status"], "da_xu_ly")
+
+    def test_08_party_and_bien_ban_docx_export_preserves_headers_and_two_column_signatures(self) -> None:
+        import io
+        long_db = Path(self._tmp.name) / "long_ward.db"
+        init_db(long_db, commune_name="Phường Nguyễn Thái Bình")
+
+        party_built = build_nd30_draft(
+            department={"id": "DU_VP", "code": "VP", "name": "Văn phòng Đảng ủy"},
+            doc_type="Công văn",
+            title="Triển khai kiểm điểm cuối năm",
+            key_points="Tổ chức sinh hoạt kiểm điểm tại các chi bộ khu phố",
+            db_path=long_db,
+            agency_id="DU",
+        )
+        # Must maintain >= 3 spaces between left Party org name and right motto even on 24-char ward names
+        self.assertRegex(
+            party_built["draft_text"].splitlines()[0],
+            r"ĐẢNG BỘ PHƯỜNG NGUYỄN THÁI BÌNH\s{3,}ĐẢNG CỘNG SẢN VIỆT NAM",
+        )
+        party_docx = Document(
+            io.BytesIO(export_nd30_docx_bytes(party_built["draft_text"], "Công văn Đảng ủy"))
+        )
+        self.assertGreaterEqual(len(party_docx.tables), 2)
+        hdr_cells_text = "\n".join(
+            cell.text for row in party_docx.tables[0].rows for cell in row.cells
+        )
+        self.assertIn("ĐẢNG CỘNG SẢN VIỆT NAM", hdr_cells_text)
+        self.assertIn("ĐẢNG ỦY PHƯỜNG NGUYỄN THÁI BÌNH", hdr_cells_text)
+
+        bb_built = build_nd30_draft(
+            department={"id": "NNMT", "code": "NNMT", "name": "Kinh tế, Hạ tầng và Đô thị"},
+            doc_type="Biên bản",
+            title="Kiểm tra hiện trạng trật tự đô thị",
+            key_points="Ghi nhận hiện trạng vỉa hè thông thoáng",
+            db_path=long_db,
+            agency_id="UBND",
+        )
+        bb_docx = Document(
+            io.BytesIO(export_nd30_docx_bytes(bb_built["draft_text"], "Biên bản kiểm tra"))
+        )
+        self.assertGreaterEqual(len(bb_docx.tables), 2)
+        ft_table = bb_docx.tables[-1]
+        self.assertIn("THƯ KÝ", ft_table.cell(0, 0).text)
+        self.assertIn("NGƯỜI CHỦ TRÌ", ft_table.cell(0, 1).text)
+
+    def test_09_ubnd_draft_mentioning_mttq_is_not_misclassified_and_copilot_sanitizes_party_headers(self) -> None:
+        owner_hdr = self._auth_headers("tsh.co@tshorg.vn")
+        ubnd_kh = self.client.post(
+            "/api/soan-thao/drafts",
+            headers=owner_hdr,
+            json={
+                "doc_slug": "ke-hoach",
+                "title": "Phối hợp Ủy ban MTTQ Việt Nam phường tổ chức Ngày hội Đại đoàn kết",
+            },
+        )
+        self.assertEqual(ubnd_kh.status_code, 201, msg=ubnd_kh.text)
+        self.assertGreaterEqual(ubnd_kh.json()["audit"]["score"], 90, msg=ubnd_kh.json()["audit"])
+        self.assertEqual(ubnd_kh.json()["audit"]["criteria"][0]["status"], "dat")
+
+        du_spec_hdr = self._auth_headers("du.spec@ubnd.vn")
+        du_draft = self.client.post(
+            "/api/soan-thao/drafts",
+            headers=du_spec_hdr,
+            json={
+                "doc_slug": "cong-van",
+                "title": "Rà soát hồ sơ đảng viên chuyển sinh hoạt",
+            },
+        ).json()["draft"]
+
+        cop_res = self.client.post(
+            f"/api/soan-thao/drafts/{du_draft['id']}/copilot",
+            headers=du_spec_hdr,
+            json={
+                "instruction": "Bổ sung yêu cầu các chi bộ khu phố nộp danh sách trước ngày 15/12/2026",
+                "reference_file_text": "",
+            },
+        )
+        self.assertEqual(cop_res.status_code, 200, msg=cop_res.text)
+        cop_content = cop_res.json()["draft"]["content"]
+        self.assertIsNone(re.search(r"^\d+\.\s*ĐẢNG (?:BỘ|ỦY)", cop_content, flags=re.MULTILINE))
+        self.assertGreaterEqual(cop_res.json()["audit"]["score"], 90, msg=cop_res.json()["audit"])
+
+    def test_10_next_number_respects_target_agency_reissue_updates_content_task_closes_and_recalled_assign_409(self) -> None:
+        owner_hdr = self._auth_headers("tsh.co@tshorg.vn")
+        clerk_hdr = self._auth_headers("vp.clerk@ubnd.vn")
+        vp_spec_hdr = self._auth_headers("canbo.vp@ubnd.vn")
+
+        # 1. Owner (default agency UBND) querying next-number for a DU document gets -CV/ĐU
+        nxt_du = self.client.get(
+            "/api/van-ban/di/next-number?doc_type=Công+văn&department_id=DU_VP&agency_id=DU",
+            headers=owner_hdr,
+        )
+        self.assertEqual(nxt_du.status_code, 200, msg=nxt_du.text)
+        self.assertTrue(nxt_du.json()["suggested_issue_number"].endswith("-CV/ĐU"), msg=nxt_du.json())
+
+        # 2. Standalone task linked to draft -> outgoing hoan_thanh closes task & re-issue replaces previous number
+        standalone_task = self.client.post(
+            "/api/van-ban/cong-viec",
+            headers=owner_hdr,
+            json={
+                "title": "Tham mưu báo cáo tổng kết công tác cải cách hành chính",
+                "assignee": "canbo.vp@ubnd.vn",
+                "department_id": "VP",
+                "due_date": "2026-12-10",
+                "needs_reply_doc": True,
+            },
+        ).json()["task"]
+
+        draft = self.client.post(
+            "/api/soan-thao/drafts",
+            headers=vp_spec_hdr,
+            json={
+                "doc_slug": "bao-cao",
+                "title": "Báo cáo tổng kết công tác cải cách hành chính",
+                "task_id": standalone_task["id"],
+            },
+        ).json()["draft"]
+        out_doc = self.client.post(
+            f"/api/soan-thao/drafts/{draft['id']}/publish-outgoing",
+            headers=vp_spec_hdr,
+        ).json()["outgoing_document"]
+
+        first_issue = self.client.patch(
+            f"/api/van-ban/di/{out_doc['id']}",
+            headers=owner_hdr,
+            json={"issue_number": "501/BC-UBND", "status": "hoan_thanh"},
+        )
+        self.assertEqual(first_issue.status_code, 200, msg=first_issue.text)
+        self.assertIn("Số: 501/BC-UBND", first_issue.json()["document"]["content"])
+
+        # Task linked via task_id is closed when leader/admin issues hoan_thanh
+        tasks_done = self.client.get("/api/van-ban/cong-viec?tab=da_xong", headers=owner_hdr).json()["tasks"]
+        self.assertIn(standalone_task["id"], [t["id"] for t in tasks_done])
+
+        # Correcting issue_number from 501/BC-UBND -> 502/BC-UBND updates content cleanly
+        second_issue = self.client.patch(
+            f"/api/van-ban/di/{out_doc['id']}",
+            headers=owner_hdr,
+            json={"issue_number": "502/BC-UBND", "status": "hoan_thanh"},
+        )
+        self.assertEqual(second_issue.status_code, 200, msg=second_issue.text)
+        self.assertIn("Số: 502/BC-UBND", second_issue.json()["document"]["content"])
+        self.assertNotIn("Số: 501/BC-UBND", second_issue.json()["document"]["content"])
+
+        # 3. Recalled incoming dispatch rejects new assignment with 409
+        inc = self.client.post(
+            "/api/van-ban/den",
+            headers=clerk_hdr,
+            json={
+                "doc_number": "999/UBND-TP",
+                "issued_date": "2026-11-27",
+                "issuer": "UBND Thành phố",
+                "title": "Văn bản gửi nhầm cần thu hồi",
+                "department_id": "VP",
+            },
+        ).json()["document"]
+        self.client.patch(
+            f"/api/van-ban/den/{inc['id']}",
+            headers=clerk_hdr,
+            json={"status": "thu_hoi"},
+        )
+        recalled_asg = self.client.post(
+            f"/api/van-ban/den/{inc['id']}/assign",
+            headers=clerk_hdr,
+            json={"assignee_email": "canbo.vp@ubnd.vn", "department_id": "VP"},
+        )
+        self.assertEqual(recalled_asg.status_code, 409)
+
+    def test_11_rag_supersession_normalizes_nfc_and_blocks_cross_agency_or_non_admin_central_law_expiry(self) -> None:
+        now = utc_now_iso()
+        with get_conn(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO official_documents(
+                    doc_number, title, doc_type, tier, department_id,
+                    issuer, issued_date, status, summary, content,
+                    agency_id, validity_status, created_at
+                ) VALUES
+                (
+                    '24/2025/QĐ-UBND', 'Quy chế phối hợp UBND năm 2025', 'Quyết định', 'dia_phuong', 'ALL',
+                    'UBND Phường Chợ Quán', '2025-05-01', 'con_hieu_luc',
+                    'Quy chế phối hợp của UBND phường', 'Nội dung quy chế UBND.',
+                    'UBND', 'con_hieu_luc', ?
+                ),
+                (
+                    '05-QĐ/ĐU', 'Quy chế làm việc Đảng ủy khóa cũ', 'Quyết định', 'dia_phuong', 'ALL',
+                    'Đảng ủy Phường Chợ Quán', '2024-06-01', 'con_hieu_luc',
+                    'Quy chế làm việc cũ của Đảng ủy', 'Nội dung quy chế cũ Đảng ủy.',
+                    'DU', 'con_hieu_luc', ?
+                )
+                """,
+                (now, now),
+            )
+            conn.commit()
+
+        du_leader_hdr = self._auth_headers("du.leader@ubnd.vn")
+
+        # 1. DU leader approving dia_phuong proposal attempting to expire UBND's 24/2025/QĐ-UBND must NOT expire UBND doc
+        r_cross = self.client.post(
+            "/api/m04/update-requests",
+            headers=du_leader_hdr,
+            json={
+                "doc_number": "06-QĐ/ĐU",
+                "title": "Quy định phối hợp công tác dân vận",
+                "tier": "dia_phuong",
+                "department_id": "DU_VP",
+                "replaces_doc_number": "24/2025/QĐ-UBND",
+                "reason": "Cập nhật quy định phối hợp",
+            },
+        ).json()
+        self.client.patch(
+            f"/api/m04/update-requests/{r_cross['id']}/review",
+            headers=du_leader_hdr,
+            json={"status": "da_duyet"},
+        )
+
+        # 2. DU leader approving trung_uong proposal attempting to expire 30/2020/NĐ-CP must NOT expire central law
+        r_central = self.client.post(
+            "/api/m04/update-requests",
+            headers=du_leader_hdr,
+            json={
+                "doc_number": "99-HD/TW",
+                "title": "Hướng dẫn thể thức văn bản mới",
+                "tier": "trung_uong",
+                "department_id": "DU_VP",
+                "replaces_doc_number": "30/2020/NĐ-CP",
+                "reason": "Thử nghiệm thay thế văn bản Trung ương",
+            },
+        ).json()
+        self.client.patch(
+            f"/api/m04/update-requests/{r_central['id']}/review",
+            headers=du_leader_hdr,
+            json={"status": "da_duyet"},
+        )
+
+        # 3. NFD-decomposed replaces_doc_number for DU's own 05-QĐ/ĐU MUST match NFC and expire 05-QĐ/ĐU
+        nfd_num = unicodedata.normalize("NFD", "05-QĐ/ĐU")
+        r_nfd = self.client.post(
+            "/api/m04/update-requests",
+            headers=du_leader_hdr,
+            json={
+                "doc_number": "08-QĐ/ĐU",
+                "title": "Quy chế làm việc Đảng ủy nhiệm kỳ mới",
+                "tier": "dia_phuong",
+                "department_id": "DU_VP",
+                "replaces_doc_number": nfd_num,
+                "reason": "Thay thế quy chế khóa cũ",
+            },
+        ).json()
+        self.client.patch(
+            f"/api/m04/update-requests/{r_nfd['id']}/review",
+            headers=du_leader_hdr,
+            json={"status": "da_duyet"},
+        )
+
+        with get_conn(self.db_path) as conn:
+            ubnd_doc = conn.execute(
+                "SELECT validity_status FROM official_documents WHERE doc_number = '24/2025/QĐ-UBND'"
+            ).fetchone()
+            central_doc = conn.execute(
+                "SELECT validity_status FROM official_documents WHERE doc_number = '30/2020/NĐ-CP'"
+            ).fetchone()
+            du_old_doc = conn.execute(
+                "SELECT validity_status, superseded_by FROM official_documents WHERE doc_number = '05-QĐ/ĐU'"
+            ).fetchone()
+
+        self.assertEqual(ubnd_doc["validity_status"], "con_hieu_luc")
+        self.assertEqual(central_doc["validity_status"], "con_hieu_luc")
+        self.assertEqual(du_old_doc["validity_status"], "het_hieu_luc")
+        self.assertEqual(du_old_doc["superseded_by"], "08-QĐ/ĐU")
 
 
 if __name__ == "__main__":

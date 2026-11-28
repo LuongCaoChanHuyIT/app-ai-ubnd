@@ -474,6 +474,11 @@ def assign_incoming_dispatch(
             assigned_emails=_extract_assigned_tokens(str(doc.get("assigned_to") or "")),
             assigned_department_id=str(doc.get("department_id") or "ALL"),
         )
+        if str(doc.get("status") or "") == "thu_hoi":
+            raise HTTPException(
+                status_code=409,
+                detail="Văn bản đến đã có lệnh thu hồi, không thể phân công xử lý mới.",
+            )
         u_row = conn.execute(
             "SELECT full_name, department_id FROM users_rbac WHERE lower(email) = ?",
             (assignee_email,),
@@ -615,12 +620,25 @@ def _assert_unique_outgoing_issue_number(
             )
 
 
-def _inject_issue_number_into_content(content: str, issue_number: str) -> str:
+def _inject_issue_number_into_content(
+    content: str, issue_number: str, previous_issue_number: str = ""
+) -> str:
     clean_num = (issue_number or "").strip()
     if not clean_num or not content:
         return content
+    prev_clean = (previous_issue_number or "").strip()
+    if prev_clean:
+        replaced_prev, n_prev = re.subn(
+            r"Số\s*:?\s*" + re.escape(prev_clean),
+            f"Số: {clean_num}",
+            content,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+        if n_prev > 0:
+            return replaced_prev
     return re.sub(
-        r"Số\s*:?\s*(?:\.{2,}|…)(?:\s*[/-]\s*[^\s]+)?",
+        r"Số\s*:?\s*(?:\.{2,}|…|\d+)(?:\s*[/-]\s*[^\s]+)?",
         f"Số: {clean_num}",
         content,
         count=1,
@@ -631,11 +649,19 @@ def _inject_issue_number_into_content(content: str, issue_number: str) -> str:
 def get_next_outgoing_issue_number(
     doc_type: str = Query(default="Công văn"),
     department_id: str = Query(default=""),
+    agency_id: str = Query(default=""),
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
     year = date.today().year
     year_str = f"{year:04d}"
-    agency_code = actor.agency_id.upper()
+    is_ward_wide = actor.role == "owner" or actor.rbac_role in {"super_admin", "ward_admin"}
+    req_ag = agency_id.strip().upper()
+    if req_ag and not is_ward_wide and req_ag != actor.agency_id.upper():
+        raise HTTPException(
+            status_code=403,
+            detail="Không được tra cứu sổ cấp số văn bản đi của cơ quan khác.",
+        )
+    agency_code = req_ag if (req_ag and is_ward_wide) else actor.agency_id.upper()
     dept_code = (department_id.strip().upper() or actor.department_id.upper() or "VP")
 
     with get_conn(actor.db_path) as conn:
@@ -813,7 +839,15 @@ def patch_outgoing_dispatch(
             )
 
         base_content = req.content if req.content is not None else str(doc["content"] or "")
-        next_content = _inject_issue_number_into_content(base_content, next_issue) if next_issue else base_content
+        next_content = (
+            _inject_issue_number_into_content(
+                base_content,
+                next_issue,
+                previous_issue_number=str(doc.get("issue_number") or ""),
+            )
+            if next_issue
+            else base_content
+        )
         next_status = req.status if req.status is not None else str(doc["status"])
 
         conn.execute(
@@ -849,6 +883,32 @@ def patch_outgoing_dispatch(
                 WHERE id = ? AND status != 'thu_hoi'
                 """,
                 (now, int(doc["incoming_doc_id"])),
+            )
+        if (
+            next_status == "hoan_thanh"
+            and doc.get("task_id")
+            and (
+                actor.role == "owner"
+                or actor.rbac_role
+                in {"super_admin", "ward_admin", "agency_leader", "dept_head"}
+            )
+        ):
+            linked_tid = int(doc["task_id"])
+            conn.execute(
+                """
+                UPDATE tasks
+                SET workflow_stage = 'da_xong', status = 'hoan_thanh', progress = 100, updated_at = ?
+                WHERE id = ?
+                """,
+                (now, linked_tid),
+            )
+            conn.execute(
+                """
+                UPDATE citizen_feedbacks
+                SET status = 'da_xu_ly', updated_at = ?
+                WHERE task_id = ? AND status != 'da_xu_ly'
+                """,
+                (now, linked_tid),
             )
         conn.commit()
         updated = dict(conn.execute("SELECT * FROM outgoing_documents WHERE id = ?", (doc_id,)).fetchone())

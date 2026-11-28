@@ -273,7 +273,7 @@ export default function VbDenDetailPage() {
               )}
             </div>
 
-            {canAssign && (
+            {canAssign && doc.status !== "thu_hoi" && (
               <form
                 onSubmit={(e) => void handleAssign(e)}
                 className="lg:col-span-5 rounded-xl border border-[#E5E7EB] bg-white p-4 space-y-3 h-fit"

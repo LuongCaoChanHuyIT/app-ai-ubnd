@@ -662,8 +662,18 @@ def review_doc_update_request(
             new_doc_id = int(cur.lastrowid)
             replaces_num = str(existing.get("replaces_doc_number") or "").strip()
             if replaces_num:
-                replaces_folded = replaces_num.casefold()
-                if str(existing["tier"]) == "kho_rieng":
+                import unicodedata
+
+                def _norm_doc_num(val: str) -> str:
+                    return unicodedata.normalize("NFC", val or "").strip().casefold()
+
+                replaces_folded = _norm_doc_num(replaces_num)
+                is_ward_admin = actor.role == "owner" or actor.rbac_role in {
+                    "super_admin",
+                    "ward_admin",
+                }
+                req_tier = str(existing["tier"])
+                if req_tier == "kho_rieng":
                     cand_rows = conn.execute(
                         """
                         SELECT id, doc_number FROM official_documents
@@ -671,18 +681,28 @@ def review_doc_update_request(
                         """,
                         (new_doc_id, req_agency),
                     ).fetchall()
-                else:
+                elif req_tier == "dia_phuong":
                     cand_rows = conn.execute(
                         """
                         SELECT id, doc_number FROM official_documents
-                        WHERE id != ? AND tier != 'kho_rieng'
+                        WHERE id != ? AND tier = 'dia_phuong' AND upper(agency_id) = ?
+                        """,
+                        (new_doc_id, req_agency),
+                    ).fetchall()
+                elif req_tier == "trung_uong" and is_ward_admin:
+                    cand_rows = conn.execute(
+                        """
+                        SELECT id, doc_number FROM official_documents
+                        WHERE id != ? AND tier = 'trung_uong'
                         """,
                         (new_doc_id,),
                     ).fetchall()
+                else:
+                    cand_rows = []
                 expired_ids = [
                     int(r["id"])
                     for r in cand_rows
-                    if str(r["doc_number"] or "").strip().casefold() == replaces_folded
+                    if _norm_doc_num(str(r["doc_number"] or "")) == replaces_folded
                 ]
                 for old_id in expired_ids:
                     conn.execute(
@@ -693,7 +713,7 @@ def review_doc_update_request(
                             superseded_by = ?
                         WHERE id = ?
                         """,
-                        (str(existing["doc_number"]).strip(), old_id),
+                        (unicodedata.normalize("NFC", str(existing["doc_number"])).strip(), old_id),
                     )
             inserted_doc = serialize_official_doc(
                 conn.execute(
