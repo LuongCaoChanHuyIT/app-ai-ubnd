@@ -23,6 +23,11 @@ export interface AiTocSegment {
   is_hidden_sheet?: boolean;
 }
 
+export interface AiFileAttentionWarning {
+  short: string;
+  full: string;
+}
+
 export interface AiFileEntry {
   id: number;
   file_code: string;
@@ -31,6 +36,9 @@ export interface AiFileEntry {
   mime_type?: string;
   size_bytes: number;
   security_level?: string;
+  hold_status?: "held" | "ready";
+  char_count?: number;
+  attention_warning?: AiFileAttentionWarning | null;
   status?: string;
   segment_count: number;
   table_count?: number;
@@ -40,12 +48,41 @@ export interface AiFileEntry {
   created_at?: string;
 }
 
+export interface ChatArtifactMeta {
+  artifact_id: string;
+  doc_type: string;
+  title: string;
+  content: string;
+  html_preview: string;
+  sources?: Array<{ label: string; filename: string }>;
+  version_no: number;
+  updated_at?: string;
+}
+
+export interface WorkRefItem {
+  incoming_doc_id: number | null;
+  task_id: number | null;
+  code: string;
+  title: string;
+  due_date: string;
+  status_label: string;
+}
+
+export interface AiFeedbackEntry {
+  rating: string;
+  tags?: string[];
+  comment: string;
+  created_at: string;
+}
+
 export interface AiMessageEntry {
   id: number;
   role: "user" | "assistant";
   content: string;
   mode?: string;
   model_used?: string;
+  reasoning_text?: string;
+  reasoning_ms?: number;
   citations?: Array<{
     id?: number | null;
     doc_number?: string;
@@ -54,8 +91,10 @@ export interface AiMessageEntry {
     filename?: string;
   }>;
   tool_steps?: AiToolStep[];
+  artifacts?: ChatArtifactMeta[];
+  work_refs?: WorkRefItem[];
   attachment_ids?: number[];
-  feedback?: Array<{ rating: string; comment: string; created_at: string }>;
+  feedback?: AiFeedbackEntry[];
   created_at: string;
 }
 
@@ -73,8 +112,14 @@ export interface LiveTaskCard {
   title: string;
   description: string;
   count: number;
+  urgent?: boolean;
   href: string;
   prompt: string;
+}
+
+export interface CalcNoteBlock {
+  title: string | null;
+  text: string;
 }
 
 export type InlineCitationPart =
@@ -104,32 +149,108 @@ export function splitInlineDocCitations(text: string): InlineCitationPart[] {
   return parts.length > 0 ? parts : [{ type: "text", value: text }];
 }
 
-export function groupConversationsByTime<
-  T extends { updated_at: string; public_id: string; title: string },
->(items: T[], now: Date = new Date()): Array<{ label: string; items: T[] }> {
-  const startOfToday = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
-  ).getTime();
-  const sevenDaysAgo = startOfToday - 6 * 86_400_000;
+const CALC_OPEN_RE = /^[ \t]*```cach-tinh\b[ \t]*([^\r\n]*)$/;
+const FENCE_CLOSE_RE = /^[ \t]*```[ \t]*$/;
 
-  const today: T[] = [];
-  const week: T[] = [];
-  const older: T[] = [];
+export function splitCalcNotes(
+  markdown: string,
+  _isStreaming = false,
+): { body: string; notes: CalcNoteBlock[] } {
+  if (!markdown || !markdown.includes("```cach-tinh")) {
+    return { body: markdown || "", notes: [] };
+  }
+  const lines = markdown.split("\n");
+  const bodyLines: string[] = [];
+  const notes: CalcNoteBlock[] = [];
+  let active: { title: string | null; lines: string[] } | null = null;
 
-  for (const item of items) {
-    const ts = Date.parse(item.updated_at || "");
-    if (!Number.isNaN(ts) && ts >= startOfToday) {
-      today.push(item);
-    } else if (!Number.isNaN(ts) && ts >= sevenDaysAgo) {
-      week.push(item);
+  const pushActive = (block: { title: string | null; lines: string[] }) => {
+    const cleaned = block.lines.join("\n").trim();
+    if (cleaned.length > 0) {
+      notes.push({ title: block.title, text: cleaned });
+    }
+  };
+
+  for (const line of lines) {
+    if (active) {
+      if (FENCE_CLOSE_RE.test(line)) {
+        pushActive(active);
+        active = null;
+      } else {
+        active.lines.push(line);
+      }
+      continue;
+    }
+    const openMatch = CALC_OPEN_RE.exec(line);
+    if (openMatch) {
+      const rawTitle = (openMatch[1] ?? "").trim();
+      active = { title: rawTitle.length > 0 ? rawTitle : null, lines: [] };
     } else {
-      older.push(item);
+      bodyLines.push(line);
     }
   }
 
-  const groups: Array<{ label: string; items: T[] }> = [];
-  if (today.length > 0) groups.push({ label: "HÔM NAY", items: today });
-  if (week.length > 0) groups.push({ label: "7 NGÀY QUA", items: week });
-  if (older.length > 0) groups.push({ label: "CŨ HƠN", items: older });
-  return groups;
+  if (active) {
+    pushActive(active);
+  }
+
+  return {
+    body: bodyLines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd(),
+    notes,
+  };
+}
+
+export function groupConversationsByTime<
+  T extends { created_at?: string; updated_at: string; public_id: string; title: string },
+>(items: T[], now: Date = new Date()): Array<{ label: string; items: T[] }> {
+  const nowMs = now.getTime();
+  const dayMs = 86_400_000;
+  const buckets: Record<string, T[]> = {
+    "HÔM NAY": [],
+    "HÔM QUA": [],
+    "7 NGÀY QUA": [],
+    "30 NGÀY QUA": [],
+    "CŨ HƠN": [],
+  };
+
+  for (const item of items) {
+    const ts = Date.parse(item.updated_at || item.created_at || "");
+    const ageMs = Number.isNaN(ts) ? Number.POSITIVE_INFINITY : Math.max(0, nowMs - ts);
+    if (ageMs < dayMs) {
+      buckets["HÔM NAY"].push(item);
+    } else if (ageMs < 2 * dayMs) {
+      buckets["HÔM QUA"].push(item);
+    } else if (ageMs < 7 * dayMs) {
+      buckets["7 NGÀY QUA"].push(item);
+    } else if (ageMs < 30 * dayMs) {
+      buckets["30 NGÀY QUA"].push(item);
+    } else {
+      buckets["CŨ HƠN"].push(item);
+    }
+  }
+
+  return Object.entries(buckets)
+    .filter(([, groupItems]) => groupItems.length > 0)
+    .map(([label, groupItems]) => ({ label, items: groupItems }));
+}
+
+export function exportConversationMarkdown(
+  title: string,
+  messages: AiMessageEntry[],
+  exportedAt: Date = new Date(),
+): string {
+  const safeTitle = (title || "Cuộc trò chuyện").trim();
+  const lines: string[] = [
+    `# ${safeTitle}`,
+    "",
+    `_Xuất lúc ${exportedAt.toLocaleString("vi-VN")}_`,
+    "",
+    "---",
+    "",
+  ];
+  for (const msg of messages) {
+    const speaker = msg.role === "user" ? "**Bạn**" : "**Trợ lý AI**";
+    lines.push(speaker, "", msg.content || "", "", "---", "");
+  }
+  return lines.join("\n");
 }

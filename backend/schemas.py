@@ -412,7 +412,13 @@ class ConversationMessageSendRequest(TrimmedModel):
 
 class MessageFeedbackRequest(TrimmedModel):
     rating: Literal["helpful", "unhelpful"]
+    tags: list[str] = Field(default_factory=list)
     comment: str = Field(default="", max_length=2000)
+
+
+class ConversationRunCancelRequest(TrimmedModel):
+    run_id: str | None = Field(default=None, max_length=120)
+    prompt: str = Field(default="", max_length=12000)
 
 
 class NotebookCreateRequest(TrimmedModel):

@@ -1371,6 +1371,24 @@ def init_db(
             "char_count",
             "INTEGER NOT NULL DEFAULT 0",
         )
+        _ensure_column(
+            conn,
+            "conversation_messages",
+            "reasoning_text",
+            "TEXT NOT NULL DEFAULT ''",
+        )
+        _ensure_column(
+            conn,
+            "conversation_messages",
+            "reasoning_ms",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+        _ensure_column(
+            conn,
+            "message_feedback",
+            "tags_json",
+            "TEXT NOT NULL DEFAULT '[]'",
+        )
         existing_meta = conn.execute(
             "SELECT value FROM tenant_meta WHERE key = 'commune_name'"
         ).fetchone()

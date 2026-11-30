@@ -288,3 +288,92 @@ class TestConfidentialFileQuarantine(unittest.TestCase):
         self.assertEqual(w_long["short"], "dài, AI chỉ đọc ~60 trang đầu")
         self.assertIsNone(compute_file_attention_warning(2_500, "ready"))
         self.assertIsNone(compute_file_attention_warning(0, "held"))
+
+
+class TestStreamingAndTaggedFeedback(unittest.TestCase):
+    def setUp(self) -> None:
+        self._prev_db = os.environ.get("UBND_DB_PATH")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmp.name) / "ai_3pane_stream.db"
+        os.environ["UBND_DB_PATH"] = str(self.db_path)
+        os.environ.pop("UBND_REQUIRE_AUTH_TOKEN", None)
+        init_db(self.db_path, commune_name="Phường Chợ Quán")
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        if self._prev_db is None:
+            os.environ.pop("UBND_DB_PATH", None)
+        else:
+            os.environ["UBND_DB_PATH"] = self._prev_db
+        self._tmp.cleanup()
+
+    def _auth_headers(self, email: str) -> dict[str, str]:
+        res = self.client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "Ubnd@2026", "tenant_slug": "default"},
+        )
+        self.assertEqual(res.status_code, 200)
+        tok = res.json()["token"]
+        return {
+            "Authorization": f"Bearer {tok}",
+            "X-Actor-Email": email,
+            "X-Tenant-Slug": "default",
+        }
+
+    def test_sse_stream_emits_reasoning_delta_done_and_persists_message(self) -> None:
+        hdr = self._auth_headers("canbo.vp@ubnd.vn")
+        cid = self.client.post("/api/ai/conversations", headers=hdr, json={}).json()["conversation"]["public_id"]
+
+        with self.client.stream(
+            "POST",
+            f"/api/ai/conversations/{cid}/messages/stream",
+            headers=hdr,
+            json={"message": "Quy định chứng thực bản sao từ bản chính tại UBND cấp xã?"},
+        ) as resp:
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn("text/event-stream", resp.headers.get("content-type", ""))
+            raw_sse = "".join(resp.iter_text())
+
+        self.assertIn("event: reasoning", raw_sse)
+        self.assertIn("event: delta", raw_sse)
+        self.assertIn("event: done", raw_sse)
+
+        detail = self.client.get(f"/api/ai/conversations/{cid}", headers=hdr).json()
+        self.assertEqual(len(detail["messages"]), 2)
+        self.assertEqual(detail["messages"][-1]["role"], "assistant")
+        self.assertGreater(len(detail["messages"][-1]["content"]), 20)
+
+    def test_tagged_feedback_persists_tags_and_cancel_endpoint_records_interrupted_reply(self) -> None:
+        hdr = self._auth_headers("canbo.vp@ubnd.vn")
+        cid = self.client.post("/api/ai/conversations", headers=hdr, json={}).json()["conversation"]["public_id"]
+        msg_res = self.client.post(
+            f"/api/ai/conversations/{cid}/messages",
+            headers=hdr,
+            json={"message": "Thời hạn giải quyết hộ tịch?"},
+        )
+        ai_id = msg_res.json()["messages"][-1]["id"]
+
+        fb_res = self.client.post(
+            f"/api/ai/messages/{ai_id}/feedback",
+            headers=hdr,
+            json={
+                "rating": "unhelpful",
+                "tags": ["Số liệu sai", "Trích dẫn/nguồn chưa đúng"],
+                "comment": "Cần nêu rõ Điều khoản Nghị định 123/2015/NĐ-CP",
+            },
+        )
+        self.assertEqual(fb_res.status_code, 200, msg=fb_res.text)
+        detail = self.client.get(f"/api/ai/conversations/{cid}", headers=hdr).json()
+        saved_fb = detail["messages"][-1]["feedback"][0]
+        self.assertEqual(saved_fb["tags"], ["Số liệu sai", "Trích dẫn/nguồn chưa đúng"])
+
+        # Pre-cancel active conversation run and verify interrupted fallback
+        cancel_res = self.client.post(
+            f"/api/ai/conversations/{cid}/run/cancel",
+            headers=hdr,
+            json={"prompt": "Câu hỏi bị dừng giữa chừng"},
+        )
+        self.assertEqual(cancel_res.status_code, 200, msg=cancel_res.text)
+        self.assertTrue(cancel_res.json()["cancelled"])
+        after_cancel = self.client.get(f"/api/ai/conversations/{cid}", headers=hdr).json()
+        self.assertEqual(after_cancel["messages"][-1]["content"], "*Phản hồi bị gián đoạn.*")
