@@ -329,3 +329,277 @@ def compute_actor_task_buckets(conn: Any, actor: ActorContext) -> dict[str, Any]
         "da_xong": da_xong,
         "today_iso": today_iso,
     }
+
+
+WORK_CARD_CATALOG: dict[str, dict[str, str]] = {
+    "cho_trinh": {
+        "title": "Văn bản chờ trình",
+        "description": "Văn bản đến đã vào sổ, chờ trình lãnh đạo giao việc.",
+        "prompt": "Liệt kê các văn bản đến đang chờ tôi trình lãnh đạo.",
+        "href": "/van-ban/den?status=tiep_nhan",
+    },
+    "cho_giao": {
+        "title": "Văn bản chờ giao việc",
+        "description": "Văn bản đã trình hoặc bị trả lại, chờ Quý vị giao người xử lý.",
+        "prompt": "Liệt kê các văn bản đang chờ tôi giao việc hoặc giao lại, gợi ý người xử lý.",
+        "href": "/van-ban/den?status=cho_phan_cong",
+    },
+    "duyet_ket_qua": {
+        "title": "Kết quả chờ duyệt",
+        "description": "Kết quả đã nộp, văn bản chờ Quý vị duyệt hoặc chốt hoàn thành.",
+        "prompt": "Liệt kê các kết quả và văn bản đang chờ tôi duyệt, chốt hoàn thành.",
+        "href": "/van-ban/cong-viec?tab=cho_duyet",
+    },
+    "duyet_gia_han": {
+        "title": "Đề nghị gia hạn",
+        "description": "Cán bộ xin lùi hạn, chờ Quý vị đồng ý hoặc từ chối.",
+        "prompt": "Liệt kê các đề nghị gia hạn đang chờ tôi duyệt.",
+        "href": "/van-ban/cong-viec?tab=cho_duyet",
+    },
+    "cho_giao_tiep": {
+        "title": "Việc chờ phân công",
+        "description": "Việc phòng chủ trì, chưa giao tiếp cho cán bộ nào trong phòng.",
+        "prompt": "Liệt kê các việc tôi chủ trì mà chưa giao tiếp cho cán bộ nào trong phòng, gợi ý người xử lý.",
+        "href": "/van-ban/cong-viec?tab=can_lam",
+    },
+    "moi_giao": {
+        "title": "Việc mới được giao",
+        "description": "Việc giao cho Quý vị, chưa bắt đầu xử lý.",
+        "prompt": "Liệt kê các việc được giao cho tôi mà tôi chưa bắt đầu xử lý.",
+        "href": "/van-ban/cong-viec?tab=can_lam",
+    },
+    "dang_xu_ly": {
+        "title": "Đang xử lý",
+        "description": "Việc Quý vị đã bắt đầu, hạn và người phối hợp.",
+        "prompt": "Liệt kê các việc tôi đã bắt đầu và đang xử lý, kèm hạn và người phối hợp.",
+        "href": "/van-ban/cong-viec?tab=can_lam",
+    },
+    "qua_han_sap_han": {
+        "title": "Quá hạn, sắp đến hạn",
+        "description": "Việc đã quá hạn hoặc đến hạn trong 7 ngày tới.",
+        "prompt": "Việc nào tôi đang làm đã quá hạn hoặc đến hạn trong 7 ngày tới?",
+        "href": "/van-ban/cong-viec?tab=can_lam&due_filter=7_ngay_toi",
+    },
+    "cho_duyet": {
+        "title": "Đã nộp, chờ duyệt",
+        "description": "Kết quả Quý vị đã nộp, chờ người giao duyệt.",
+        "prompt": "Các kết quả tôi đã nộp đang chờ duyệt là những việc nào?",
+        "href": "/van-ban/cong-viec?tab=cho_duyet",
+    },
+    "tinh_hinh": {
+        "title": "Tình hình xử lý văn bản",
+        "description": "Việc quá hạn, phòng ban đang chậm trong phạm vi Quý vị phụ trách.",
+        "prompt": "Tổng hợp tình hình xử lý văn bản đến trong phạm vi tôi phụ trách: việc nào quá hạn, phòng ban nào đang chậm?",
+        "href": "/dieu-hanh/can-bo",
+    },
+    "vb_den_gan_day": {
+        "title": "Văn bản đến gần đây",
+        "description": "Văn bản đến trong tuần, cơ quan ban hành và hạn xử lý.",
+        "prompt": "Tuần này cơ quan nhận những văn bản đến nào? Văn bản nào có hạn xử lý gần nhất?",
+        "href": "/van-ban/den",
+    },
+}
+
+ROLE_DEFAULT_CARD_KEYS: dict[str, list[str]] = {
+    "leader": ["cho_giao", "duyet_ket_qua", "duyet_gia_han", "tinh_hinh"],
+    "office": ["cho_trinh", "duyet_ket_qua", "duyet_gia_han", "qua_han_sap_han"],
+    "department": ["cho_giao_tiep", "duyet_ket_qua", "qua_han_sap_han", "duyet_gia_han"],
+    "clerk": ["cho_trinh", "moi_giao", "qua_han_sap_han", "vb_den_gan_day"],
+    "staff": ["moi_giao", "dang_xu_ly", "qua_han_sap_han", "cho_duyet"],
+}
+
+_PROMOTABLE_CARD_KEYS: tuple[str, ...] = (
+    "cho_giao",
+    "duyet_ket_qua",
+    "cho_trinh",
+    "duyet_gia_han",
+    "cho_giao_tiep",
+    "moi_giao",
+    "qua_han_sap_han",
+)
+
+
+def resolve_work_card_role_profile(actor: ActorContext) -> str:
+    if actor.role == "owner" or actor.rbac_role in {"super_admin", "ward_admin"}:
+        return "leader"
+    if actor.rbac_role == "clerk":
+        return "clerk"
+    if actor.rbac_role == "agency_leader":
+        if str(actor.department_id or "").upper() in {"VP", "DU_VP"}:
+            return "office"
+        return "leader"
+    if actor.rbac_role == "dept_head":
+        return "department"
+    return "staff"
+
+
+def compute_actor_work_card_buckets(conn: Any, actor: ActorContext) -> dict[str, dict[str, Any]]:
+    base = compute_actor_task_buckets(conn, actor)
+    role_profile = resolve_work_card_role_profile(actor)
+    today_iso = str(base["today_iso"])
+    week_ago_iso = (date.today() - timedelta(days=7)).isoformat()
+    agency_up = str(actor.agency_id or "UBND").upper()
+
+    inc_rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM incoming_documents WHERE upper(agency_id) = ? ORDER BY id DESC",
+            (agency_up,),
+        ).fetchall()
+    ]
+    can_submit_inc = role_profile in {"clerk", "office"}
+    can_assign_inc = role_profile in {"leader", "office"}
+    can_review_work = role_profile in {"leader", "office", "department"}
+
+    cho_trinh_items = (
+        [r for r in inc_rows if str(r.get("status") or "") == "tiep_nhan"]
+        if can_submit_inc
+        else []
+    )
+    cho_giao_items = (
+        [
+            r
+            for r in inc_rows
+            if str(r.get("status") or "") == "cho_phan_cong"
+            or (
+                not str(r.get("assigned_to") or "").strip()
+                and str(r.get("status") or "") in {"tiep_nhan", "cho_phan_cong"}
+            )
+        ]
+        if can_assign_inc
+        else []
+    )
+    recent_inc_items = [
+        r for r in inc_rows if str(r.get("received_date") or "")[:10] >= week_ago_iso
+    ]
+
+    ext_items: list[dict[str, Any]] = []
+    if can_review_work:
+        try:
+            ext_items = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT e.* FROM task_extension_requests e
+                    JOIN tasks t ON t.id = e.task_id
+                    WHERE upper(t.agency_id) = ? AND e.status = 'cho_duyet'
+                    ORDER BY e.id DESC
+                    """,
+                    (agency_up,),
+                ).fetchall()
+            ]
+        except Exception:
+            ext_items = []
+
+    cho_giao_tiep_items = (
+        [
+            r
+            for r in base["moi_giao"]
+            if str(r.get("department_id") or "").upper() == str(actor.department_id or "").upper()
+            and not str(r.get("delegated_by") or "").strip()
+        ]
+        if role_profile == "department"
+        else []
+    )
+    def _is_personally_assigned(row: dict[str, Any]) -> bool:
+        email_low = actor.email.lower()
+        assigned = str(row.get("assignee") or "").lower()
+        coords = str(row.get("coordinators_json") or "").lower()
+        if email_low in assigned or email_low in coords:
+            return True
+        return role_profile == "staff" and not assigned.strip()
+
+    personal_moi = (
+        base["moi_giao"]
+        if role_profile == "staff"
+        else [r for r in base["moi_giao"] if _is_personally_assigned(r)]
+    )
+    personal_dang_lam = (
+        base["dang_xu_ly"]
+        if role_profile == "staff"
+        else [r for r in base["dang_xu_ly"] if _is_personally_assigned(r)]
+    )
+    personal_can_han = (
+        base["qua_han_sap_han"]
+        if role_profile == "staff"
+        else [r for r in base["qua_han_sap_han"] if _is_personally_assigned(r)]
+    )
+    personal_overdue = [
+        r
+        for r in personal_can_han
+        if str(r.get("due_date") or "")[:10] and str(r.get("due_date") or "")[:10] < today_iso
+    ]
+    overdue_items = [
+        r
+        for r in base["qua_han_sap_han"]
+        if str(r.get("due_date") or "")[:10] and str(r.get("due_date") or "")[:10] < today_iso
+    ]
+    duyet_items = base["cho_duyet"] if can_review_work else []
+    da_nop_items = (
+        base["cho_duyet"]
+        if role_profile == "staff"
+        else [r for r in base["cho_duyet"] if _is_personally_assigned(r)]
+    )
+
+    return {
+        "cho_trinh": {"count": len(cho_trinh_items), "urgent": False, "items": cho_trinh_items},
+        "cho_giao": {"count": len(cho_giao_items), "urgent": False, "items": cho_giao_items},
+        "duyet_ket_qua": {"count": len(duyet_items), "urgent": False, "items": duyet_items},
+        "duyet_gia_han": {"count": len(ext_items), "urgent": False, "items": ext_items},
+        "cho_giao_tiep": {"count": len(cho_giao_tiep_items), "urgent": False, "items": cho_giao_tiep_items},
+        "moi_giao": {"count": len(personal_moi), "urgent": False, "items": personal_moi},
+        "dang_xu_ly": {"count": len(personal_dang_lam), "urgent": False, "items": personal_dang_lam},
+        "qua_han_sap_han": {
+            "count": len(personal_can_han),
+            "urgent": len(personal_overdue) > 0,
+            "items": personal_can_han,
+        },
+        "cho_duyet": {"count": len(da_nop_items), "urgent": False, "items": da_nop_items},
+        "tinh_hinh": {
+            "count": len(overdue_items),
+            "urgent": len(overdue_items) > 0,
+            "items": overdue_items,
+        },
+        "vb_den_gan_day": {"count": len(recent_inc_items), "urgent": False, "items": recent_inc_items},
+    }
+
+
+def _format_work_card(key: str, buckets: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    spec = WORK_CARD_CATALOG[key]
+    bucket = buckets.get(key) or {"count": 0, "urgent": False}
+    return {
+        "key": key,
+        "title": spec["title"],
+        "description": spec["description"],
+        "prompt": spec["prompt"],
+        "href": spec["href"],
+        "count": int(bucket.get("count") or 0),
+        "urgent": bool(bucket.get("urgent")) and key == "qua_han_sap_han",
+    }
+
+
+def select_dynamic_work_cards(
+    role_profile: str,
+    buckets: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    profile = role_profile if role_profile in ROLE_DEFAULT_CARD_KEYS else "staff"
+    base_keys = list(ROLE_DEFAULT_CARD_KEYS[profile])
+    selected = [_format_work_card(k, buckets) for k in base_keys]
+
+    candidates = [
+        _format_work_card(k, buckets)
+        for k in _PROMOTABLE_CARD_KEYS
+        if k not in base_keys
+        and (k != "cho_giao_tiep" or profile == "department")
+        and int((buckets.get(k) or {}).get("count") or 0) > 0
+    ]
+    for cand in candidates:
+        replace_idx = -1
+        for idx in range(len(selected) - 1, -1, -1):
+            if selected[idx]["count"] == 0:
+                replace_idx = idx
+                break
+        if replace_idx < 0:
+            break
+        selected[replace_idx] = cand
+    return selected

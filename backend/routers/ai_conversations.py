@@ -22,7 +22,12 @@ from backend.services.doc_parser import (
     parse_document_full,
     read_upload_bounded,
 )
-from backend.services.tool_trace import compute_actor_task_buckets
+from backend.services.tool_trace import (
+    compute_actor_task_buckets,
+    compute_actor_work_card_buckets,
+    resolve_work_card_role_profile,
+    select_dynamic_work_cards,
+)
 
 router = APIRouter(prefix="/api/ai", tags=["ai-conversations"])
 
@@ -114,44 +119,11 @@ def _serialize_conv_msg(row: dict[str, Any], include_feedback: list[dict[str, An
 
 @router.get("/live-task-cards")
 def get_live_task_cards(actor: ActorContext = Depends(get_actor)) -> dict[str, Any]:
+    role_profile = resolve_work_card_role_profile(actor)
     with get_conn(actor.db_path) as conn:
-        buckets = compute_actor_task_buckets(conn, actor)
-
-    cards = [
-        {
-            "key": "moi_giao",
-            "title": "Việc mới được giao",
-            "description": "Việc giao cho Quý vị, chưa bắt đầu xử lý.",
-            "count": len(buckets["moi_giao"]),
-            "href": "/van-ban/cong-viec?tab=can_lam",
-            "prompt": "Hãy tổng hợp các việc mới được giao của tôi, nêu rõ hạn xử lý và đề xuất thứ tự ưu tiên thực hiện.",
-        },
-        {
-            "key": "dang_xu_ly",
-            "title": "Đang xử lý",
-            "description": "Việc Quý vị đã bắt đầu, hạn và người phối hợp.",
-            "count": len(buckets["dang_xu_ly"]),
-            "href": "/van-ban/cong-viec?tab=can_lam",
-            "prompt": "Rà soát tiến độ các công việc tôi đang xử lý, mốc hạn và các đơn vị phối hợp.",
-        },
-        {
-            "key": "qua_han_sap_han",
-            "title": "Quá hạn, sắp đến hạn",
-            "description": "Việc đã quá hạn hoặc đến hạn trong 7 ngày tới.",
-            "count": len(buckets["qua_han_sap_han"]),
-            "href": "/van-ban/cong-viec?tab=can_lam&due_filter=7_ngay_toi",
-            "prompt": "Kiểm tra ngay các nhiệm vụ quá hạn hoặc sắp đến hạn trong 7 ngày tới và gợi ý hướng đôn đốc, báo cáo.",
-        },
-        {
-            "key": "cho_duyet",
-            "title": "Đã nộp, chờ duyệt",
-            "description": "Kết quả Quý vị đã nộp, chờ người giao duyệt.",
-            "count": len(buckets["cho_duyet"]),
-            "href": "/van-ban/cong-viec?tab=cho_duyet",
-            "prompt": "Liệt kê các công việc đã nộp kết quả đang chờ lãnh đạo duyệt.",
-        },
-    ]
-    return {"cards": cards}
+        buckets = compute_actor_work_card_buckets(conn, actor)
+    cards = select_dynamic_work_cards(role_profile, buckets)
+    return {"role_profile": role_profile, "cards": cards}
 
 
 @router.get("/conversations")
