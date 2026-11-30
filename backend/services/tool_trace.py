@@ -189,10 +189,13 @@ def run_file_inspection_trace(
                 matched_table_md_blocks.append("\n".join(md_lines))
         else:
             text_val = str(f.get("extracted_text") or "")
-            line_count = sum(1 for ln in text_val.splitlines() if ln.strip())
+            non_empty_lines = [ln.strip() for ln in text_val.splitlines() if ln.strip()]
+            line_count = len(non_empty_lines)
+            excerpt = " · ".join(non_empty_lines)[:360]
             count_summaries.append(f"{fname} [{fcode}]: đã đối chiếu {line_count} dòng văn bản")
             facts_lines.append(
-                f"- Đã trích xuất và kiểm chứng `{fname}` `[doc:{fcode}]` ({line_count} dòng nội dung)."
+                f"- Đã trích xuất và kiểm chứng `{fname}` `[doc:{fcode}]` ({line_count} dòng nội dung)"
+                + (f": {excerpt}" if excerpt else ".")
             )
 
     dur2 = max(1, int((time.perf_counter() - t2) * 1000))

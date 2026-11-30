@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import threading
 from typing import Any
@@ -32,9 +33,54 @@ from backend.services.tool_trace import (
 router = APIRouter(prefix="/api/ai", tags=["ai-conversations"])
 
 MAX_FILES_PER_CONVERSATION = 20
+HELD_ATTACHMENT_NOTICE = "Tệp có dấu MẬT — đang cách ly, AI chưa dùng tệp này"
 _SENSITIVE_LOCK = threading.Lock()
 _SENSITIVE_CONVS: dict[str, dict[str, Any]] = {}
 _SENSITIVE_NEXT_ID = 100_000
+
+
+def detect_confidential_marker(
+    filename: str,
+    extracted_text: str,
+    explicit_security_level: str = "thuong",
+) -> bool:
+    if (explicit_security_level or "").strip().lower() in {"mat", "toi_mat"}:
+        return True
+    if re.search(
+        r"(?i)(?:^|[\s_\-\[\(])(tối\s*mật|tuyệt\s*mật|độ\s*mật|mật)(?:$|[\s_\-\]\).])",
+        filename or "",
+    ):
+        return True
+    head = (extracted_text or "")[:600]
+    if re.search(r"(?m)^\s*\[?\s*(TỐI\s*MẬT|TUYỆT\s*MẬT|MẬT)\s*\]?\s*$", head):
+        return True
+    if re.search(
+        r"ĐỘ\s*MẬT\s*:\s*(TỐI\s*MẬT|TUYỆT\s*MẬT|MẬT)",
+        head,
+        flags=re.IGNORECASE,
+    ):
+        return True
+    return False
+
+
+def compute_file_attention_warning(
+    char_count: int,
+    hold_status: str = "ready",
+) -> dict[str, str] | None:
+    if hold_status == "held":
+        return None
+    if char_count <= 0:
+        return {
+            "short": "không trích được chữ",
+            "full": "Không trích được chữ từ tệp này (có thể là bản scan mờ hoặc tệp chỉ có hình) — AI không đọc được nội dung.",
+        }
+    if char_count > 150_000:
+        k_chars = max(150, round(char_count / 1000))
+        return {
+            "short": "dài, AI chỉ đọc ~60 trang đầu",
+            "full": f"Tệp dài khoảng {k_chars} nghìn ký tự — khi soạn báo cáo, AI chỉ đọc khoảng 150 nghìn ký tự đầu (~60 trang), phần sau bị bỏ. Nên tách tệp hoặc chỉ đính kèm phần cần dùng.",
+        }
+    return None
 
 
 def _ephem_key(actor: ActorContext, public_id: str) -> str:
@@ -75,6 +121,14 @@ def _serialize_conv_file(row: dict[str, Any]) -> dict[str, Any]:
         )
     except Exception:
         tables = []
+    extracted = str(row.get("extracted_text") or "")
+    raw_char_count = row.get("char_count")
+    char_count = (
+        int(raw_char_count)
+        if raw_char_count is not None and int(raw_char_count) > 0
+        else len(extracted.strip())
+    )
+    hold_status = "held" if str(row.get("hold_status") or "ready") == "held" else "ready"
     return {
         "id": fid,
         "file_code": f"tệp#{fid}",
@@ -82,13 +136,16 @@ def _serialize_conv_file(row: dict[str, Any]) -> dict[str, Any]:
         "mime_type": row.get("mime_type", "application/octet-stream"),
         "size_bytes": int(row.get("size_bytes") or 0),
         "security_level": row.get("security_level", "thuong"),
-        "status": "Đã sẵn sàng",
+        "hold_status": hold_status,
+        "char_count": char_count,
+        "attention_warning": compute_file_attention_warning(char_count, hold_status),
+        "status": HELD_ATTACHMENT_NOTICE if hold_status == "held" else "Đã sẵn sàng",
         "segment_count": len(toc),
         "doc_profile": profile,
         "toc_segments": toc,
         "warnings": warnings,
         "tables": tables,
-        "extracted_text": row.get("extracted_text", ""),
+        "extracted_text": extracted,
         "created_at": row.get("created_at", ""),
     }
 
@@ -368,6 +425,12 @@ async def upload_conversation_file(
         raise HTTPException(status_code=413, detail=str(exc)) from exc
 
     now = utc_now_iso()
+    char_count = len(parsed["extracted_text"].strip())
+    is_held = detect_confidential_marker(fname, parsed["extracted_text"], sec)
+    hold_status = "held" if is_held else "ready"
+    if is_held and sec == "thuong":
+        sec = "mat"
+
     if conv_id.startswith("ephem_"):
         with _SENSITIVE_LOCK:
             conv = _SENSITIVE_CONVS.get(_ephem_key(actor, conv_id))
@@ -383,6 +446,8 @@ async def upload_conversation_file(
                 "mime_type": file.content_type or "application/octet-stream",
                 "size_bytes": len(raw_bytes),
                 "security_level": sec,
+                "hold_status": hold_status,
+                "char_count": char_count,
                 "extracted_text": parsed["extracted_text"],
                 "doc_profile": parsed["doc_profile"],
                 "toc_segments": parsed["toc_segments"],
@@ -410,8 +475,9 @@ async def upload_conversation_file(
             """
             INSERT INTO conversation_files(
                 conversation_id, filename, mime_type, size_bytes, security_level,
-                extracted_text, doc_profile_json, toc_segments_json, warnings_json, tables_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                hold_status, char_count, extracted_text, doc_profile_json,
+                toc_segments_json, warnings_json, tables_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 conv["id"],
@@ -419,6 +485,8 @@ async def upload_conversation_file(
                 file.content_type or "application/octet-stream",
                 len(raw_bytes),
                 sec,
+                hold_status,
+                char_count,
                 parsed["extracted_text"],
                 json.dumps(parsed["doc_profile"], ensure_ascii=False),
                 json.dumps(parsed["toc_segments"], ensure_ascii=False),
@@ -440,6 +508,63 @@ async def upload_conversation_file(
         fo.pop("extracted_text", None)
         fo.pop("tables", None)
     return {"files": f_rows}
+
+
+@router.post("/conversations/{conv_id}/files/{file_id}/approve-held")
+def approve_held_conversation_file(
+    conv_id: str,
+    file_id: int,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    if conv_id.startswith("ephem_"):
+        with _SENSITIVE_LOCK:
+            conv = _SENSITIVE_CONVS.get(_ephem_key(actor, conv_id))
+            if not conv:
+                raise HTTPException(status_code=404, detail="Phiên nhạy cảm không tồn tại.")
+            target = next((f for f in conv["files"] if int(f["id"]) == file_id), None)
+            if not target:
+                raise HTTPException(status_code=404, detail="Không tìm thấy tệp đính kèm.")
+            target["hold_status"] = "ready"
+            files_out = [_serialize_conv_file(x) for x in conv["files"]]
+        for fo in files_out:
+            fo.pop("extracted_text", None)
+            fo.pop("tables", None)
+        approved = next(fo for fo in files_out if fo["id"] == file_id)
+        return {"file": approved, "files": files_out}
+
+    with get_conn(actor.db_path) as conn:
+        conv = _load_sql_conversation_or_404(conn, actor, conv_id)
+        row = conn.execute(
+            "SELECT * FROM conversation_files WHERE id = ? AND conversation_id = ?",
+            (file_id, conv["id"]),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tệp đính kèm.")
+        conn.execute(
+            "UPDATE conversation_files SET hold_status = 'ready' WHERE id = ? AND conversation_id = ?",
+            (file_id, conv["id"]),
+        )
+        conn.commit()
+        f_rows = [
+            _serialize_conv_file(dict(r))
+            for r in conn.execute(
+                "SELECT * FROM conversation_files WHERE conversation_id = ? ORDER BY id ASC",
+                (conv["id"],),
+            ).fetchall()
+        ]
+    for fo in f_rows:
+        fo.pop("extracted_text", None)
+        fo.pop("tables", None)
+    approved = next(fo for fo in f_rows if fo["id"] == file_id)
+    log_audit(
+        actor.email,
+        actor.department_id,
+        "AI",
+        "APPROVE_HELD_FILE",
+        f"Xác nhận sử dụng tệp độ mật {approved['filename']} trong hội thoại {conv_id}",
+        actor.db_path,
+    )
+    return {"file": approved, "files": f_rows}
 
 
 @router.delete("/conversations/{conv_id}/files/{file_id}")
@@ -511,7 +636,7 @@ def send_conversation_message(
             agency_id=actor.agency_id,
             actor_email=actor.email,
             prior_messages=prior,
-            attached_files=files_full,
+            attached_files=[f for f in files_full if f.get("hold_status", "ready") != "held"],
             air_gapped=req.air_gapped,
             db_path=actor.db_path,
         )
@@ -611,7 +736,7 @@ def send_conversation_message(
         agency_id=actor.agency_id,
         actor_email=actor.email,
         prior_messages=prior_rows,
-        attached_files=files_full,
+        attached_files=[f for f in files_full if f.get("hold_status", "ready") != "held"],
         air_gapped=req.air_gapped,
         db_path=actor.db_path,
     )

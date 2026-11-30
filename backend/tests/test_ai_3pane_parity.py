@@ -17,6 +17,11 @@ from backend.services.tool_trace import (
     resolve_work_card_role_profile,
     select_dynamic_work_cards,
 )
+from backend.routers.ai_conversations import (
+    HELD_ATTACHMENT_NOTICE,
+    compute_file_attention_warning,
+    detect_confidential_marker,
+)
 
 
 class TestDynamicWorkCards(unittest.TestCase):
@@ -173,3 +178,113 @@ class TestDynamicWorkCards(unittest.TestCase):
         self.assertIn("cho_giao", promoted_keys)
         self.assertNotIn("cho_giao_tiep", promoted_keys)
         self.assertEqual(promoted_keys[-1], "cho_giao")
+
+
+class TestConfidentialFileQuarantine(unittest.TestCase):
+    def setUp(self) -> None:
+        self._prev_db = os.environ.get("UBND_DB_PATH")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmp.name) / "ai_3pane_quarantine.db"
+        os.environ["UBND_DB_PATH"] = str(self.db_path)
+        os.environ.pop("UBND_REQUIRE_AUTH_TOKEN", None)
+        init_db(self.db_path, commune_name="Phường Chợ Quán")
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        if self._prev_db is None:
+            os.environ.pop("UBND_DB_PATH", None)
+        else:
+            os.environ["UBND_DB_PATH"] = self._prev_db
+        self._tmp.cleanup()
+
+    def _auth_headers(self, email: str) -> dict[str, str]:
+        res = self.client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "Ubnd@2026", "tenant_slug": "default"},
+        )
+        self.assertEqual(res.status_code, 200, msg=res.text)
+        tok = res.json()["token"]
+        return {
+            "Authorization": f"Bearer {tok}",
+            "X-Actor-Email": email,
+            "X-Tenant-Slug": "default",
+        }
+
+    def test_mat_stamped_upload_is_quarantined_and_excluded_from_ai_until_approved(self) -> None:
+        vp_hdr = self._auth_headers("canbo.vp@ubnd.vn")
+        conv_res = self.client.post("/api/ai/conversations", headers=vp_hdr, json={"mode": "nghiep_vu"})
+        self.assertEqual(conv_res.status_code, 201)
+        cid = conv_res.json()["conversation"]["public_id"]
+
+        secret_payload = "UBND PHƯỜNG CHỢ QUÁN\nMẬT\nMã ngân sách dự phòng đặc biệt: 987654\n".encode("utf-8")
+        up_res = self.client.post(
+            f"/api/ai/conversations/{cid}/files",
+            headers=vp_hdr,
+            files={"file": ("bao_cao_ngan_sach.txt", secret_payload, "text/plain")},
+        )
+        self.assertEqual(up_res.status_code, 201, msg=up_res.text)
+        f_item = up_res.json()["files"][0]
+        self.assertEqual(f_item["hold_status"], "held")
+        self.assertEqual(f_item["status"], HELD_ATTACHMENT_NOTICE)
+
+        # While quarantined, AI must NOT see or leak "987654"
+        turn_before = self.client.post(
+            f"/api/ai/conversations/{cid}/messages",
+            headers=vp_hdr,
+            json={"message": "Mã ngân sách dự phòng đặc biệt trong tệp đính kèm là bao nhiêu?"},
+        )
+        self.assertEqual(turn_before.status_code, 200)
+        reply_before = turn_before.json()["messages"][-1]["content"]
+        self.assertNotIn("987654", reply_before)
+
+        # Officer explicitly approves held file
+        app_res = self.client.post(
+            f"/api/ai/conversations/{cid}/files/{f_item['id']}/approve-held",
+            headers=vp_hdr,
+        )
+        self.assertEqual(app_res.status_code, 200, msg=app_res.text)
+        self.assertEqual(app_res.json()["file"]["hold_status"], "ready")
+
+        with get_conn(self.db_path) as conn:
+            audit_row = conn.execute(
+                "SELECT * FROM audit_logs WHERE action = 'APPROVE_HELD_FILE' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            self.assertIsNotNone(audit_row)
+
+        turn_after = self.client.post(
+            f"/api/ai/conversations/{cid}/messages",
+            headers=vp_hdr,
+            json={"message": "Tóm tắt nội dung và mã ngân sách dự phòng đặc biệt trong tệp đính kèm."},
+        )
+        self.assertEqual(turn_after.status_code, 200)
+        reply_after = turn_after.json()["messages"][-1]["content"]
+        self.assertIn("987654", reply_after)
+
+    def test_cross_actor_cannot_approve_other_officer_held_file(self) -> None:
+        vp_hdr = self._auth_headers("canbo.vp@ubnd.vn")
+        kt_hdr = self._auth_headers("canbo.kt@ubnd.vn")
+        cid = self.client.post("/api/ai/conversations", headers=vp_hdr, json={}).json()["conversation"]["public_id"]
+        up = self.client.post(
+            f"/api/ai/conversations/{cid}/files",
+            headers=vp_hdr,
+            files={"file": ("tai_lieu.txt", "TỐI MẬT\nNội dung mật".encode("utf-8"), "text/plain")},
+        )
+        fid = up.json()["files"][0]["id"]
+
+        res_other = self.client.post(
+            f"/api/ai/conversations/{cid}/files/{fid}/approve-held",
+            headers=kt_hdr,
+        )
+        self.assertEqual(res_other.status_code, 404)
+
+    def test_zero_char_and_over_150k_char_attention_warnings(self) -> None:
+        self.assertFalse(detect_confidential_marker("quy_hoach_mat_bang.xlsx", "Bảng quy hoạch sử dụng đất", "thuong"))
+        self.assertTrue(detect_confidential_marker("bao_cao_[MẬT].docx", "Nội dung bình thường", "thuong"))
+        w_empty = compute_file_attention_warning(0, "ready")
+        self.assertIsNotNone(w_empty)
+        self.assertEqual(w_empty["short"], "không trích được chữ")
+        w_long = compute_file_attention_warning(160_000, "ready")
+        self.assertIsNotNone(w_long)
+        self.assertEqual(w_long["short"], "dài, AI chỉ đọc ~60 trang đầu")
+        self.assertIsNone(compute_file_attention_warning(2_500, "ready"))
+        self.assertIsNone(compute_file_attention_warning(0, "held"))

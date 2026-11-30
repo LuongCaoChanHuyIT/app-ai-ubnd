@@ -1359,6 +1359,18 @@ def init_db(
             "replaces_doc_number",
             "TEXT NOT NULL DEFAULT ''",
         )
+        _ensure_column(
+            conn,
+            "conversation_files",
+            "hold_status",
+            "TEXT NOT NULL DEFAULT 'ready'",
+        )
+        _ensure_column(
+            conn,
+            "conversation_files",
+            "char_count",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
         existing_meta = conn.execute(
             "SELECT value FROM tenant_meta WHERE key = 'commune_name'"
         ).fetchone()
