@@ -377,3 +377,15 @@ export const ND30_CLIENT_CATALOG: readonly Nd30CatalogEntry[] = [
   ...ND30_BASE_CLIENT_CATALOG,
   ...ND124_COMPLAINT_CATALOG,
 ];
+
+export function validateInternalDueDate(
+  internalDue: string,
+  parentDue: string,
+): string | null {
+  const cleanInternal = (internalDue || "").trim().slice(0, 10);
+  const cleanParent = (parentDue || "").trim().slice(0, 10);
+  if (cleanInternal && cleanParent && cleanInternal > cleanParent) {
+    return "Hạn nội bộ không được muộn hơn hạn được giao.";
+  }
+  return null;
+}

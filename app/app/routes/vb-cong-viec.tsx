@@ -6,19 +6,24 @@ import {
   type ShouldRevalidateFunctionArgs,
 } from "react-router";
 import {
+  CalendarClock,
   CheckCircle2,
   FilePenLine,
   Filter,
   Play,
   Plus,
+  RotateCcw,
   Search,
   Send,
+  Undo2,
+  UserPlus,
 } from "lucide-react";
 import {
   apiRequest,
   type TaskV2Item,
   type WorkspaceOutletContext,
 } from "~/lib/api";
+import { validateInternalDueDate } from "~/lib/nd30-paper-helpers";
 import { ModuleHeader } from "~/components/workspace/module-surface";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -188,6 +193,132 @@ export default function VbCongViecPage() {
       setErrorMsg(
         err instanceof Error ? err.message : "Không thể cập nhật tiến độ nhiệm vụ.",
       );
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const [delegateTarget, setDelegateTarget] = useState<TaskV2Item | null>(null);
+  const [delegateLead, setDelegateLead] = useState("");
+  const [delegateCoords, setDelegateCoords] = useState("");
+  const [delegateInternalDue, setDelegateInternalDue] = useState("");
+  const [delegateNote, setDelegateNote] = useState("");
+
+  const [extTarget, setExtTarget] = useState<TaskV2Item | null>(null);
+  const [extNewDue, setExtNewDue] = useState("");
+  const [extReason, setExtReason] = useState("");
+
+  const [returnTarget, setReturnTarget] = useState<TaskV2Item | null>(null);
+  const [returnReason, setReturnReason] = useState("");
+
+  const [redoTarget, setRedoTarget] = useState<TaskV2Item | null>(null);
+  const [redoPoints, setRedoPoints] = useState("");
+
+  async function handleDelegateTask(e: React.FormEvent) {
+    e.preventDefault();
+    if (!delegateTarget || !delegateLead.trim()) return;
+    const dueErr = validateInternalDueDate(delegateInternalDue, delegateTarget.due_date);
+    if (dueErr) {
+      setErrorMsg(dueErr);
+      return;
+    }
+    setBusyId(delegateTarget.id);
+    setErrorMsg("");
+    try {
+      const coords = delegateCoords
+        .split(/[,;\s]+/)
+        .map((s) => s.trim())
+        .filter((s) => s.includes("@"));
+      await apiRequest(`/api/van-ban/cong-viec/${delegateTarget.id}/delegate`, {
+        method: "POST",
+        body: {
+          lead_email: delegateLead.trim(),
+          coordinator_emails: coords,
+          internal_due_date: delegateInternalDue.trim(),
+          note: delegateNote.trim(),
+        },
+      });
+      setDelegateTarget(null);
+      await loadTasks();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Không thể giao tiếp công việc.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRequestExtension(e: React.FormEvent) {
+    e.preventDefault();
+    if (!extTarget || !extNewDue.trim() || !extReason.trim()) return;
+    setBusyId(extTarget.id);
+    setErrorMsg("");
+    try {
+      await apiRequest(`/api/van-ban/cong-viec/${extTarget.id}/extensions`, {
+        method: "POST",
+        body: { new_due_date: extNewDue.trim(), reason: extReason.trim() },
+      });
+      setExtTarget(null);
+      setExtNewDue("");
+      setExtReason("");
+      await loadTasks();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Không thể gửi yêu cầu gia hạn.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDecideExtension(taskId: number, extId: number, approved: boolean) {
+    setBusyId(taskId);
+    setErrorMsg("");
+    try {
+      await apiRequest(`/api/van-ban/cong-viec/${taskId}/extensions/${extId}`, {
+        method: "PATCH",
+        body: { approved, review_note: approved ? "Đồng ý gia hạn" : "Không đồng ý gia hạn" },
+      });
+      await loadTasks();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Không thể xử lý yêu cầu gia hạn.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleReturnTask(e: React.FormEvent) {
+    e.preventDefault();
+    if (!returnTarget || !returnReason.trim()) return;
+    setBusyId(returnTarget.id);
+    setErrorMsg("");
+    try {
+      await apiRequest(`/api/van-ban/cong-viec/${returnTarget.id}/return`, {
+        method: "POST",
+        body: { reason: returnReason.trim() },
+      });
+      setReturnTarget(null);
+      setReturnReason("");
+      await loadTasks();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Không thể trả lại công việc.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRedoTask(e: React.FormEvent) {
+    e.preventDefault();
+    if (!redoTarget || !redoPoints.trim()) return;
+    setBusyId(redoTarget.id);
+    setErrorMsg("");
+    try {
+      await apiRequest(`/api/van-ban/cong-viec/${redoTarget.id}/redo`, {
+        method: "POST",
+        body: { points_to_fix: redoPoints.trim() },
+      });
+      setRedoTarget(null);
+      setRedoPoints("");
+      await loadTasks();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Không thể yêu cầu làm lại.");
     } finally {
       setBusyId(null);
     }
@@ -535,6 +666,21 @@ export default function VbCongViecPage() {
                       <span className="text-xs text-[#6B7280] font-mono tabular-nums">
                         Hạn: {task.due_date || "Không hạn"}
                       </span>
+                      {task.internal_due_date && (
+                        <Badge className="bg-amber-50 text-[#A16207] border border-amber-200 font-mono tabular-nums text-[10px]">
+                          Hạn nội bộ: {task.internal_due_date}
+                        </Badge>
+                      )}
+                      {(task.reopen_count ?? 0) > 0 && (
+                        <Badge className="bg-rose-50 text-[#B91C1C] border border-rose-200 tabular-nums text-[10px]">
+                          Làm lại lần {task.reopen_count}
+                        </Badge>
+                      )}
+                      {stage === "tra_lai" && (
+                        <Badge className="bg-rose-100 text-[#B91C1C] border border-rose-300 text-[10px]">
+                          Đã trả lại
+                        </Badge>
+                      )}
                     </div>
                     <h3 className="text-sm font-bold text-[#111827]">
                       {task.title}
@@ -542,6 +688,50 @@ export default function VbCongViecPage() {
                     <p className="text-xs text-[#4B5563] line-clamp-2">
                       {task.description} · Chủ trì: <span className="font-medium text-[#111827]">{task.assignee}</span>
                     </p>
+                    {task.redo_note && (
+                      <p className="text-[11px] text-[#B91C1C] bg-rose-50 border border-rose-200 rounded-md px-2 py-1">
+                        <strong>Yêu cầu chỉnh sửa:</strong> {task.redo_note}
+                      </p>
+                    )}
+                    {task.return_reason && (
+                      <p className="text-[11px] text-[#A16207] bg-amber-50 border border-amber-200 rounded-md px-2 py-1">
+                        <strong>Lý do trả lại:</strong> {task.return_reason}
+                      </p>
+                    )}
+                    {task.pending_extensions && task.pending_extensions.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        {task.pending_extensions.map((ext) => (
+                          <div
+                            key={ext.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-[#78350F]"
+                          >
+                            <span className="tabular-nums">
+                              <strong>Đề nghị gia hạn</strong> đến {ext.new_due_date}: {ext.reason}
+                            </span>
+                            {canApprove && (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busyId === task.id}
+                                  onClick={() => void handleDecideExtension(task.id, ext.id, true)}
+                                  className="rounded bg-[#15803D] px-2 py-0.5 font-semibold text-white hover:bg-emerald-800"
+                                >
+                                  Đồng ý
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyId === task.id}
+                                  onClick={() => void handleDecideExtension(task.id, ext.id, false)}
+                                  className="rounded border border-rose-300 bg-white px-2 py-0.5 font-semibold text-[#B91C1C] hover:bg-rose-50"
+                                >
+                                  Từ chối
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="shrink-0 flex items-center gap-2 flex-wrap">
@@ -554,6 +744,61 @@ export default function VbCongViecPage() {
                       <FilePenLine aria-hidden="true" className="h-3.5 w-3.5" />
                       Soạn văn bản trả lời
                     </Link>
+
+                    {!isDone && canApprove && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busyId === task.id}
+                        onClick={() => {
+                          setDelegateTarget(task);
+                          setDelegateLead("");
+                          setDelegateCoords((task.coordinators || []).join(", "));
+                          setDelegateInternalDue(task.internal_due_date || task.due_date || "");
+                          setDelegateNote(task.delegation_note || "");
+                        }}
+                        className="h-8 gap-1 border-[#E5E7EB] text-xs"
+                      >
+                        <UserPlus aria-hidden="true" className="h-3.5 w-3.5" />
+                        Giao tiếp trong phòng
+                      </Button>
+                    )}
+
+                    {!isDone && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busyId === task.id}
+                        onClick={() => {
+                          setExtTarget(task);
+                          setExtNewDue(task.due_date || "");
+                          setExtReason("");
+                        }}
+                        className="h-8 gap-1 border-[#E5E7EB] text-xs"
+                      >
+                        <CalendarClock aria-hidden="true" className="h-3.5 w-3.5" />
+                        Xin gia hạn
+                      </Button>
+                    )}
+
+                    {!isDone && stage !== "tra_lai" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busyId === task.id}
+                        onClick={() => {
+                          setReturnTarget(task);
+                          setReturnReason("");
+                        }}
+                        className="h-8 gap-1 border-amber-200 text-[#A16207] hover:bg-amber-50 text-xs"
+                      >
+                        <Undo2 aria-hidden="true" className="h-3.5 w-3.5" />
+                        Trả lại
+                      </Button>
+                    )}
 
                     {!isDone && stage === "moi_giao" && (
                       <Button
@@ -586,19 +831,35 @@ export default function VbCongViecPage() {
                     )}
 
                     {!isDone && stage === "cho_duyet" && canApprove && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={busyId === task.id}
-                        onClick={() => void handleTransition(task.id, "da_xong")}
-                        className="bg-[#15803D] hover:bg-[#166534] text-white text-xs"
-                      >
-                        <CheckCircle2
-                          aria-hidden="true"
-                          className="h-3.5 w-3.5 mr-1"
-                        />
-                        Duyệt kết quả
-                      </Button>
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={busyId === task.id}
+                          onClick={() => {
+                            setRedoTarget(task);
+                            setRedoPoints("");
+                          }}
+                          className="h-8 gap-1 border-rose-200 text-[#B91C1C] hover:bg-rose-50 text-xs"
+                        >
+                          <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
+                          Yêu cầu làm lại
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={busyId === task.id}
+                          onClick={() => void handleTransition(task.id, "da_xong")}
+                          className="bg-[#15803D] hover:bg-[#166534] text-white text-xs"
+                        >
+                          <CheckCircle2
+                            aria-hidden="true"
+                            className="h-3.5 w-3.5 mr-1"
+                          />
+                          Duyệt kết quả
+                        </Button>
+                      </>
                     )}
                   </div>
                 </article>
@@ -765,6 +1026,185 @@ export default function VbCongViecPage() {
                   className="bg-[#004B8F] hover:bg-[#003B73] text-white"
                 >
                   Giao nhiệm vụ
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* Delegate Dialog */}
+        <Dialog open={Boolean(delegateTarget)} onOpenChange={(o) => !o && setDelegateTarget(null)}>
+          <DialogContent className="sm:max-w-md bg-white border-[#E5E7EB]">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold text-[#111827]">
+                Giao tiếp trong phòng
+              </DialogTitle>
+            </DialogHeader>
+            <form onSubmit={(e) => void handleDelegateTask(e)} className="space-y-3 text-xs">
+              <div className="space-y-1">
+                <label htmlFor="cv-del-lead" className="font-semibold">
+                  Chuyên viên chủ trì (Email)
+                </label>
+                <Input
+                  id="cv-del-lead"
+                  value={delegateLead}
+                  onChange={(e) => setDelegateLead(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="cv-del-coords" className="font-semibold">
+                  Chuyên viên phối hợp (Email)
+                </label>
+                <Input
+                  id="cv-del-coords"
+                  value={delegateCoords}
+                  onChange={(e) => setDelegateCoords(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="cv-del-due" className="font-semibold">
+                  Hạn nội bộ (tối đa {delegateTarget?.due_date || "hạn giao"})
+                </label>
+                <Input
+                  id="cv-del-due"
+                  type="date"
+                  max={delegateTarget?.due_date || undefined}
+                  value={delegateInternalDue}
+                  onChange={(e) => setDelegateInternalDue(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="cv-del-note" className="font-semibold">
+                  Ghi chú giao việc
+                </label>
+                <Textarea
+                  id="cv-del-note"
+                  rows={2}
+                  value={delegateNote}
+                  onChange={(e) => setDelegateNote(e.target.value)}
+                />
+              </div>
+              <DialogFooter className="gap-2">
+                <Button type="button" variant="outline" onClick={() => setDelegateTarget(null)}>
+                  Hủy
+                </Button>
+                <Button type="submit" className="bg-[#004B8F] text-white">
+                  Xác nhận giao tiếp
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* Request Extension Dialog */}
+        <Dialog open={Boolean(extTarget)} onOpenChange={(o) => !o && setExtTarget(null)}>
+          <DialogContent className="sm:max-w-md bg-white border-[#E5E7EB]">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold text-[#111827]">
+                Xin gia hạn xử lý công việc
+              </DialogTitle>
+            </DialogHeader>
+            <form onSubmit={(e) => void handleRequestExtension(e)} className="space-y-3 text-xs">
+              <div className="space-y-1">
+                <label htmlFor="cv-ext-due" className="font-semibold">
+                  Hạn mới đề xuất
+                </label>
+                <Input
+                  id="cv-ext-due"
+                  type="date"
+                  value={extNewDue}
+                  onChange={(e) => setExtNewDue(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="cv-ext-reason" className="font-semibold">
+                  Lý do xin gia hạn
+                </label>
+                <Textarea
+                  id="cv-ext-reason"
+                  rows={3}
+                  value={extReason}
+                  onChange={(e) => setExtReason(e.target.value)}
+                  placeholder="Nêu rõ vướng mắc khách quan hoặc tiến độ xác minh thực tế…"
+                  required
+                />
+              </div>
+              <DialogFooter className="gap-2">
+                <Button type="button" variant="outline" onClick={() => setExtTarget(null)}>
+                  Hủy
+                </Button>
+                <Button type="submit" className="bg-[#004B8F] text-white">
+                  Gửi đề nghị gia hạn
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* Return Task Dialog */}
+        <Dialog open={Boolean(returnTarget)} onOpenChange={(o) => !o && setReturnTarget(null)}>
+          <DialogContent className="sm:max-w-md bg-white border-[#E5E7EB]">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold text-[#111827]">
+                Trả lại công việc
+              </DialogTitle>
+            </DialogHeader>
+            <form onSubmit={(e) => void handleReturnTask(e)} className="space-y-3 text-xs">
+              <div className="space-y-1">
+                <label htmlFor="cv-ret-reason" className="font-semibold">
+                  Lý do trả lại
+                </label>
+                <Textarea
+                  id="cv-ret-reason"
+                  rows={3}
+                  value={returnReason}
+                  onChange={(e) => setReturnReason(e.target.value)}
+                  placeholder="Nêu rõ lý do cần phân công lại hoặc bổ sung thông tin đầu vào…"
+                  required
+                />
+              </div>
+              <DialogFooter className="gap-2">
+                <Button type="button" variant="outline" onClick={() => setReturnTarget(null)}>
+                  Hủy
+                </Button>
+                <Button type="submit" className="bg-[#A16207] text-white">
+                  Xác nhận trả lại
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* Redo Task Dialog */}
+        <Dialog open={Boolean(redoTarget)} onOpenChange={(o) => !o && setRedoTarget(null)}>
+          <DialogContent className="sm:max-w-md bg-white border-[#E5E7EB]">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold text-[#111827]">
+                Yêu cầu làm lại kết quả
+              </DialogTitle>
+            </DialogHeader>
+            <form onSubmit={(e) => void handleRedoTask(e)} className="space-y-3 text-xs">
+              <div className="space-y-1">
+                <label htmlFor="cv-redo-points" className="font-semibold">
+                  Nội dung cần chỉnh sửa / bổ sung
+                </label>
+                <Textarea
+                  id="cv-redo-points"
+                  rows={3}
+                  value={redoPoints}
+                  onChange={(e) => setRedoPoints(e.target.value)}
+                  placeholder="Ghi rõ các điểm còn thiếu căn cứ, số liệu hoặc thể thức…"
+                  required
+                />
+              </div>
+              <DialogFooter className="gap-2">
+                <Button type="button" variant="outline" onClick={() => setRedoTarget(null)}>
+                  Hủy
+                </Button>
+                <Button type="submit" className="bg-[#B91C1C] text-white">
+                  Gửi yêu cầu làm lại
                 </Button>
               </DialogFooter>
             </form>

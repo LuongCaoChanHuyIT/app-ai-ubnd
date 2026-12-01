@@ -15,6 +15,7 @@ import {
   type Nd30DraftItem,
   type WorkspaceOutletContext,
 } from "~/lib/api";
+import { ND124_COMPLAINT_CATALOG } from "~/lib/nd30-paper-helpers";
 import { matchesVietnameseQuery } from "~/lib/vietnamese-search";
 import { ModuleHeader } from "~/components/workspace/module-surface";
 import { Badge } from "~/components/ui/badge";
@@ -137,7 +138,10 @@ export const ND30_CLIENT_CATALOG: readonly Nd30CatalogType[] = [
     category: "Hành chính văn phòng",
     description: "Giới thiệu cán bộ, công chức đi liên hệ công tác, xác minh hồ sơ tại đơn vị bạn.",
   },
+  ...ND124_COMPLAINT_CATALOG,
 ];
+
+type CatalogFilterGroup = "all" | "nd30" | "nd124";
 
 export default function VbSoanThaoHubPage() {
   const ctx = useOutletContext<WorkspaceOutletContext>();
@@ -146,6 +150,7 @@ export default function VbSoanThaoHubPage() {
   );
   const [drafts, setDrafts] = useState<Nd30DraftItem[]>([]);
   const [query, setQuery] = useState("");
+  const [filterGroup, setFilterGroup] = useState<CatalogFilterGroup>("all");
   const [templateDialogOpen, setTemplateDialogOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -154,10 +159,14 @@ export default function VbSoanThaoHubPage() {
     try {
       const res = await apiRequest<{
         doc_types: Nd30CatalogType[];
+        complaint_templates?: Nd30CatalogType[];
+        all_templates?: Nd30CatalogType[];
         drafts: Nd30DraftItem[];
       }>("/api/soan-thao/catalog");
-      if (res.doc_types && res.doc_types.length === 15) {
-        setDocTypes(res.doc_types);
+      if (res.all_templates && res.all_templates.length >= 15) {
+        setDocTypes(res.all_templates);
+      } else if (res.doc_types && res.doc_types.length >= 15) {
+        setDocTypes([...res.doc_types, ...(res.complaint_templates || ND124_COMPLAINT_CATALOG)]);
       }
       setDrafts(res.drafts || []);
     } catch (err) {
@@ -182,12 +191,15 @@ export default function VbSoanThaoHubPage() {
     }
   }
 
-  const filteredTypes = docTypes.filter((item) =>
-    matchesVietnameseQuery(
-      `${item.doc_type} ${item.category} ${item.description}`,
+  const filteredTypes = docTypes.filter((item) => {
+    const isNd124 = item.slug.startsWith("kn-");
+    if (filterGroup === "nd30" && isNd124) return false;
+    if (filterGroup === "nd124" && !isNd124) return false;
+    return matchesVietnameseQuery(
+      `${item.template_title || item.doc_type} ${item.doc_type} ${item.category} ${item.description}`,
       query,
-    ),
-  );
+    );
+  });
 
   return (
     <ViewTransition>
@@ -221,23 +233,49 @@ export default function VbSoanThaoHubPage() {
           </div>
         )}
 
-        <div className="relative max-w-md">
-          <Search
-            aria-hidden="true"
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#6B7280]"
-          />
-          <Input
-            id="nd30-catalog-search"
-            aria-label="Tìm loại văn bản hành chính"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm theo tên loại văn bản (Công văn, Quyết định, Tờ trình…)"
-            className="pl-9 bg-white border-[#E5E7EB]"
-          />
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="relative w-full max-w-md">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#6B7280]"
+            />
+            <Input
+              id="nd30-catalog-search"
+              aria-label="Tìm loại văn bản hành chính"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Tìm theo tên loại văn bản (Công văn, Quyết định, Khiếu nại…)"
+              className="pl-9 bg-white border-[#E5E7EB]"
+            />
+          </div>
+
+          <div role="group" aria-label="Lọc nhóm biểu mẫu" className="inline-flex flex-wrap gap-1.5">
+            {(
+              [
+                { key: "all", label: `Tất cả (${docTypes.length})` },
+                { key: "nd30", label: "Hành chính NĐ 30/2020" },
+                { key: "nd124", label: "Giải quyết khiếu nại NĐ 124/2020" },
+              ] as const
+            ).map((pill) => (
+              <button
+                key={pill.key}
+                type="button"
+                aria-pressed={filterGroup === pill.key}
+                onClick={() => setFilterGroup(pill.key)}
+                className={
+                  filterGroup === pill.key
+                    ? "rounded-lg border border-[#004B8F] bg-[#EBF4FC] px-3 py-1.5 text-xs font-semibold text-[#004B8F] tabular-nums"
+                    : "rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs font-medium text-[#4B5563] hover:bg-[#F3F4F6] transition-colors tabular-nums"
+                }
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* 15-Card NĐ30 Document Type Grid */}
-        <section aria-label="Danh mục 15 loại văn bản hành chính">
+        {/* NĐ30 & NĐ124 Document Type Grid */}
+        <section aria-label="Danh mục 22 loại văn bản hành chính và giải quyết khiếu nại">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5">
             {filteredTypes.map((item) => (
               <Link
@@ -258,7 +296,7 @@ export default function VbSoanThaoHubPage() {
                     </Badge>
                   </div>
                   <h3 className="text-sm font-bold text-[#111827] group-hover:text-[#004B8F]">
-                    {item.doc_type}
+                    {item.template_title || item.doc_type}
                   </h3>
                   <p className="text-[11px] text-[#4B5563] line-clamp-3 leading-relaxed">
                     {item.description}

@@ -950,15 +950,75 @@ export interface OutgoingDocItem {
   urgency: "thuong" | "khan" | "thuong_khan" | "hoa_toc";
   security_level: "thuong" | "mat" | "toi_mat";
   signer: string;
-  status: "du_thao" | "cho_ky" | "hoan_thanh";
+  status: "du_thao" | "cho_ky" | "cho_phat_hanh" | "hoan_thanh" | "tra_lai" | "luu_tru" | "thu_hoi";
   content: string;
   agency_id: string;
   department_id: string;
   incoming_doc_id?: number | null;
   task_id?: number | null;
+  return_reason?: string;
+  recall_reason?: string;
+  approved_by?: string;
+  approved_at?: string;
   created_by: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface TaskExtensionItem {
+  id: number;
+  task_id: number;
+  requester_email: string;
+  old_due_date: string;
+  new_due_date: string;
+  reason: string;
+  status: "cho_duyet" | "da_duyet" | "tu_choi";
+  reviewer_email?: string;
+  review_note?: string;
+  created_at: string;
+  decided_at?: string;
+}
+
+export interface DelegateCandidateItem {
+  email: string;
+  full_name: string;
+  position?: string;
+  department_id: string;
+  rbac_role?: string;
+  matches_field: boolean;
+  open_task_count: number;
+}
+
+export interface OutgoingAiSummary {
+  doc_id: number;
+  headline: string;
+  purpose: string;
+  legal_bases: string[];
+  key_points: string[];
+  recipient_scope: string;
+  audit_score: number;
+}
+
+export interface DocumentCommentItem {
+  id: number;
+  doc_kind: "den" | "di";
+  doc_id: number;
+  author_email: string;
+  author_name: string;
+  body: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DocumentHistoryItem {
+  id: number;
+  doc_kind: "den" | "di";
+  doc_id: number;
+  actor_email: string;
+  actor_name: string;
+  action: string;
+  detail: string;
+  created_at: string;
 }
 
 export interface TaskV2Item {
@@ -968,12 +1028,19 @@ export interface TaskV2Item {
   department_id: string;
   assignee: string;
   due_date: string;
+  internal_due_date?: string;
+  delegated_by?: string;
+  delegation_note?: string;
+  return_reason?: string;
+  redo_note?: string;
+  reopen_count?: number;
+  pending_extensions?: TaskExtensionItem[];
   priority: string;
   status: string;
   progress: number;
   ref_doc_number: string;
   agency_id: string;
-  workflow_stage: "moi_giao" | "dang_xu_ly" | "cho_duyet" | "da_xong";
+  workflow_stage: "moi_giao" | "dang_xu_ly" | "cho_duyet" | "da_xong" | "tra_lai";
   my_role: "chu_tri" | "phoi_hop" | "duyet" | "theo_doi" | "giao_viec";
   urgency: "thuong" | "khan" | "thuong_khan" | "hoa_toc";
   coordinators: string[];
@@ -986,6 +1053,7 @@ export interface TaskV2Item {
 export interface Nd30CatalogType {
   slug: string;
   doc_type: string;
+  template_title?: string;
   symbol_hint: string;
   category: string;
   description: string;

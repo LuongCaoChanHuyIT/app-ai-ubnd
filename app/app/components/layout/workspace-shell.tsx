@@ -44,6 +44,7 @@ import {
   LEGAL_DISCLAIMER_TEXT,
   logoutSession,
   normalizeDepartmentId,
+  resolveClientApiBase,
   type Department,
   type DepartmentId,
   type NotificationItem,
@@ -207,6 +208,7 @@ export function WorkspaceShell({
   const [collapsed, setCollapsed] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [liveToast, setLiveToast] = useState<NotificationItem | null>(null);
   const [launcherMode, setLauncherMode] = useState(false);
 
   const isRoutePending =
@@ -273,8 +275,72 @@ export function WorkspaceShell({
           setUnreadCount(0);
         }
       });
+
+    let es: EventSource | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryDelayMs = 2000;
+
+    function connectNotificationStream() {
+      if (cancelled || !(typeof window !== "undefined" && "EventSource" in window)) {
+        return;
+      }
+      try {
+        const base = resolveClientApiBase();
+        const streamUrl = `${base}/api/me/notifications/stream`;
+        es = new EventSource(streamUrl, { withCredentials: true });
+        es.addEventListener("ready", (ev) => {
+          retryDelayMs = 2000;
+          try {
+            const payload = JSON.parse((ev as MessageEvent).data) as { unread_count?: number };
+            if (!cancelled && typeof payload.unread_count === "number") {
+              setUnreadCount(payload.unread_count);
+            }
+          } catch {
+            // ignore malformed frame
+          }
+        });
+        es.addEventListener("notification", (ev) => {
+          retryDelayMs = 2000;
+          try {
+            const payload = JSON.parse((ev as MessageEvent).data) as {
+              notification?: NotificationItem;
+              unread_count?: number;
+            };
+            if (!cancelled && payload.notification) {
+              const incoming = payload.notification;
+              setNotifications((prev) =>
+                prev.some((n) => n.id === incoming.id) ? prev : [incoming, ...prev].slice(0, 6),
+              );
+              setLiveToast(incoming);
+            }
+            if (!cancelled && typeof payload.unread_count === "number") {
+              setUnreadCount(payload.unread_count);
+            }
+          } catch {
+            // ignore malformed frame
+          }
+        });
+        es.onerror = () => {
+          es?.close();
+          es = null;
+          if (!cancelled) {
+            retryTimer = setTimeout(() => {
+              retryDelayMs = Math.min(retryDelayMs * 2, 30000);
+              connectNotificationStream();
+            }, retryDelayMs);
+          }
+        };
+      } catch {
+        // ignore SSE fallback failure
+      }
+    }
+
+    connectNotificationStream();
+
     return () => {
       cancelled = true;
+      es?.close();
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [actorEmail, activeTenantSlug, currentUser.home_launcher_mode]);
 
@@ -811,6 +877,39 @@ export function WorkspaceShell({
             <span className="font-semibold text-[#111827]">Nguyên tắc sử dụng: </span>
             {LEGAL_DISCLAIMER_TEXT}
           </footer>
+        )}
+
+        {liveToast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-4 right-4 z-50 w-80 rounded-xl border border-[#CFE3F7] bg-white p-3.5 shadow-lg text-xs space-y-1.5"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-bold text-[#004B8F]">
+                <Bell aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                <span className="line-clamp-1">{liveToast.title}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng thông báo nhanh"
+                onClick={() => setLiveToast(null)}
+                className="inline-flex h-5 w-5 items-center justify-center rounded text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
+              >
+                <X aria-hidden="true" className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {liveToast.body && (
+              <p className="text-[#4B5563] line-clamp-2">{liveToast.body}</p>
+            )}
+            <Link
+              to={liveToast.link_href || "/thong-bao"}
+              onClick={() => setLiveToast(null)}
+              className="inline-block font-semibold text-[#004B8F] hover:underline"
+            >
+              Mở chi tiết →
+            </Link>
+          </div>
         )}
       </div>
     </div>
