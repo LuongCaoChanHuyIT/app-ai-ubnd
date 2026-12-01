@@ -370,6 +370,24 @@ CREATE TABLE IF NOT EXISTS message_feedback (
     FOREIGN KEY (message_id) REFERENCES conversation_messages(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS chat_artifacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    artifact_id TEXT NOT NULL UNIQUE,
+    conversation_id INTEGER NOT NULL,
+    message_id INTEGER,
+    owner_email TEXT NOT NULL,
+    agency_id TEXT NOT NULL DEFAULT 'UBND',
+    doc_type TEXT NOT NULL DEFAULT 'Công văn',
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    html_preview TEXT NOT NULL DEFAULT '',
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    version_no INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS ai_notebooks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
@@ -1382,6 +1400,12 @@ def init_db(
             "conversation_messages",
             "reasoning_ms",
             "INTEGER NOT NULL DEFAULT 0",
+        )
+        _ensure_column(
+            conn,
+            "conversation_messages",
+            "artifacts_json",
+            "TEXT NOT NULL DEFAULT '[]'",
         )
         _ensure_column(
             conn,

@@ -377,3 +377,92 @@ class TestStreamingAndTaggedFeedback(unittest.TestCase):
         self.assertTrue(cancel_res.json()["cancelled"])
         after_cancel = self.client.get(f"/api/ai/conversations/{cid}", headers=hdr).json()
         self.assertEqual(after_cancel["messages"][-1]["content"], "*Phản hồi bị gián đoạn.*")
+
+
+class TestChatArtifacts(unittest.TestCase):
+    def setUp(self) -> None:
+        self._prev_db = os.environ.get("UBND_DB_PATH")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmp.name) / "ai_3pane_artifacts.db"
+        os.environ["UBND_DB_PATH"] = str(self.db_path)
+        os.environ.pop("UBND_REQUIRE_AUTH_TOKEN", None)
+        init_db(self.db_path, commune_name="Phường Chợ Quán")
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        if self._prev_db is None:
+            os.environ.pop("UBND_DB_PATH", None)
+        else:
+            os.environ["UBND_DB_PATH"] = self._prev_db
+        self._tmp.cleanup()
+
+    def _auth_headers(self, email: str) -> dict[str, str]:
+        res = self.client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "Ubnd@2026", "tenant_slug": "default"},
+        )
+        self.assertEqual(res.status_code, 200)
+        tok = res.json()["token"]
+        return {
+            "Authorization": f"Bearer {tok}",
+            "X-Actor-Email": email,
+            "X-Tenant-Slug": "default",
+        }
+
+    def test_draft_prompt_emits_artifact_supports_patch_versioning_docx_and_isolation(self) -> None:
+        vp_hdr = self._auth_headers("canbo.vp@ubnd.vn")
+        kt_hdr = self._auth_headers("canbo.kt@ubnd.vn")
+        cid = self.client.post("/api/ai/conversations", headers=vp_hdr, json={}).json()["conversation"]["public_id"]
+
+        msg_res = self.client.post(
+            f"/api/ai/conversations/{cid}/messages",
+            headers=vp_hdr,
+            json={"message": "Soạn công văn đôn đốc vệ sinh môi trường khu phố 3"},
+        )
+        self.assertEqual(msg_res.status_code, 200, msg=msg_res.text)
+        ai_msg = msg_res.json()["messages"][-1]
+        self.assertGreaterEqual(len(ai_msg["artifacts"]), 1)
+        art0 = ai_msg["artifacts"][0]
+        art_id = art0["artifact_id"]
+        self.assertEqual(art0["version_no"], 1)
+        self.assertIn("official-document", art0["html_preview"])
+
+        # Fetch detail as owner
+        get_res = self.client.get(f"/api/ai/artifacts/{art_id}", headers=vp_hdr)
+        self.assertEqual(get_res.status_code, 200)
+        self.assertEqual(get_res.json()["artifact"]["artifact_id"], art_id)
+
+        # Patch content with XSS attempt -> version increments and HTML is escaped
+        updated_body = art0["content"] + "\nĐề nghị Khu phố 3 báo cáo trước 16h00 <script>alert(1)</script>."
+        patch_res = self.client.patch(
+            f"/api/ai/artifacts/{art_id}",
+            headers=vp_hdr,
+            json={"title": "Công văn đôn đốc VSMT Khu phố 3", "content": updated_body},
+        )
+        self.assertEqual(patch_res.status_code, 200, msg=patch_res.text)
+        patched = patch_res.json()["artifact"]
+        self.assertEqual(patched["version_no"], 2)
+        self.assertEqual(patched["title"], "Công văn đôn đốc VSMT Khu phố 3")
+        self.assertNotIn("<script>", patched["html_preview"])
+        self.assertIn("&lt;script&gt;", patched["html_preview"])
+
+        # Export .docx binary
+        docx_res = self.client.get(f"/api/ai/artifacts/{art_id}/docx", headers=vp_hdr)
+        self.assertEqual(docx_res.status_code, 200)
+        self.assertIn(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            docx_res.headers.get("content-type", ""),
+        )
+        self.assertEqual(docx_res.content[:2], b"PK")
+
+        # Cross-actor isolation -> 404
+        self.assertEqual(self.client.get(f"/api/ai/artifacts/{art_id}", headers=kt_hdr).status_code, 404)
+        self.assertEqual(
+            self.client.patch(
+                f"/api/ai/artifacts/{art_id}",
+                headers=kt_hdr,
+                json={"content": "Sửa trái phép"},
+            ).status_code,
+            404,
+        )
+        self.assertEqual(self.client.get(f"/api/ai/artifacts/{art_id}/docx", headers=kt_hdr).status_code, 404)

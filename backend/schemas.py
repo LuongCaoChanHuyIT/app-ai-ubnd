@@ -421,6 +421,11 @@ class ConversationRunCancelRequest(TrimmedModel):
     prompt: str = Field(default="", max_length=12000)
 
 
+class ChatArtifactPatchRequest(TrimmedModel):
+    title: str | None = Field(default=None, max_length=240)
+    content: str = Field(..., min_length=1, max_length=120000)
+
+
 class NotebookCreateRequest(TrimmedModel):
     title: str = Field(..., min_length=2, max_length=240)
     description: str = Field(default="", max_length=1000)

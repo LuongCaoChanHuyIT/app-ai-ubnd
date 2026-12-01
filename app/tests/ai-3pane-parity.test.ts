@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import {
   exportConversationMarkdown,
   groupConversationsByTime,
@@ -63,4 +65,16 @@ test("exportConversationMarkdown formats conversation transcript with Vietnamese
   assert.match(md, /\*\*Bạn\*\*/);
   assert.match(md, /\*\*Trợ lý AI\*\*/);
   assert.match(md, /giấy chứng sinh/);
+});
+
+test("ChatArtifactPanel implements 794px A4 preview scaling, inline editing, DOCX download, and WIG invariants", () => {
+  const filePath = path.resolve(import.meta.dirname, "../app/components/ai/chat-artifact-panel.tsx");
+  assert.equal(fs.existsSync(filePath), true, "chat-artifact-panel.tsx must exist");
+  const src = fs.readFileSync(filePath, "utf8");
+  assert.match(src, /794/);
+  assert.match(src, /ResizeObserver/);
+  assert.match(src, /Tải DOCX/);
+  assert.match(src, /Sửa/);
+  assert.match(src, /Lưu/);
+  assert.doesNotMatch(src, /transition-all/);
 });

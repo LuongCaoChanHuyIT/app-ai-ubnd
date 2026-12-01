@@ -1,32 +1,41 @@
 from __future__ import annotations
 
+import html
 import json
 import re
 import secrets
 import threading
 import time
+import unicodedata
 from collections.abc import Iterator
 from typing import Any
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import StreamingResponse
 
 from backend.auth import ActorContext, get_actor
 from backend.db import get_conn, log_audit, utc_now_iso
 from backend.schemas import (
+    ChatArtifactPatchRequest,
     ConversationCreateRequest,
     ConversationMessageSendRequest,
     ConversationRenameRequest,
     ConversationRunCancelRequest,
     MessageFeedbackRequest,
 )
-from backend.services.ai_engine import synthesize_hybrid_conversation_turn
+from backend.services.ai_engine import (
+    _infer_draft_type_and_subject,
+    get_department_info,
+    synthesize_hybrid_conversation_turn,
+)
 from backend.services.doc_parser import (
     FileTooLargeError,
     UnsupportedFileError,
     parse_document_full,
     read_upload_bounded,
 )
+from backend.services.nd30_engine import build_nd30_draft, export_nd30_docx_bytes
 from backend.services.tool_trace import (
     compute_actor_task_buckets,
     compute_actor_work_card_buckets,
@@ -41,9 +50,195 @@ HELD_ATTACHMENT_NOTICE = "Tệp có dấu MẬT — đang cách ly, AI chưa dù
 INTERRUPTED_REPLY_MD = "*Phản hồi bị gián đoạn.*"
 _SENSITIVE_LOCK = threading.Lock()
 _SENSITIVE_CONVS: dict[str, dict[str, Any]] = {}
+_SENSITIVE_ARTIFACTS: dict[str, dict[str, Any]] = {}
 _SENSITIVE_NEXT_ID = 100_000
 _ACTIVE_RUNS_LOCK = threading.Lock()
 _ACTIVE_RUNS: dict[str, dict[str, Any]] = {}
+
+_DRAFT_INTENT_RE = re.compile(
+    r"\b(?:soạn(?:\s+thảo)?|soan(?:\s+thao)?|dự\s+thảo|du\s+thao|lập|lap|viết|viet)\s+"
+    r"(?:nhanh\s+|giúp\s+|một\s+|bản\s+)?"
+    r"(?:công\s+văn|cong\s+van|tờ\s+trình|to\s+trinh|báo\s+cáo|bao\s+cao|thông\s+báo|thong\s+bao|"
+    r"quyết\s+định|quyet\s+dinh|giấy\s+mời|giay\s+moi|kế\s+hoạch|ke\s+hoach|biên\s+bản|bien\s+ban)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _detect_drafting_intent(prompt_text: str, mode: str) -> bool:
+    if (mode or "").strip() == "soan_thao":
+        return True
+    norm = unicodedata.normalize("NFC", prompt_text or "")
+    return bool(_DRAFT_INTENT_RE.search(norm))
+
+
+def render_official_artifact_html(
+    content: str,
+    doc_type: str = "Công văn",
+    agency_id: str = "UBND",
+) -> str:
+    safe_doc_type = html.escape(str(doc_type or "Công văn"))
+    safe_agency = html.escape(str(agency_id or "UBND"))
+    lines = (content or "").splitlines()
+
+    header_lines: list[str] = []
+    body_start_idx = 0
+    for idx, ln in enumerate(lines[:6]):
+        up = ln.upper()
+        st = ln.strip().upper()
+        if not st:
+            if header_lines:
+                body_start_idx = idx + 1
+                break
+            continue
+        if (
+            "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM" in up
+            or "ĐỘC LẬP - TỰ DO - HẠNH PHÚC" in up
+            or "ĐẢNG CỘNG SẢN VIỆT NAM" in up
+            or st.startswith(("ĐẢNG BỘ ", "ĐẢNG ỦY ", "ỦY BAN MTTQ", "SỐ:", "SỐ "))
+        ):
+            header_lines.append(ln)
+            body_start_idx = idx + 1
+        elif header_lines:
+            break
+
+    footer_start_idx: int | None = None
+    for idx in range(body_start_idx, len(lines)):
+        st_ln = lines[idx].strip()
+        if st_ln.upper().startswith("NƠI NHẬN") or re.match(
+            r"^THƯ KÝ\s{3,}NGƯỜI CHỦ TRÌ\s*$", st_ln, flags=re.IGNORECASE
+        ):
+            footer_start_idx = idx
+            break
+
+    chunks: list[str] = [
+        f'<article class="official-document" data-doc-type="{safe_doc_type}" data-agency="{safe_agency}">'
+    ]
+    if header_lines:
+        chunks.append('<table class="nd30-header-table" style="width:100%;border-collapse:collapse;margin-bottom:16px;"><tbody>')
+        for raw_ln in header_lines:
+            parts = re.split(r"\s{3,}", raw_ln.strip(), maxsplit=1)
+            left_txt = html.escape(parts[0] if parts else raw_ln.strip())
+            right_txt = html.escape(parts[1] if len(parts) > 1 else "")
+            is_sym = left_txt.upper().startswith(("SỐ:", "SỐ "))
+            l_style = "text-align:center;vertical-align:top;width:44%;font-size:13pt;" + ("" if is_sym else "font-weight:700;")
+            r_style = "text-align:center;vertical-align:top;width:56%;font-size:13pt;" + ("font-style:italic;" if is_sym else "font-weight:700;")
+            chunks.append(
+                f'<tr><td style="{l_style}">{left_txt}</td><td style="{r_style}">{right_txt}</td></tr>'
+            )
+        chunks.append("</tbody></table>")
+
+    body_slice = lines[body_start_idx : (footer_start_idx if footer_start_idx is not None else len(lines))]
+    for raw_ln in body_slice:
+        stripped = raw_ln.strip()
+        if not stripped:
+            continue
+        esc = html.escape(stripped)
+        is_centered = (
+            stripped.isupper() and len(stripped) <= 80 and not stripped.startswith(("ĐIỀU ", "I.", "II.", "III."))
+        ) or stripped.startswith(("Về việc ", "V/v "))
+        styles = ["margin:0 0 8px 0;line-height:1.5;font-size:14pt;"]
+        if is_centered:
+            styles.append("text-align:center;")
+        else:
+            styles.append("text-align:justify;text-indent:28px;")
+        if stripped.isupper() or stripped.startswith("Điều "):
+            styles.append("font-weight:700;")
+        if stripped.startswith(("Căn cứ ", "Theo đề nghị ")):
+            styles.append("font-style:italic;")
+        chunks.append(f'<p style="{"".join(styles)}">{esc}</p>')
+
+    if footer_start_idx is not None:
+        footer_lines = [ln for ln in lines[footer_start_idx:] if ln.strip()]
+        left_items: list[str] = []
+        right_items: list[str] = []
+        for fln in footer_lines:
+            if re.search(r"\s{3,}", fln.strip()):
+                l_part, r_part = re.split(r"\s{3,}", fln.strip(), maxsplit=1)
+                if l_part.strip():
+                    left_items.append(html.escape(l_part.strip()))
+                if r_part.strip():
+                    right_items.append(html.escape(r_part.strip()))
+            elif fln.startswith("            "):
+                right_items.append(html.escape(fln.strip()))
+            else:
+                left_items.append(html.escape(fln.strip()))
+        chunks.append(
+            '<table class="nd30-footer-table" style="width:100%;border-collapse:collapse;margin-top:20px;"><tbody><tr>'
+            f'<td style="vertical-align:top;width:48%;font-size:11pt;line-height:1.45;">{"<br/>".join(left_items)}</td>'
+            f'<td style="vertical-align:top;width:52%;text-align:center;font-size:13pt;font-weight:700;line-height:1.5;">{"<br/>".join(right_items)}</td>'
+            "</tr></tbody></table>"
+        )
+
+    chunks.append("</article>")
+    return "".join(chunks)
+
+
+def _serialize_artifact_row(row: dict[str, Any]) -> dict[str, Any]:
+    raw_sources = row.get("sources")
+    if not isinstance(raw_sources, list):
+        try:
+            parsed = json.loads(str(row.get("sources_json") or "[]"))
+            raw_sources = parsed if isinstance(parsed, list) else []
+        except Exception:
+            raw_sources = []
+    return {
+        "artifact_id": str(row["artifact_id"]),
+        "doc_type": str(row.get("doc_type") or "Công văn"),
+        "title": str(row.get("title") or "Dự thảo văn bản"),
+        "content": str(row.get("content") or ""),
+        "html_preview": str(row.get("html_preview") or ""),
+        "sources": raw_sources,
+        "version_no": int(row.get("version_no") or 1),
+        "updated_at": str(row.get("updated_at") or ""),
+    }
+
+
+def _maybe_build_chat_artifact(
+    *,
+    prompt_text: str,
+    mode: str,
+    actor: ActorContext,
+    ready_files: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    if not _detect_drafting_intent(prompt_text, mode):
+        return None
+    inferred_type, inferred_subj = _infer_draft_type_and_subject(prompt_text)
+    dept = get_department_info(actor.department_id, actor.db_path)
+    extra_pts = "; ".join(
+        f"Căn cứ tệp {f['filename']}: {str(f.get('extracted_text') or '')[:160].strip()}"
+        for f in ready_files[:3]
+        if str(f.get("extracted_text") or "").strip()
+    )
+    bundle = build_nd30_draft(
+        department=dept,
+        doc_type=inferred_type,
+        title=inferred_subj,
+        key_points=extra_pts,
+        actor_email=actor.email,
+        authority_mode="auto",
+        db_path=actor.db_path,
+        agency_id=actor.agency_id,
+    )
+    draft_text = str(bundle.get("draft_text") or "").strip()
+    if not draft_text:
+        return None
+    sources = [
+        {"label": str(f.get("file_code") or f"tệp#{f['id']}"), "filename": str(f["filename"])}
+        for f in ready_files[:5]
+    ]
+    now = utc_now_iso()
+    title_clean = f"{inferred_type}: {inferred_subj}"[:220]
+    return {
+        "artifact_id": f"art_{secrets.token_hex(8)}",
+        "doc_type": inferred_type,
+        "title": title_clean,
+        "content": draft_text,
+        "html_preview": render_official_artifact_html(draft_text, inferred_type, actor.agency_id),
+        "sources": sources,
+        "version_no": 1,
+        "created_at": now,
+        "updated_at": now,
+    }
 
 
 def detect_confidential_marker(
@@ -215,6 +410,7 @@ def _serialize_conv_msg(row: dict[str, Any], include_feedback: list[dict[str, An
         "reasoning_ms": int(row.get("reasoning_ms") or 0),
         "citations": _parse_list(row.get("citations"), row.get("citations_json")),
         "tool_steps": _parse_list(row.get("tool_steps"), row.get("tool_steps_json")),
+        "artifacts": _parse_list(row.get("artifacts"), row.get("artifacts_json")),
         "attachment_ids": _parse_list(row.get("attachment_ids"), row.get("attachment_ids_json")),
         "feedback": include_feedback or [],
         "created_at": row.get("created_at", ""),
@@ -381,6 +577,13 @@ def get_conversation_detail(
             "SELECT * FROM conversation_messages WHERE conversation_id = ? ORDER BY id ASC",
             (conv["id"],),
         ).fetchall()
+        art_map: dict[str, dict[str, Any]] = {
+            str(ar["artifact_id"]): _serialize_artifact_row(dict(ar))
+            for ar in conn.execute(
+                "SELECT * FROM chat_artifacts WHERE conversation_id = ? ORDER BY id ASC",
+                (conv["id"],),
+            ).fetchall()
+        }
         msgs: list[dict[str, Any]] = []
         for mr in m_rows:
             fbs = [
@@ -390,7 +593,14 @@ def get_conversation_detail(
                     (mr["id"],),
                 ).fetchall()
             ]
-            msgs.append(_serialize_conv_msg(dict(mr), include_feedback=fbs))
+            serialized_m = _serialize_conv_msg(dict(mr), include_feedback=fbs)
+            if serialized_m["artifacts"]:
+                serialized_m["artifacts"] = [
+                    art_map.get(str(a.get("artifact_id")), a)
+                    for a in serialized_m["artifacts"]
+                    if isinstance(a, dict)
+                ]
+            msgs.append(serialized_m)
 
     return {
         "conversation": {
@@ -676,6 +886,7 @@ def send_conversation_message(
             files_full = [_serialize_conv_file(f) for f in conv["files"]]
             use_mode = req.mode or conv["mode"]
 
+        ready_files_ephem = [f for f in files_full if f.get("hold_status", "ready") != "held"]
         synth = synthesize_hybrid_conversation_turn(
             message=prompt_text,
             mode=use_mode,
@@ -683,10 +894,17 @@ def send_conversation_message(
             agency_id=actor.agency_id,
             actor_email=actor.email,
             prior_messages=prior,
-            attached_files=[f for f in files_full if f.get("hold_status", "ready") != "held"],
+            attached_files=ready_files_ephem,
             air_gapped=req.air_gapped,
             db_path=actor.db_path,
         )
+        ephem_art = _maybe_build_chat_artifact(
+            prompt_text=prompt_text,
+            mode=use_mode,
+            actor=actor,
+            ready_files=ready_files_ephem,
+        )
+        ephem_artifacts = [ephem_art] if ephem_art else []
 
         with _SENSITIVE_LOCK:
             conv = _SENSITIVE_CONVS[_ephem_key(actor, conv_id)]
@@ -694,6 +912,12 @@ def send_conversation_message(
             u_id = _SENSITIVE_NEXT_ID
             _SENSITIVE_NEXT_ID += 1
             a_id = _SENSITIVE_NEXT_ID
+            if ephem_art:
+                _SENSITIVE_ARTIFACTS[f"{actor.tenant_slug}::{actor.email.lower()}::{ephem_art['artifact_id']}"] = {
+                    **ephem_art,
+                    "owner_email": actor.email.lower(),
+                    "agency_id": actor.agency_id,
+                }
             if conv["title"] == "Cuộc trò chuyện mới":
                 conv["title"] = prompt_text[:72]
             conv["mode"] = synth["mode"]
@@ -707,6 +931,7 @@ def send_conversation_message(
                     "model_used": "",
                     "citations": [],
                     "tool_steps": [],
+                    "artifacts": [],
                     "attachment_ids": [f["id"] for f in files_full],
                     "created_at": now,
                 }
@@ -720,6 +945,7 @@ def send_conversation_message(
                     "model_used": synth["model_used"],
                     "citations": synth["citations"],
                     "tool_steps": synth["tool_steps"],
+                    "artifacts": ephem_artifacts,
                     "attachment_ids": [],
                     "created_at": utc_now_iso(),
                 }
@@ -776,6 +1002,7 @@ def send_conversation_message(
         ]
 
     use_mode = req.mode or str(conv["mode"])
+    ready_files = [f for f in files_full if f.get("hold_status", "ready") != "held"]
     t_start = time.perf_counter()
     synth = synthesize_hybrid_conversation_turn(
         message=prompt_text,
@@ -784,10 +1011,23 @@ def send_conversation_message(
         agency_id=actor.agency_id,
         actor_email=actor.email,
         prior_messages=prior_rows,
-        attached_files=[f for f in files_full if f.get("hold_status", "ready") != "held"],
+        attached_files=ready_files,
         air_gapped=req.air_gapped,
         db_path=actor.db_path,
     )
+    built_art = _maybe_build_chat_artifact(
+        prompt_text=prompt_text,
+        mode=use_mode,
+        actor=actor,
+        ready_files=ready_files,
+    )
+    artifacts_list = [_serialize_artifact_row(built_art)] if built_art else []
+    reply_text = synth["content"]
+    if built_art and "Đã khởi tạo bản thảo" not in reply_text:
+        reply_text = (
+            f"Đã khởi tạo bản thảo **{built_art['title']}** đúng thể thức Nghị định 30/2020/NĐ-CP ở khung văn bản bên phải.\n\n"
+            f"{reply_text}"
+        )
     reasoning_ms = max(80, int((time.perf_counter() - t_start) * 1000))
     reasoning_text = _build_reasoning_summary(synth["tool_steps"], synth["citations"])
 
@@ -802,8 +1042,8 @@ def send_conversation_message(
             INSERT INTO conversation_messages(
                 conversation_id, role, content, mode, model_used,
                 reasoning_text, reasoning_ms,
-                citations_json, tool_steps_json, attachment_ids_json, created_at
-            ) VALUES (?, 'user', ?, ?, '', '', 0, '[]', '[]', ?, ?)
+                citations_json, tool_steps_json, artifacts_json, attachment_ids_json, created_at
+            ) VALUES (?, 'user', ?, ?, '', '', 0, '[]', '[]', '[]', ?, ?)
             """,
             (
                 conv["id"],
@@ -813,26 +1053,51 @@ def send_conversation_message(
                 now,
             ),
         )
-        conn.execute(
+        cur_ai = conn.execute(
             """
             INSERT INTO conversation_messages(
                 conversation_id, role, content, mode, model_used,
                 reasoning_text, reasoning_ms,
-                citations_json, tool_steps_json, attachment_ids_json, created_at
-            ) VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?, '[]', ?)
+                citations_json, tool_steps_json, artifacts_json, attachment_ids_json, created_at
+            ) VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)
             """,
             (
                 conv["id"],
-                synth["content"],
+                reply_text,
                 synth["mode"],
                 synth["model_used"],
                 reasoning_text,
                 reasoning_ms,
                 json.dumps(synth["citations"], ensure_ascii=False),
                 json.dumps(synth["tool_steps"], ensure_ascii=False),
+                json.dumps(artifacts_list, ensure_ascii=False),
                 utc_now_iso(),
             ),
         )
+        ai_msg_id = int(cur_ai.lastrowid or 0)
+        if built_art:
+            conn.execute(
+                """
+                INSERT INTO chat_artifacts(
+                    artifact_id, conversation_id, message_id, owner_email, agency_id,
+                    doc_type, title, content, html_preview, sources_json, version_no, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                """,
+                (
+                    built_art["artifact_id"],
+                    conv["id"],
+                    ai_msg_id,
+                    actor.email.lower(),
+                    actor.agency_id,
+                    built_art["doc_type"],
+                    built_art["title"],
+                    built_art["content"],
+                    built_art["html_preview"],
+                    json.dumps(built_art["sources"], ensure_ascii=False),
+                    built_art["created_at"],
+                    built_art["updated_at"],
+                ),
+            )
         conn.execute(
             "UPDATE conversations SET title = ?, mode = ?, updated_at = ? WHERE id = ?",
             (next_title, synth["mode"], utc_now_iso(), conv["id"]),
@@ -940,6 +1205,7 @@ def stream_conversation_message(
         try:
             yield _sse_frame("run_started", {"run_id": run_id, "public_id": conv_id})
             t0 = time.perf_counter()
+            ready_stream_files = [f for f in files_full if f.get("hold_status", "ready") != "held"]
             synth = synthesize_hybrid_conversation_turn(
                 message=prompt_text,
                 mode=use_mode,
@@ -947,10 +1213,17 @@ def stream_conversation_message(
                 agency_id=actor.agency_id,
                 actor_email=actor.email,
                 prior_messages=prior_rows,
-                attached_files=[f for f in files_full if f.get("hold_status", "ready") != "held"],
+                attached_files=ready_stream_files,
                 air_gapped=req.air_gapped,
                 db_path=actor.db_path,
             )
+            built_stream_art = _maybe_build_chat_artifact(
+                prompt_text=prompt_text,
+                mode=use_mode,
+                actor=actor,
+                ready_files=ready_stream_files,
+            )
+            stream_artifacts = [_serialize_artifact_row(built_stream_art)] if built_stream_art else []
             reasoning_ms = max(80, int((time.perf_counter() - t0) * 1000))
             reasoning_text = _build_reasoning_summary(synth["tool_steps"], synth["citations"])
             yield _sse_frame("reasoning", {"text": reasoning_text, "duration_ms": reasoning_ms})
@@ -961,6 +1234,11 @@ def stream_conversation_message(
                 yield _sse_frame("code_step", step)
 
             full_text = str(synth["content"] or "")
+            if built_stream_art and "Đã khởi tạo bản thảo" not in full_text:
+                full_text = (
+                    f"Đã khởi tạo bản thảo **{built_stream_art['title']}** đúng thể thức Nghị định 30/2020/NĐ-CP ở khung văn bản bên phải.\n\n"
+                    f"{full_text}"
+                )
             emitted_parts: list[str] = []
             chunk_size = 64
             for idx in range(0, len(full_text), chunk_size):
@@ -970,11 +1248,16 @@ def stream_conversation_message(
                 emitted_parts.append(piece)
                 yield _sse_frame("delta", {"text": piece})
 
+            if built_stream_art and not run_state["cancelled"]:
+                yield _sse_frame("artifact", stream_artifacts[0])
+
             if run_state["cancelled"]:
                 partial = "".join(emitted_parts).rstrip()
                 final_content = (
                     f"{partial}\n\n{INTERRUPTED_REPLY_MD}" if partial else INTERRUPTED_REPLY_MD
                 )
+                stream_artifacts = []
+                built_stream_art = None
             else:
                 final_content = full_text
 
@@ -994,6 +1277,14 @@ def stream_conversation_message(
                             u_id = _SENSITIVE_NEXT_ID
                             _SENSITIVE_NEXT_ID += 1
                             a_id = _SENSITIVE_NEXT_ID
+                            if built_stream_art:
+                                _SENSITIVE_ARTIFACTS[
+                                    f"{actor.tenant_slug}::{actor.email.lower()}::{built_stream_art['artifact_id']}"
+                                ] = {
+                                    **built_stream_art,
+                                    "owner_email": actor.email.lower(),
+                                    "agency_id": actor.agency_id,
+                                }
                             conv_ref["title"] = next_title
                             conv_ref["mode"] = synth["mode"]
                             conv_ref["updated_at"] = utc_now_iso()
@@ -1008,6 +1299,7 @@ def stream_conversation_message(
                                     "reasoning_ms": 0,
                                     "citations": [],
                                     "tool_steps": [],
+                                    "artifacts": [],
                                     "attachment_ids": [f["id"] for f in files_full],
                                     "created_at": now,
                                 }
@@ -1023,6 +1315,7 @@ def stream_conversation_message(
                                     "reasoning_ms": reasoning_ms,
                                     "citations": synth["citations"],
                                     "tool_steps": synth["tool_steps"],
+                                    "artifacts": stream_artifacts,
                                     "attachment_ids": [],
                                     "created_at": utc_now_iso(),
                                 }
@@ -1034,8 +1327,8 @@ def stream_conversation_message(
                             INSERT INTO conversation_messages(
                                 conversation_id, role, content, mode, model_used,
                                 reasoning_text, reasoning_ms,
-                                citations_json, tool_steps_json, attachment_ids_json, created_at
-                            ) VALUES (?, 'user', ?, ?, '', '', 0, '[]', '[]', ?, ?)
+                                citations_json, tool_steps_json, artifacts_json, attachment_ids_json, created_at
+                            ) VALUES (?, 'user', ?, ?, '', '', 0, '[]', '[]', '[]', ?, ?)
                             """,
                             (
                                 sql_conv_id,
@@ -1045,13 +1338,13 @@ def stream_conversation_message(
                                 now,
                             ),
                         )
-                        conn.execute(
+                        cur_ai = conn.execute(
                             """
                             INSERT INTO conversation_messages(
                                 conversation_id, role, content, mode, model_used,
                                 reasoning_text, reasoning_ms,
-                                citations_json, tool_steps_json, attachment_ids_json, created_at
-                            ) VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?, '[]', ?)
+                                citations_json, tool_steps_json, artifacts_json, attachment_ids_json, created_at
+                            ) VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)
                             """,
                             (
                                 sql_conv_id,
@@ -1062,9 +1355,34 @@ def stream_conversation_message(
                                 reasoning_ms,
                                 json.dumps(synth["citations"], ensure_ascii=False),
                                 json.dumps(synth["tool_steps"], ensure_ascii=False),
+                                json.dumps(stream_artifacts, ensure_ascii=False),
                                 utc_now_iso(),
                             ),
                         )
+                        ai_msg_id = int(cur_ai.lastrowid or 0)
+                        if built_stream_art:
+                            conn.execute(
+                                """
+                                INSERT INTO chat_artifacts(
+                                    artifact_id, conversation_id, message_id, owner_email, agency_id,
+                                    doc_type, title, content, html_preview, sources_json, version_no, created_at, updated_at
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                                """,
+                                (
+                                    built_stream_art["artifact_id"],
+                                    sql_conv_id,
+                                    ai_msg_id,
+                                    actor.email.lower(),
+                                    actor.agency_id,
+                                    built_stream_art["doc_type"],
+                                    built_stream_art["title"],
+                                    built_stream_art["content"],
+                                    built_stream_art["html_preview"],
+                                    json.dumps(built_stream_art["sources"], ensure_ascii=False),
+                                    built_stream_art["created_at"],
+                                    built_stream_art["updated_at"],
+                                ),
+                            )
                         conn.execute(
                             "UPDATE conversations SET title = ?, mode = ?, updated_at = ? WHERE id = ?",
                             (next_title, synth["mode"], utc_now_iso(), sql_conv_id),
@@ -1258,3 +1576,213 @@ def submit_message_feedback(
         "tags": clean_tags,
         "feedback": fbs,
     }
+
+
+def _load_owned_artifact_or_404(conn: Any, actor: ActorContext, artifact_id: str) -> dict[str, Any]:
+    row = conn.execute(
+        """
+        SELECT * FROM chat_artifacts
+        WHERE artifact_id = ? AND lower(owner_email) = ? AND agency_id = ?
+        """,
+        (artifact_id, actor.email.lower(), actor.agency_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy bản thảo văn bản.")
+    return dict(row)
+
+
+@router.get("/artifacts/{artifact_id}")
+def get_chat_artifact(
+    artifact_id: str,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    with _SENSITIVE_LOCK:
+        ep = _SENSITIVE_ARTIFACTS.get(artifact_id)
+        if ep is not None:
+            if (
+                ep.get("owner_email") != actor.email.lower()
+                or ep.get("agency_id") != actor.agency_id
+                or ep.get("tenant_slug") != actor.tenant_slug
+            ):
+                raise HTTPException(status_code=404, detail="Không tìm thấy bản thảo văn bản.")
+            return {"artifact": _serialize_artifact_row(ep)}
+
+    with get_conn(actor.db_path) as conn:
+        art = _load_owned_artifact_or_404(conn, actor, artifact_id)
+    return {"artifact": _serialize_artifact_row(art)}
+
+
+@router.patch("/artifacts/{artifact_id}")
+def patch_chat_artifact(
+    artifact_id: str,
+    req: ChatArtifactPatchRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    now = utc_now_iso()
+    with _SENSITIVE_LOCK:
+        ep = _SENSITIVE_ARTIFACTS.get(artifact_id)
+        if ep is not None:
+            if (
+                ep.get("owner_email") != actor.email.lower()
+                or ep.get("agency_id") != actor.agency_id
+                or ep.get("tenant_slug") != actor.tenant_slug
+            ):
+                raise HTTPException(status_code=404, detail="Không tìm thấy bản thảo văn bản.")
+            ep["title"] = (req.title.strip() if req.title and req.title.strip() else str(ep["title"]))[:240]
+            ep["content"] = req.content
+            ep["html_preview"] = render_official_artifact_html(
+                req.content, str(ep.get("doc_type") or "Công văn"), actor.agency_id
+            )
+            ep["version_no"] = int(ep.get("version_no") or 1) + 1
+            ep["updated_at"] = now
+            return {"artifact": _serialize_artifact_row(ep)}
+
+    with get_conn(actor.db_path) as conn:
+        art = _load_owned_artifact_or_404(conn, actor, artifact_id)
+        next_title = (req.title.strip() if req.title and req.title.strip() else str(art["title"]))[:240]
+        next_version = int(art["version_no"] or 1) + 1
+        next_html = render_official_artifact_html(
+            req.content, str(art["doc_type"] or "Công văn"), str(art["agency_id"] or "UBND")
+        )
+        conn.execute(
+            """
+            UPDATE chat_artifacts
+            SET title = ?, content = ?, html_preview = ?, version_no = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (next_title, req.content, next_html, next_version, now, art["id"]),
+        )
+        conn.commit()
+        updated = _load_owned_artifact_or_404(conn, actor, artifact_id)
+    return {"artifact": _serialize_artifact_row(updated)}
+
+
+@router.get("/artifacts/{artifact_id}/docx")
+def export_chat_artifact_docx(
+    artifact_id: str,
+    actor: ActorContext = Depends(get_actor),
+) -> Response:
+    art_data: dict[str, Any] | None = None
+    with _SENSITIVE_LOCK:
+        ep = _SENSITIVE_ARTIFACTS.get(artifact_id)
+        if ep is not None:
+            if (
+                ep.get("owner_email") != actor.email.lower()
+                or ep.get("agency_id") != actor.agency_id
+                or ep.get("tenant_slug") != actor.tenant_slug
+            ):
+                raise HTTPException(status_code=404, detail="Không tìm thấy bản thảo văn bản.")
+            art_data = dict(ep)
+
+    if art_data is None:
+        with get_conn(actor.db_path) as conn:
+            art_data = _load_owned_artifact_or_404(conn, actor, artifact_id)
+
+    docx_bytes = export_nd30_docx_bytes(str(art_data["content"]), str(art_data["title"]))
+    safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "-", artifact_id) or "du-thao"
+    fname = f"{safe_name}.docx"
+    encoded = quote(fname, safe="")
+    return Response(
+        content=docx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": f"attachment; filename=\"{fname}\"; filename*=UTF-8''{encoded}",
+        },
+    )
+
+
+def _load_owned_artifact_or_404(conn: Any, actor: ActorContext, artifact_id: str) -> dict[str, Any]:
+    row = conn.execute(
+        """
+        SELECT * FROM chat_artifacts
+        WHERE artifact_id = ? AND lower(owner_email) = ? AND agency_id = ?
+        """,
+        (artifact_id, actor.email.lower(), actor.agency_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy bản thảo văn bản.")
+    return dict(row)
+
+
+@router.get("/artifacts/{artifact_id}")
+def get_chat_artifact(
+    artifact_id: str,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    ephem_k = f"{actor.tenant_slug}::{actor.email.lower()}::{artifact_id}"
+    with _SENSITIVE_LOCK:
+        ephem_art = _SENSITIVE_ARTIFACTS.get(ephem_k)
+        if ephem_art and ephem_art.get("agency_id") == actor.agency_id:
+            return {"artifact": _serialize_artifact_row(ephem_art)}
+    with get_conn(actor.db_path) as conn:
+        art = _load_owned_artifact_or_404(conn, actor, artifact_id)
+    return {"artifact": _serialize_artifact_row(art)}
+
+
+@router.patch("/artifacts/{artifact_id}")
+def patch_chat_artifact(
+    artifact_id: str,
+    req: ChatArtifactPatchRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    now = utc_now_iso()
+    ephem_k = f"{actor.tenant_slug}::{actor.email.lower()}::{artifact_id}"
+    with _SENSITIVE_LOCK:
+        ephem_art = _SENSITIVE_ARTIFACTS.get(ephem_k)
+        if ephem_art and ephem_art.get("agency_id") == actor.agency_id:
+            next_title = req.title.strip() if req.title and req.title.strip() else str(ephem_art["title"])
+            ephem_art["title"] = next_title
+            ephem_art["content"] = req.content
+            ephem_art["html_preview"] = render_official_artifact_html(
+                req.content, str(ephem_art.get("doc_type") or "Công văn"), actor.agency_id
+            )
+            ephem_art["version_no"] = int(ephem_art.get("version_no") or 1) + 1
+            ephem_art["updated_at"] = now
+            return {"artifact": _serialize_artifact_row(ephem_art)}
+
+    with get_conn(actor.db_path) as conn:
+        art = _load_owned_artifact_or_404(conn, actor, artifact_id)
+        next_title = req.title.strip() if req.title and req.title.strip() else str(art["title"])
+        next_version = int(art.get("version_no") or 1) + 1
+        next_preview = render_official_artifact_html(
+            req.content, str(art.get("doc_type") or "Công văn"), str(art.get("agency_id") or actor.agency_id)
+        )
+        conn.execute(
+            """
+            UPDATE chat_artifacts
+            SET title = ?, content = ?, html_preview = ?, version_no = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (next_title, req.content, next_preview, next_version, now, art["id"]),
+        )
+        conn.commit()
+        updated = _load_owned_artifact_or_404(conn, actor, artifact_id)
+    return {"artifact": _serialize_artifact_row(updated)}
+
+
+@router.get("/artifacts/{artifact_id}/docx")
+def export_chat_artifact_docx(
+    artifact_id: str,
+    actor: ActorContext = Depends(get_actor),
+) -> Response:
+    ephem_k = f"{actor.tenant_slug}::{actor.email.lower()}::{artifact_id}"
+    art_data: dict[str, Any] | None = None
+    with _SENSITIVE_LOCK:
+        ephem_art = _SENSITIVE_ARTIFACTS.get(ephem_k)
+        if ephem_art and ephem_art.get("agency_id") == actor.agency_id:
+            art_data = dict(ephem_art)
+    if art_data is None:
+        with get_conn(actor.db_path) as conn:
+            art_data = _load_owned_artifact_or_404(conn, actor, artifact_id)
+
+    docx_bytes = export_nd30_docx_bytes(str(art_data["content"]), str(art_data["title"]))
+    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", artifact_id)
+    fname = f"du-thao-{safe_slug}.docx"
+    encoded = quote(fname, safe="")
+    return Response(
+        content=docx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": f"attachment; filename=\"{fname}\"; filename*=UTF-8''{encoded}",
+        },
+    )
