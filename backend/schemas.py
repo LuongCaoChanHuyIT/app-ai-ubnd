@@ -549,7 +549,7 @@ class TaskV2CreateRequest(TrimmedModel):
 
 
 class TaskV2PatchRequest(TrimmedModel):
-    workflow_stage: Literal["moi_giao", "dang_xu_ly", "cho_duyet", "da_xong"] | None = None
+    workflow_stage: Literal["moi_giao", "dang_xu_ly", "cho_duyet", "da_xong", "tra_lai"] | None = None
     status: Literal["cho_xu_ly", "dang_thuc_hien", "sap_den_han", "hoan_thanh"] | None = None
     progress: int | None = Field(default=None, ge=0, le=100)
     priority: Literal["cao", "trung_binh", "thuong", "thap"] | None = None
@@ -557,6 +557,31 @@ class TaskV2PatchRequest(TrimmedModel):
     my_role: Literal["chu_tri", "phoi_hop", "duyet", "theo_doi", "giao_viec"] | None = None
     needs_reply_doc: bool | None = None
     due_date: str | None = Field(default=None, max_length=32)
+
+
+class TaskDelegateRequest(TrimmedModel):
+    lead_email: str = Field(..., min_length=3, max_length=200)
+    coordinator_emails: list[str] = Field(default_factory=list)
+    internal_due_date: str = Field(default="", max_length=32)
+    note: str = Field(default="", max_length=2000)
+
+
+class TaskExtensionCreateRequest(TrimmedModel):
+    new_due_date: str = Field(..., min_length=8, max_length=32)
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+
+class TaskExtensionDecisionRequest(TrimmedModel):
+    approved: bool
+    review_note: str = Field(default="", max_length=2000)
+
+
+class TaskReturnRequest(TrimmedModel):
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+
+class TaskRedoRequest(TrimmedModel):
+    points_to_fix: str = Field(..., min_length=3, max_length=2000)
 
 
 class DraftV2CreateRequest(TrimmedModel):

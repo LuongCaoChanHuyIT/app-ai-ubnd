@@ -560,6 +560,21 @@ CREATE TABLE IF NOT EXISTS ward_meetings (
     status TEXT NOT NULL DEFAULT 'sap_dien_ra',
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS task_extension_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL,
+    requester_email TEXT NOT NULL,
+    old_due_date TEXT NOT NULL DEFAULT '',
+    new_due_date TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'cho_duyet',
+    reviewer_email TEXT NOT NULL DEFAULT '',
+    review_note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    decided_at TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
 """
 
 
@@ -1364,6 +1379,12 @@ def init_db(
             conn, "tasks", "needs_reply_doc", "INTEGER NOT NULL DEFAULT 0"
         )
         _ensure_column(conn, "tasks", "incoming_doc_id", "INTEGER")
+        _ensure_column(conn, "tasks", "internal_due_date", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "tasks", "delegated_by", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "tasks", "delegation_note", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "tasks", "return_reason", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "tasks", "redo_note", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "tasks", "reopen_count", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "outgoing_documents", "incoming_doc_id", "INTEGER")
         _ensure_column(conn, "outgoing_documents", "task_id", "INTEGER")
         _ensure_column(conn, "draft_documents", "task_id", "INTEGER")

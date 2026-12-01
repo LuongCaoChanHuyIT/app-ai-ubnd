@@ -15,6 +15,11 @@ from backend.schemas import (
     IncomingDocPatchRequest,
     OutgoingDocCreateRequest,
     OutgoingDocPatchRequest,
+    TaskDelegateRequest,
+    TaskExtensionCreateRequest,
+    TaskExtensionDecisionRequest,
+    TaskRedoRequest,
+    TaskReturnRequest,
     TaskV2CreateRequest,
     TaskV2PatchRequest,
 )
@@ -397,14 +402,127 @@ def get_incoming_dispatch_detail(
             assigned_emails=_extract_assigned_tokens(str(doc.get("assigned_to") or "")),
             assigned_department_id=str(doc.get("department_id") or "ALL"),
         )
-        linked_tasks = [
+        raw_linked = [
             dict(t)
             for t in conn.execute(
                 "SELECT * FROM tasks WHERE incoming_doc_id = ? ORDER BY id DESC",
                 (doc_id,),
             ).fetchall()
         ]
+        ext_map = _load_pending_extensions_map(conn, [int(t["id"]) for t in raw_linked])
+        linked_tasks = [_serialize_task_v2(t, ext_map.get(int(t["id"]), [])) for t in raw_linked]
     return {"document": doc, "linked_tasks": linked_tasks}
+
+
+@router.get("/den/{doc_id}/delegate-suggestions")
+def get_incoming_delegate_suggestions(
+    doc_id: int,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    with get_conn(actor.db_path) as conn:
+        row = conn.execute("SELECT * FROM incoming_documents WHERE id = ?", (doc_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy văn bản đến.")
+        doc = _serialize_incoming(row)
+        assert_agency_and_security_access(
+            actor,
+            resource_agency_id=str(doc["agency_id"]),
+            security_level=str(doc["security_level"]),
+            assigned_emails=_extract_assigned_tokens(str(doc.get("assigned_to") or "")),
+            assigned_department_id=str(doc.get("department_id") or "ALL"),
+        )
+        doc_agency = str(doc.get("agency_id") or actor.agency_id or "UBND").upper()
+        doc_field = str(doc.get("field_code") or "").strip().upper()
+        doc_dept = str(doc.get("department_id") or "").strip().upper()
+
+        # Resolve departments whose field_codes_json matches doc_field
+        matching_depts: set[str] = set()
+        if doc_dept and doc_dept != "ALL":
+            matching_depts.add(doc_dept)
+        for d_row in conn.execute(
+            "SELECT id, field_codes_json FROM departments WHERE upper(agency_id) = ? AND active = 1",
+            (doc_agency,),
+        ).fetchall():
+            try:
+                fcodes = [str(c).strip().upper() for c in json.loads(str(d_row["field_codes_json"] or "[]"))]
+            except Exception:
+                fcodes = []
+            if doc_field and doc_field in fcodes:
+                matching_depts.add(str(d_row["id"]).upper())
+
+        open_counts: dict[str, int] = {}
+        for t_row in conn.execute(
+            """
+            SELECT lower(assignee) AS em, COUNT(*) AS cnt
+            FROM tasks
+            WHERE upper(agency_id) = ?
+              AND workflow_stage != 'da_xong'
+              AND status != 'hoan_thanh'
+            GROUP BY lower(assignee)
+            """,
+            (doc_agency,),
+        ).fetchall():
+            em_str = str(t_row["em"] or "").strip()
+            if em_str:
+                open_counts[em_str] = int(t_row["cnt"] or 0)
+
+        users = conn.execute(
+            """
+            SELECT email, full_name, position, department_id, rbac_role
+            FROM users_rbac
+            WHERE active = 1
+              AND upper(agency_id) = ?
+              AND rbac_role IN ('specialist', 'dept_head', 'clerk', '')
+            ORDER BY id ASC
+            """,
+            (doc_agency,),
+        ).fetchall()
+
+        candidates: list[dict[str, Any]] = []
+        for u in users:
+            u_email = str(u["email"]).strip().lower()
+            u_dept = str(u["department_id"] or "VP").upper()
+            u_rbac = str(u["rbac_role"] or "specialist")
+            matches_field = u_dept in matching_depts
+            candidates.append(
+                {
+                    "email": u_email,
+                    "full_name": str(u["full_name"] or u_email),
+                    "position": str(u["position"] or ""),
+                    "department_id": u_dept,
+                    "rbac_role": u_rbac,
+                    "matches_field": matches_field,
+                    "open_task_count": open_counts.get(u_email, 0),
+                }
+            )
+
+        candidates.sort(
+            key=lambda c: (
+                0 if c["matches_field"] else 1,
+                c["open_task_count"],
+                0 if c["rbac_role"] == "specialist" else 1,
+                c["full_name"].lower(),
+            )
+        )
+
+    due_date_str = str(doc.get("due_date") or "").strip()[:10]
+    suggested_internal = due_date_str
+    if due_date_str:
+        try:
+            due_dt = date.fromisoformat(due_date_str)
+            today_dt = date.today()
+            cand_dt = due_dt - timedelta(days=2)
+            if cand_dt < today_dt <= due_dt:
+                cand_dt = due_dt - timedelta(days=1) if (due_dt - today_dt).days >= 1 else due_dt
+            suggested_internal = cand_dt.isoformat()
+        except ValueError:
+            suggested_internal = due_date_str
+
+    return {
+        "due_date": due_date_str,
+        "suggested_internal_due_date": suggested_internal,
+        "candidates": candidates,
+    }
 
 
 @router.patch("/den/{doc_id}")
@@ -916,9 +1034,39 @@ def patch_outgoing_dispatch(
     return {"document": updated}
 
 
-def _serialize_task_v2(row: dict[str, Any]) -> dict[str, Any]:
+def _load_pending_extensions_map(conn: Any, task_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+    clean_ids = sorted({int(tid) for tid in task_ids if tid})
+    if not clean_ids:
+        return {}
+    placeholders = ",".join("?" for _ in clean_ids)
+    rows = conn.execute(
+        f"""
+        SELECT * FROM task_extension_requests
+        WHERE task_id IN ({placeholders}) AND status = 'cho_duyet'
+        ORDER BY id DESC
+        """,
+        clean_ids,
+    ).fetchall()
+    out: dict[int, list[dict[str, Any]]] = {}
+    for r in rows:
+        d = dict(r)
+        out.setdefault(int(d["task_id"]), []).append(d)
+    return out
+
+
+def _serialize_task_v2(
+    row: dict[str, Any],
+    pending_extensions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     d = dict(row)
     d["needs_reply_doc"] = bool(d.get("needs_reply_doc", 0))
+    d["reopen_count"] = int(d.get("reopen_count") or 0)
+    d["internal_due_date"] = str(d.get("internal_due_date") or "")
+    d["delegated_by"] = str(d.get("delegated_by") or "")
+    d["delegation_note"] = str(d.get("delegation_note") or "")
+    d["return_reason"] = str(d.get("return_reason") or "")
+    d["redo_note"] = str(d.get("redo_note") or "")
+    d["pending_extensions"] = pending_extensions if pending_extensions is not None else []
     try:
         d["coordinators"] = json.loads(str(d.get("coordinators_json") or "[]"))
     except Exception:
@@ -945,6 +1093,8 @@ def list_tasks_v2(
 
     with get_conn(actor.db_path) as conn:
         buckets = compute_actor_task_buckets(conn, actor)
+        all_tids = [int(r["id"]) for r in buckets["all_rows"] if r.get("id")]
+        pending_ext_map = _load_pending_extensions_map(conn, all_tids)
 
     counts = {
         "can_lam": len(buckets["can_lam"]),
@@ -967,7 +1117,7 @@ def list_tasks_v2(
 
     filtered: list[dict[str, Any]] = []
     for raw_r in pool:
-        item = _serialize_task_v2(raw_r)
+        item = _serialize_task_v2(raw_r, pending_ext_map.get(int(raw_r["id"]), []))
         due = str(item.get("due_date") or "")[:10]
 
         # 1. due_filter
@@ -1281,6 +1431,404 @@ def patch_task_v2(
                 )
         conn.commit()
         updated = _serialize_task_v2(
-            dict(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone())
+            dict(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()),
+            _load_pending_extensions_map(conn, [task_id]).get(task_id, []),
         )
+    return {"task": updated}
+
+
+def _require_task_approver(actor: ActorContext, action_label: str) -> None:
+    if actor.role != "owner" and actor.rbac_role not in {
+        "super_admin",
+        "ward_admin",
+        "agency_leader",
+        "dept_head",
+    }:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Chỉ Lãnh đạo cơ quan, Trưởng phòng hoặc Quản trị viên mới được phép {action_label}.",
+        )
+
+
+def _notify_task_approvers(
+    conn: Any,
+    *,
+    task: dict[str, Any],
+    actor_email: str,
+    title: str,
+    body: str,
+    link_href: str,
+    category: str,
+    now: str,
+) -> None:
+    task_agency = str(task.get("agency_id") or "UBND").upper()
+    task_dept = str(task.get("department_id") or "").upper()
+    recipients: list[str] = []
+    delegated_by = str(task.get("delegated_by") or "").strip().lower()
+    if delegated_by:
+        recipients.append(delegated_by)
+    for r in conn.execute(
+        """
+        SELECT email FROM users_rbac
+        WHERE active = 1
+          AND (
+            (upper(agency_id) = ? AND rbac_role = 'agency_leader')
+            OR (upper(agency_id) = ? AND upper(department_id) = ? AND rbac_role = 'dept_head')
+          )
+        ORDER BY id ASC
+        """,
+        (task_agency, task_agency, task_dept),
+    ).fetchall():
+        recipients.append(str(r["email"]).lower())
+    for rcpt in dict.fromkeys(recipients):
+        if rcpt == actor_email.lower() and len(recipients) > 1:
+            continue
+        conn.execute(
+            """
+            INSERT INTO notifications(recipient_email, agency_id, title, body, link_href, category, is_read, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+            """,
+            (rcpt, task_agency, title, body, link_href, category, now),
+        )
+
+
+@router.post("/cong-viec/{task_id}/delegate")
+def delegate_task_v2(
+    task_id: int,
+    req: TaskDelegateRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    _require_task_approver(actor, "giao tiếp công việc trong phòng")
+    now = utc_now_iso()
+    lead_email = req.lead_email.strip().lower()
+    clean_coords = list(
+        dict.fromkeys(
+            e.strip().lower()
+            for e in (req.coordinator_emails or [])
+            if e.strip() and e.strip().lower() != lead_email
+        )
+    )
+    internal_due = req.internal_due_date.strip()[:10]
+
+    with get_conn(actor.db_path) as conn:
+        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ.")
+        t = dict(row)
+        assert_agency_and_security_access(
+            actor,
+            resource_agency_id=str(t.get("agency_id") or "UBND"),
+            security_level="thuong",
+            assigned_emails=_extract_assigned_tokens(str(t.get("assignee") or "")),
+        )
+        parent_due = str(t.get("due_date") or "").strip()[:10]
+        if internal_due and parent_due and internal_due > parent_due:
+            raise HTTPException(
+                status_code=400,
+                detail="Hạn nội bộ không được muộn hơn hạn được giao.",
+            )
+
+        next_stage = (
+            "moi_giao"
+            if str(t.get("workflow_stage") or "") in {"moi_giao", "tra_lai", ""}
+            else str(t.get("workflow_stage"))
+        )
+        conn.execute(
+            """
+            UPDATE tasks
+            SET assignee = ?, coordinators_json = ?, internal_due_date = ?,
+                delegated_by = ?, delegation_note = ?, workflow_stage = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                lead_email,
+                json.dumps(clean_coords, ensure_ascii=False),
+                internal_due,
+                actor.email.lower(),
+                req.note.strip(),
+                next_stage,
+                now,
+                task_id,
+            ),
+        )
+        task_agency = str(t.get("agency_id") or actor.agency_id or "UBND").upper()
+        for rcpt in dict.fromkeys([lead_email, *clean_coords]):
+            conn.execute(
+                """
+                INSERT INTO notifications(recipient_email, agency_id, title, body, link_href, category, is_read, created_at)
+                VALUES (?, ?, ?, ?, '/van-ban/cong-viec?tab=can_lam', 'cong_viec', 0, ?)
+                """,
+                (
+                    rcpt,
+                    task_agency,
+                    f"Giao tiếp công việc #{task_id}" + (f" (hạn nội bộ {internal_due})" if internal_due else ""),
+                    f"{t['title']}" + (f" — {req.note.strip()}" if req.note.strip() else ""),
+                    now,
+                ),
+            )
+        conn.commit()
+        updated = _serialize_task_v2(
+            dict(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()),
+            _load_pending_extensions_map(conn, [task_id]).get(task_id, []),
+        )
+    log_audit(
+        actor.email,
+        actor.department_id,
+        "CONG_VIEC",
+        "DELEGATE_TASK",
+        f"Giao tiếp nhiệm vụ #{task_id} cho {lead_email} (phối hợp: {len(clean_coords)}, hạn nội bộ: {internal_due or 'không'})",
+        actor.db_path,
+    )
+    return {"task": updated}
+
+
+@router.post("/cong-viec/{task_id}/extensions", status_code=201)
+def create_task_extension_request(
+    task_id: int,
+    req: TaskExtensionCreateRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    now = utc_now_iso()
+    new_due = req.new_due_date.strip()[:10]
+    with get_conn(actor.db_path) as conn:
+        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ.")
+        t = dict(row)
+        assert_agency_and_security_access(
+            actor,
+            resource_agency_id=str(t.get("agency_id") or "UBND"),
+            security_level="thuong",
+            assigned_emails=_extract_assigned_tokens(str(t.get("assignee") or "")),
+        )
+        old_due = str(t.get("due_date") or "").strip()[:10]
+        cur = conn.execute(
+            """
+            INSERT INTO task_extension_requests(
+                task_id, requester_email, old_due_date, new_due_date, reason, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, 'cho_duyet', ?)
+            """,
+            (task_id, actor.email.lower(), old_due, new_due, req.reason.strip(), now),
+        )
+        ext_id = int(cur.lastrowid)
+        _notify_task_approvers(
+            conn,
+            task=t,
+            actor_email=actor.email,
+            title=f"Đề nghị gia hạn nhiệm vụ #{task_id} đến {new_due}",
+            body=f"{t['title']} — Lý do: {req.reason.strip()}",
+            link_href="/van-ban/cong-viec?tab=tat_ca",
+            category="gia_han",
+            now=now,
+        )
+        conn.commit()
+        ext_row = dict(
+            conn.execute("SELECT * FROM task_extension_requests WHERE id = ?", (ext_id,)).fetchone()
+        )
+        updated_task = _serialize_task_v2(
+            dict(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()),
+            _load_pending_extensions_map(conn, [task_id]).get(task_id, []),
+        )
+    log_audit(
+        actor.email,
+        actor.department_id,
+        "CONG_VIEC",
+        "REQUEST_EXTENSION",
+        f"Xin gia hạn nhiệm vụ #{task_id} từ {old_due} sang {new_due}",
+        actor.db_path,
+    )
+    return {"extension": ext_row, "task": updated_task}
+
+
+@router.patch("/cong-viec/{task_id}/extensions/{ext_id}")
+def decide_task_extension_request(
+    task_id: int,
+    ext_id: int,
+    req: TaskExtensionDecisionRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    _require_task_approver(actor, "duyệt yêu cầu gia hạn công việc")
+    now = utc_now_iso()
+    with get_conn(actor.db_path) as conn:
+        t_row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not t_row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ.")
+        t = dict(t_row)
+        assert_agency_and_security_access(
+            actor,
+            resource_agency_id=str(t.get("agency_id") or "UBND"),
+            security_level="thuong",
+            assigned_emails=_extract_assigned_tokens(str(t.get("assignee") or "")),
+        )
+        ext_row = conn.execute(
+            "SELECT * FROM task_extension_requests WHERE id = ? AND task_id = ?",
+            (ext_id, task_id),
+        ).fetchone()
+        if not ext_row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy đề nghị gia hạn.")
+        ext = dict(ext_row)
+        next_status = "da_duyet" if req.approved else "tu_choi"
+        conn.execute(
+            """
+            UPDATE task_extension_requests
+            SET status = ?, reviewer_email = ?, review_note = ?, decided_at = ?
+            WHERE id = ?
+            """,
+            (next_status, actor.email.lower(), req.review_note.strip(), now, ext_id),
+        )
+        if req.approved:
+            conn.execute(
+                "UPDATE tasks SET due_date = ?, updated_at = ? WHERE id = ?",
+                (str(ext["new_due_date"]), now, task_id),
+            )
+        task_agency = str(t.get("agency_id") or actor.agency_id or "UBND").upper()
+        conn.execute(
+            """
+            INSERT INTO notifications(recipient_email, agency_id, title, body, link_href, category, is_read, created_at)
+            VALUES (?, ?, ?, ?, '/van-ban/cong-viec?tab=can_lam', 'gia_han', 0, ?)
+            """,
+            (
+                str(ext["requester_email"]).lower(),
+                task_agency,
+                f"{'Đã duyệt' if req.approved else 'Từ chối'} gia hạn nhiệm vụ #{task_id}",
+                f"{t['title']} ({ext['new_due_date']})"
+                + (f" — {req.review_note.strip()}" if req.review_note.strip() else ""),
+                now,
+            ),
+        )
+        conn.commit()
+        updated_ext = dict(
+            conn.execute("SELECT * FROM task_extension_requests WHERE id = ?", (ext_id,)).fetchone()
+        )
+        updated_task = _serialize_task_v2(
+            dict(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()),
+            _load_pending_extensions_map(conn, [task_id]).get(task_id, []),
+        )
+    log_audit(
+        actor.email,
+        actor.department_id,
+        "CONG_VIEC",
+        "DECIDE_EXTENSION",
+        f"{'Duyệt' if req.approved else 'Từ chối'} gia hạn #{ext_id} cho nhiệm vụ #{task_id}",
+        actor.db_path,
+    )
+    return {"extension": updated_ext, "task": updated_task}
+
+
+@router.post("/cong-viec/{task_id}/return")
+def return_task_v2(
+    task_id: int,
+    req: TaskReturnRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    now = utc_now_iso()
+    with get_conn(actor.db_path) as conn:
+        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ.")
+        t = dict(row)
+        assert_agency_and_security_access(
+            actor,
+            resource_agency_id=str(t.get("agency_id") or "UBND"),
+            security_level="thuong",
+            assigned_emails=_extract_assigned_tokens(str(t.get("assignee") or "")),
+        )
+        conn.execute(
+            """
+            UPDATE tasks
+            SET workflow_stage = 'tra_lai', status = 'cho_xu_ly', return_reason = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (req.reason.strip(), now, task_id),
+        )
+        _notify_task_approvers(
+            conn,
+            task=t,
+            actor_email=actor.email,
+            title=f"Cán bộ trả lại nhiệm vụ #{task_id}",
+            body=f"{t['title']} — Lý do: {req.reason.strip()}",
+            link_href="/van-ban/cong-viec?tab=tat_ca",
+            category="cong_viec",
+            now=now,
+        )
+        conn.commit()
+        updated = _serialize_task_v2(
+            dict(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()),
+            _load_pending_extensions_map(conn, [task_id]).get(task_id, []),
+        )
+    log_audit(
+        actor.email,
+        actor.department_id,
+        "CONG_VIEC",
+        "RETURN_TASK",
+        f"Trả lại nhiệm vụ #{task_id}: {req.reason.strip()[:160]}",
+        actor.db_path,
+    )
+    return {"task": updated}
+
+
+@router.post("/cong-viec/{task_id}/redo")
+def redo_task_v2(
+    task_id: int,
+    req: TaskRedoRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    _require_task_approver(actor, "yêu cầu làm lại kết quả công việc")
+    now = utc_now_iso()
+    with get_conn(actor.db_path) as conn:
+        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ.")
+        t = dict(row)
+        assert_agency_and_security_access(
+            actor,
+            resource_agency_id=str(t.get("agency_id") or "UBND"),
+            security_level="thuong",
+            assigned_emails=_extract_assigned_tokens(str(t.get("assignee") or "")),
+        )
+        if str(t.get("workflow_stage") or "") not in {"cho_duyet", "da_xong"}:
+            raise HTTPException(
+                status_code=400,
+                detail="Chỉ có thể yêu cầu làm lại đối với nhiệm vụ đang chờ duyệt hoặc đã hoàn thành.",
+            )
+        next_reopen = int(t.get("reopen_count") or 0) + 1
+        next_prog = min(int(t.get("progress") or 50), 70)
+        conn.execute(
+            """
+            UPDATE tasks
+            SET workflow_stage = 'dang_xu_ly', status = 'dang_thuc_hien',
+                progress = ?, reopen_count = ?, redo_note = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (next_prog, next_reopen, req.points_to_fix.strip(), now, task_id),
+        )
+        task_agency = str(t.get("agency_id") or actor.agency_id or "UBND").upper()
+        assignee_em = str(t.get("assignee") or "").strip().lower()
+        if "@" in assignee_em:
+            conn.execute(
+                """
+                INSERT INTO notifications(recipient_email, agency_id, title, body, link_href, category, is_read, created_at)
+                VALUES (?, ?, ?, ?, '/van-ban/cong-viec?tab=can_lam', 'cong_viec', 0, ?)
+                """,
+                (
+                    assignee_em,
+                    task_agency,
+                    f"Yêu cầu làm lại nhiệm vụ #{task_id} (lần {next_reopen})",
+                    f"{t['title']} — Điểm cần sửa: {req.points_to_fix.strip()}",
+                    now,
+                ),
+            )
+        conn.commit()
+        updated = _serialize_task_v2(
+            dict(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()),
+            _load_pending_extensions_map(conn, [task_id]).get(task_id, []),
+        )
+    log_audit(
+        actor.email,
+        actor.department_id,
+        "CONG_VIEC",
+        "REDO_TASK",
+        f"Yêu cầu làm lại nhiệm vụ #{task_id} (lần {next_reopen}): {req.points_to_fix.strip()[:160]}",
+        actor.db_path,
+    )
     return {"task": updated}
