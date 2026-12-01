@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 import os
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import StreamingResponse
 
 from backend.auth import (
     AUTH_COOKIE_NAME,
@@ -868,3 +871,71 @@ def mark_all_notifications_read(actor: ActorContext = Depends(get_actor)) -> dic
         )
         conn.commit()
     return {"ok": True, "unread_count": 0}
+
+
+@router.get("/me/notifications/stream")
+def stream_my_notifications(
+    once: bool = Query(default=False),
+    actor: ActorContext = Depends(get_actor),
+) -> StreamingResponse:
+    email = actor.email.lower()
+    db_path = actor.db_path
+
+    def _query_snapshot() -> tuple[int, int, list[dict[str, Any]]]:
+        with get_conn(db_path) as conn:
+            unread = int(
+                conn.execute(
+                    "SELECT COUNT(*) AS c FROM notifications WHERE lower(recipient_email) = ? AND is_read = 0",
+                    (email,),
+                ).fetchone()["c"]
+            )
+            latest_rows = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT * FROM notifications
+                    WHERE lower(recipient_email) = ?
+                    ORDER BY id DESC
+                    LIMIT 5
+                    """,
+                    (email,),
+                ).fetchall()
+            ]
+        latest_id = int(latest_rows[0]["id"]) if latest_rows else 0
+        for item in latest_rows:
+            item["is_read"] = bool(item["is_read"])
+        return unread, latest_id, latest_rows
+
+    def _event_gen() -> Iterator[str]:
+        unread, last_id, latest_rows = _query_snapshot()
+        yield f"event: ready\ndata: {json.dumps({'unread_count': unread, 'latest_id': last_id}, ensure_ascii=False)}\n\n"
+        if once:
+            if latest_rows and not latest_rows[0]["is_read"]:
+                yield f"event: notification\ndata: {json.dumps({'notification': latest_rows[0], 'unread_count': unread}, ensure_ascii=False)}\n\n"
+            return
+
+        # Keep connection bounded (~24s) so browser EventSource reconnects cleanly without leaking worker threads
+        deadline = time.monotonic() + 24.0
+        while time.monotonic() < deadline:
+            time.sleep(3.0)
+            cur_unread, cur_latest_id, cur_rows = _query_snapshot()
+            if cur_latest_id > last_id:
+                new_items = [r for r in reversed(cur_rows) if int(r["id"]) > last_id]
+                for item in new_items:
+                    yield f"event: notification\ndata: {json.dumps({'notification': item, 'unread_count': cur_unread}, ensure_ascii=False)}\n\n"
+                last_id = cur_latest_id
+                unread = cur_unread
+            elif cur_unread != unread:
+                yield f"event: ready\ndata: {json.dumps({'unread_count': cur_unread, 'latest_id': last_id}, ensure_ascii=False)}\n\n"
+                unread = cur_unread
+            else:
+                yield ": keepalive\n\n"
+
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )

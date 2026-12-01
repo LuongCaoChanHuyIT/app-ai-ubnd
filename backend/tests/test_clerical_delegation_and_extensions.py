@@ -502,3 +502,110 @@ class TestOutgoingWorkflowCommentsAndHistory(unittest.TestCase):
         after_del = self.client.get(f"/api/van-ban/den/{self.inc_id}/comments", headers=spec_a_hdr).json()
         self.assertEqual(len(after_del["comments"]), 0)
 
+
+class TestNd124ComplaintTemplatesAndSseBell(unittest.TestCase):
+    def setUp(self) -> None:
+        self._prev_db = os.environ.get("UBND_DB_PATH")
+        self._prev_req_auth = os.environ.get("UBND_REQUIRE_AUTH_TOKEN")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmp.name) / "nd124_sse.db"
+        os.environ["UBND_DB_PATH"] = str(self.db_path)
+        os.environ.pop("UBND_REQUIRE_AUTH_TOKEN", None)
+        init_db(self.db_path, commune_name="Phường Chợ Quán")
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        if self._prev_db is None:
+            os.environ.pop("UBND_DB_PATH", None)
+        else:
+            os.environ["UBND_DB_PATH"] = self._prev_db
+        if self._prev_req_auth is None:
+            os.environ.pop("UBND_REQUIRE_AUTH_TOKEN", None)
+        else:
+            os.environ["UBND_REQUIRE_AUTH_TOKEN"] = self._prev_req_auth
+        self._tmp.cleanup()
+
+    def _auth_headers(self, email: str) -> dict[str, str]:
+        res = self.client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "Ubnd@2026", "tenant_slug": "default"},
+        )
+        self.assertEqual(res.status_code, 200)
+        tok = res.json()["token"]
+        return {
+            "Authorization": f"Bearer {tok}",
+            "X-Actor-Email": email,
+            "X-Tenant-Slug": "default",
+        }
+
+    def test_all_seven_nd124_complaint_templates_score_at_least_90_and_export_docx(self) -> None:
+        hdr = self._auth_headers("canbo.vp@ubnd.vn")
+        kn_slugs = [
+            "kn-tb-thu-ly",
+            "kn-tb-khong-thu-ly",
+            "kn-qd-xac-minh",
+            "kn-bb-lam-viec",
+            "kn-bc-xac-minh",
+            "kn-bb-doi-thoai",
+            "kn-qd-giai-quyet-lan-dau",
+        ]
+        cat = self.client.get("/api/soan-thao/catalog", headers=hdr).json()
+        all_slugs = {item["slug"] for item in cat.get("all_templates", [])}
+        for slug in kn_slugs:
+            self.assertIn(slug, all_slugs, f"Missing {slug} in all_templates")
+            res = self.client.post(
+                "/api/soan-thao/drafts",
+                headers=hdr,
+                json={
+                    "doc_slug": slug,
+                    "title": f"Giải quyết đơn khiếu nại của ông Nguyễn Văn Minh ({slug})",
+                    "key_points": "Khiếu nại quyết định hành chính về quản lý đất đai tại Khu phố 3.",
+                },
+            )
+            self.assertEqual(res.status_code, 201, f"{slug}: {res.text}")
+            body = res.json()
+            draft = body["draft"]
+            audit = body["audit"]
+            self.assertGreaterEqual(audit["score"], 90, f"{slug} audit failed: {audit}")
+            self.assertIn("124/2020/NĐ-CP", draft["content"])
+            if slug in {"kn-bb-lam-viec", "kn-bb-doi-thoai"}:
+                self.assertIn("NGƯỜI CHỦ TRÌ", draft["content"])
+                self.assertIn("THƯ KÝ", draft["content"])
+            if slug == "kn-qd-giai-quyet-lan-dau":
+                self.assertIn("Điều 1.", draft["content"])
+                self.assertIn("Điều 2.", draft["content"])
+                self.assertIn("Điều 3.", draft["content"])
+                self.assertIn("khiếu nại lần hai", draft["content"].lower())
+                self.assertIn("khởi kiện vụ án hành chính", draft["content"].lower())
+
+            docx_res = self.client.get(
+                f"/api/soan-thao/drafts/{draft['id']}/export-docx",
+                headers=hdr,
+            )
+            self.assertEqual(docx_res.status_code, 200)
+            self.assertEqual(docx_res.content[:2], b"PK")
+
+    def test_notifications_sse_stream_emits_ready_frame_and_requires_auth(self) -> None:
+        hdr = self._auth_headers("canbo.vp@ubnd.vn")
+        with get_conn(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO notifications(recipient_email, agency_id, title, body, link_href, category, is_read, created_at)
+                VALUES ('canbo.vp@ubnd.vn', 'UBND', 'Thông báo SSE mới', 'Kiểm tra luồng realtime', '/van-ban/cong-viec', 'cong_viec', 0, ?)
+                """,
+                (utc_now_iso(),),
+            )
+            conn.commit()
+
+        with self.client.stream("GET", "/api/me/notifications/stream?once=true", headers=hdr) as resp:
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn("text/event-stream", resp.headers.get("content-type", ""))
+            raw = "".join(resp.iter_text())
+        self.assertIn("event: ready", raw)
+        self.assertIn("unread_count", raw)
+
+        os.environ["UBND_REQUIRE_AUTH_TOKEN"] = "1"
+        unauth = TestClient(app).get("/api/me/notifications/stream?once=true")
+        self.assertEqual(unauth.status_code, 401)
+
+

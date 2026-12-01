@@ -196,3 +196,184 @@ export function parseNd30PreviewSections(rawText: string): Nd30PreviewSections {
     signerLines: extracted.signerLines,
   };
 }
+
+export interface Nd30CatalogEntry {
+  slug: string;
+  doc_type: string;
+  template_title?: string;
+  symbol_hint: string;
+  category: string;
+  description: string;
+}
+
+export const ND30_BASE_CLIENT_CATALOG: readonly Nd30CatalogEntry[] = [
+  {
+    slug: "cong-van",
+    doc_type: "Công văn",
+    symbol_hint: "Số: …/UBND-VP",
+    category: "Điều hành thường xuyên",
+    description: "Trao đổi nghiệp vụ, đôn đốc tiến độ, phúc đáp cơ quan cấp trên và công dân.",
+  },
+  {
+    slug: "quyet-dinh",
+    doc_type: "Quyết định",
+    symbol_hint: "Số: …/QĐ-UBND",
+    category: "Áp dụng pháp luật",
+    description: "Thành lập tổ công tác, phê duyệt phương án, khen thưởng, xử lý hành chính.",
+  },
+  {
+    slug: "thong-bao",
+    doc_type: "Thông báo",
+    symbol_hint: "Số: …/TB-UBND",
+    category: "Điều hành thường xuyên",
+    description: "Thông báo kết luận cuộc họp, lịch tiếp công dân, thời gian nghỉ lễ, niêm yết.",
+  },
+  {
+    slug: "to-trinh",
+    doc_type: "Tờ trình",
+    symbol_hint: "Số: …/TTr-UBND",
+    category: "Tham mưu trình duyệt",
+    description: "Kính trình HĐND hoặc cấp trên xem xét phê duyệt chủ trương, đề án, dự toán.",
+  },
+  {
+    slug: "bao-cao",
+    doc_type: "Báo cáo",
+    symbol_hint: "Số: …/BC-UBND",
+    category: "Tổng hợp định kỳ",
+    description: "Báo cáo tình hình KT-XH tháng/quý/năm, báo cáo chuyên đề và kết quả giải quyết.",
+  },
+  {
+    slug: "giay-moi",
+    doc_type: "Giấy mời",
+    symbol_hint: "Số: …/GM-UBND",
+    category: "Hội họp & Tiếp dân",
+    description: "Mời họp giao ban, hội nghị triển khai nhiệm vụ, buổi đối thoại hoặc hòa giải.",
+  },
+  {
+    slug: "ke-hoach",
+    doc_type: "Kế hoạch",
+    symbol_hint: "Số: …/KH-UBND",
+    category: "Hoạch định & Chuyên đề",
+    description: "Xác định mục tiêu, chỉ tiêu, phân công phòng ban và tiến độ tổ chức thực hiện.",
+  },
+  {
+    slug: "bien-ban",
+    doc_type: "Biên bản",
+    symbol_hint: "Số: …/BB-UBND",
+    category: "Hội họp & Kiểm tra",
+    description: "Ghi nhận nội dung cuộc họp, kiểm tra hiện trạng trật tự đô thị, hòa giải cơ sở.",
+  },
+  {
+    slug: "chuong-trinh",
+    doc_type: "Chương trình",
+    symbol_hint: "Số: …/CTr-UBND",
+    category: "Hoạch định & Chuyên đề",
+    description: "Chương trình công tác trọng tâm năm, quý của UBND và hệ thống chính trị.",
+  },
+  {
+    slug: "cong-dien",
+    doc_type: "Công điện",
+    symbol_hint: "Số: …/CĐ-UBND",
+    category: "Chỉ đạo khẩn cấp",
+    description: "Chỉ đạo hỏa tốc ứng phó mưa bão, ngập úng, dịch bệnh và tình huống khẩn cấp.",
+  },
+  {
+    slug: "huong-dan",
+    doc_type: "Hướng dẫn",
+    symbol_hint: "Số: …/HD-UBND",
+    category: "Nghiệp vụ chuyên môn",
+    description: "Hướng dẫn chi tiết quy trình thực hiện thủ tục, biểu mẫu thống kê cho khu phố.",
+  },
+  {
+    slug: "quy-che",
+    doc_type: "Quy chế",
+    symbol_hint: "Số: …/QC-UBND",
+    category: "Quản trị nội bộ",
+    description: "Quy chế làm việc của cơ quan, quy chế phối hợp liên ngành tại địa phương.",
+  },
+  {
+    slug: "quy-dinh",
+    doc_type: "Quy định",
+    symbol_hint: "Số: …/QyĐ-UBND",
+    category: "Quản trị nội bộ",
+    description: "Quy định quản lý tài sản công, văn thư lưu trữ, tiếp nhận phản ánh nội bộ.",
+  },
+  {
+    slug: "phuong-an",
+    doc_type: "Phương án",
+    symbol_hint: "Số: …/PA-UBND",
+    category: "Hoạch định & Chuyên đề",
+    description: "Phương án bảo đảm ANTT, PCCC, cưỡng chế hoặc bố trí lực lượng trực cao điểm.",
+  },
+  {
+    slug: "giay-gioi-thieu",
+    doc_type: "Giấy giới thiệu",
+    symbol_hint: "Số: …/GGT-UBND",
+    category: "Hành chính văn phòng",
+    description: "Giới thiệu cán bộ, công chức đi liên hệ công tác, xác minh hồ sơ tại đơn vị bạn.",
+  },
+];
+
+export const ND124_COMPLAINT_CATALOG: readonly Nd30CatalogEntry[] = [
+  {
+    slug: "kn-tb-thu-ly",
+    doc_type: "Thông báo",
+    template_title: "Thông báo thụ lý giải quyết khiếu nại (Mẫu 03)",
+    symbol_hint: "Số: …/TB-UBND",
+    category: "Giải quyết khiếu nại (NĐ 124/2020)",
+    description: "Thông báo thụ lý giải quyết khiếu nại lần đầu (Mẫu số 03 — NĐ 124/2020/NĐ-CP).",
+  },
+  {
+    slug: "kn-tb-khong-thu-ly",
+    doc_type: "Thông báo",
+    template_title: "Thông báo không thụ lý giải quyết khiếu nại (Mẫu 04)",
+    symbol_hint: "Số: …/TB-UBND",
+    category: "Giải quyết khiếu nại (NĐ 124/2020)",
+    description: "Thông báo không thụ lý giải quyết khiếu nại theo Điều 11 Luật Khiếu nại (Mẫu số 04).",
+  },
+  {
+    slug: "kn-qd-xac-minh",
+    doc_type: "Quyết định",
+    template_title: "Quyết định xác minh nội dung khiếu nại (Mẫu 05)",
+    symbol_hint: "Số: …/QĐ-UBND",
+    category: "Giải quyết khiếu nại (NĐ 124/2020)",
+    description: "Quyết định giao nhiệm vụ xác minh nội dung khiếu nại (Mẫu số 05 — NĐ 124/2020/NĐ-CP).",
+  },
+  {
+    slug: "kn-bb-lam-viec",
+    doc_type: "Biên bản",
+    template_title: "Biên bản làm việc xác minh khiếu nại (Mẫu 06)",
+    symbol_hint: "Số: …/BB-UBND",
+    category: "Giải quyết khiếu nại (NĐ 124/2020)",
+    description: "Biên bản làm việc với người khiếu nại / cơ quan, tổ chức liên quan (Mẫu số 06).",
+  },
+  {
+    slug: "kn-bc-xac-minh",
+    doc_type: "Báo cáo",
+    template_title: "Báo cáo kết quả xác minh nội dung khiếu nại (Mẫu 13)",
+    symbol_hint: "Số: …/BC-UBND",
+    category: "Giải quyết khiếu nại (NĐ 124/2020)",
+    description: "Báo cáo kết quả xác minh và kiến nghị hướng giải quyết khiếu nại (Mẫu số 13).",
+  },
+  {
+    slug: "kn-bb-doi-thoai",
+    doc_type: "Biên bản",
+    template_title: "Biên bản đối thoại giải quyết khiếu nại (Mẫu 14)",
+    symbol_hint: "Số: …/BB-UBND",
+    category: "Giải quyết khiếu nại (NĐ 124/2020)",
+    description: "Biên bản tổ chức đối thoại bắt buộc trước khi ban hành quyết định (Mẫu số 14).",
+  },
+  {
+    slug: "kn-qd-giai-quyet-lan-dau",
+    doc_type: "Quyết định",
+    template_title: "Quyết định giải quyết khiếu nại lần đầu (Mẫu 15)",
+    symbol_hint: "Số: …/QĐ-UBND",
+    category: "Giải quyết khiếu nại (NĐ 124/2020)",
+    description: "Quyết định giải quyết khiếu nại lần đầu của Chủ tịch UBND cấp xã (Mẫu số 15).",
+  },
+];
+
+export const ND30_CLIENT_CATALOG: readonly Nd30CatalogEntry[] = [
+  ...ND30_BASE_CLIENT_CATALOG,
+  ...ND124_COMPLAINT_CATALOG,
+];

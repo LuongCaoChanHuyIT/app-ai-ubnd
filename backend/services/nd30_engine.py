@@ -1340,7 +1340,7 @@ def audit_nd30_draft(
     }
 
 
-ND30_DOC_TYPE_CATALOG: list[dict[str, str]] = [
+ND30_BASE_DOC_TYPE_CATALOG: list[dict[str, str]] = [
     {
         "slug": "cong-van",
         "doc_type": "Công văn",
@@ -1448,9 +1448,264 @@ ND30_DOC_TYPE_CATALOG: list[dict[str, str]] = [
     },
 ]
 
+ND124_COMPLAINT_CATALOG: list[dict[str, str]] = [
+    {
+        "slug": "kn-tb-thu-ly",
+        "doc_type": "Thông báo",
+        "template_title": "Thông báo thụ lý giải quyết khiếu nại (Mẫu 03)",
+        "symbol_hint": ".../TB-UBND",
+        "category": "Giải quyết khiếu nại (NĐ 124/2020)",
+        "description": "Thông báo thụ lý giải quyết khiếu nại lần đầu (Mẫu số 03 ban hành kèm NĐ 124/2020/NĐ-CP).",
+    },
+    {
+        "slug": "kn-tb-khong-thu-ly",
+        "doc_type": "Thông báo",
+        "template_title": "Thông báo không thụ lý giải quyết khiếu nại (Mẫu 04)",
+        "symbol_hint": ".../TB-UBND",
+        "category": "Giải quyết khiếu nại (NĐ 124/2020)",
+        "description": "Thông báo không thụ lý giải quyết khiếu nại theo Điều 11 Luật Khiếu nại (Mẫu số 04 — NĐ 124/2020/NĐ-CP).",
+    },
+    {
+        "slug": "kn-qd-xac-minh",
+        "doc_type": "Quyết định",
+        "template_title": "Quyết định xác minh nội dung khiếu nại (Mẫu 05)",
+        "symbol_hint": ".../QĐ-UBND",
+        "category": "Giải quyết khiếu nại (NĐ 124/2020)",
+        "description": "Quyết định giao nhiệm vụ xác minh nội dung khiếu nại (Mẫu số 05 — NĐ 124/2020/NĐ-CP).",
+    },
+    {
+        "slug": "kn-bb-lam-viec",
+        "doc_type": "Biên bản",
+        "template_title": "Biên bản làm việc xác minh khiếu nại (Mẫu 06)",
+        "symbol_hint": ".../BB-UBND",
+        "category": "Giải quyết khiếu nại (NĐ 124/2020)",
+        "description": "Biên bản làm việc với người khiếu nại / cơ quan, tổ chức liên quan (Mẫu số 06 — NĐ 124/2020/NĐ-CP).",
+    },
+    {
+        "slug": "kn-bc-xac-minh",
+        "doc_type": "Báo cáo",
+        "template_title": "Báo cáo kết quả xác minh nội dung khiếu nại (Mẫu 13)",
+        "symbol_hint": ".../BC-UBND",
+        "category": "Giải quyết khiếu nại (NĐ 124/2020)",
+        "description": "Báo cáo kết quả xác minh và kiến nghị hướng giải quyết khiếu nại (Mẫu số 13 — NĐ 124/2020/NĐ-CP).",
+    },
+    {
+        "slug": "kn-bb-doi-thoai",
+        "doc_type": "Biên bản",
+        "template_title": "Biên bản đối thoại giải quyết khiếu nại (Mẫu 14)",
+        "symbol_hint": ".../BB-UBND",
+        "category": "Giải quyết khiếu nại (NĐ 124/2020)",
+        "description": "Biên bản tổ chức đối thoại bắt buộc trước khi ban hành quyết định (Mẫu số 14 — NĐ 124/2020/NĐ-CP).",
+    },
+    {
+        "slug": "kn-qd-giai-quyet-lan-dau",
+        "doc_type": "Quyết định",
+        "template_title": "Quyết định giải quyết khiếu nại lần đầu (Mẫu 15)",
+        "symbol_hint": ".../QĐ-UBND",
+        "category": "Giải quyết khiếu nại (NĐ 124/2020)",
+        "description": "Quyết định giải quyết khiếu nại lần đầu của Chủ tịch UBND cấp xã (Mẫu số 15 — NĐ 124/2020/NĐ-CP).",
+    },
+]
+
+ND30_DOC_TYPE_CATALOG: list[dict[str, str]] = [
+    *ND30_BASE_DOC_TYPE_CATALOG,
+    *ND124_COMPLAINT_CATALOG,
+]
+
 ND30_SLUG_MAP: dict[str, dict[str, str]] = {
     item["slug"]: item for item in ND30_DOC_TYPE_CATALOG
 }
+
+
+def build_nd124_complaint_draft(
+    *,
+    slug: str,
+    department: dict[str, Any],
+    title: str,
+    key_points: str = "",
+    recipient: str = "Ông/Bà người khiếu nại và các cơ quan, đơn vị liên quan",
+    db_path: Path | str | None = None,
+    agency_id: str = "UBND",
+) -> dict[str, Any]:
+    """Generate a statutory complaint-resolution document compliant with NĐ 30/2020 & NĐ 124/2020/NĐ-CP."""
+    spec = ND30_SLUG_MAP[slug]
+    dept_code = str(department.get("code") or "VP").upper()
+    ag_upper = (agency_id or "UBND").strip().upper()
+    commune_raw = get_commune_name(db_path)
+    unit_upper, unit_display, place_name = parse_commune_identity(commune_raw)
+    canonical_type, symbol_code = resolve_doc_symbol_and_kind(spec["doc_type"], dept_code, ag_upper)
+
+    def _two_col(left_col: str, right_col: str, min_width: int = 32) -> str:
+        pad = max(4, min_width - len(left_col))
+        return f"{left_col}{' ' * pad}{right_col}"
+
+    dateline = f"{place_name}, {format_nd30_dateline()}"
+    symbol_dateline_row = _two_col(f"Số: .../{symbol_code}", dateline)
+    header_block = (
+        _two_col("ỦY BAN NHÂN DÂN", "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM")
+        + "\n"
+        + _two_col(unit_upper, "Độc lập - Tự do - Hạnh phúc")
+        + "\n"
+    )
+    summary_text = (key_points or "").strip() or (
+        "Nội dung đơn khiếu nại đối với quyết định hành chính, hành vi hành chính thuộc thẩm quyền giải quyết của Chủ tịch UBND cấp xã."
+    )
+    clean_title = (title or spec.get("template_title") or "Giải quyết khiếu nại").strip()
+    luu_line = f"- Lưu: VT, Hồ sơ KN ({dept_code})."
+
+    if slug == "kn-tb-thu-ly":
+        draft_text = (
+            f"{header_block}"
+            f"{symbol_dateline_row}\n\n"
+            f"THÔNG BÁO\n"
+            f"Về việc thụ lý giải quyết khiếu nại lần đầu (Mẫu số 03)\n\n"
+            f"Kính gửi: {recipient}.\n\n"
+            f"Căn cứ Luật Tổ chức chính quyền địa phương số 65/2025/QH15;\n"
+            f"Căn cứ Luật Khiếu nại số 02/2011/QH13;\n"
+            f"Căn cứ Nghị định số 124/2020/NĐ-CP ngày 19/10/2020 của Chính phủ quy định chi tiết một số điều và biện pháp thi hành Luật Khiếu nại;\n\n"
+            f"1. Chủ tịch Ủy ban nhân dân {unit_display} đã tiếp nhận đơn khiếu nại đề ngày .../.../2026 của công dân liên quan đến nội dung: {clean_title}.\n"
+            f"2. Tóm tắt nội dung khiếu nại được thụ lý: {summary_text}\n"
+            f"3. Sau khi xem xét điều kiện thụ lý theo quy định của Luật Khiếu nại số 02/2011/QH13 và Nghị định số 124/2020/NĐ-CP, đơn khiếu nại đủ điều kiện thụ lý giải quyết lần đầu kể từ ngày ký Thông báo này.\n"
+            f"4. Thời hạn giải quyết không quá 30 ngày kể từ ngày thụ lý (đối với vụ việc phức tạp không quá 45 ngày). Đề nghị người khiếu nại phối hợp cung cấp hồ sơ, tài liệu chứng minh khi Tổ xác minh yêu cầu.\n\n"
+            f"Nơi nhận:                        CHỦ TỊCH\n"
+            f"- Như trên;\n"
+            f"- Thanh tra, Văn phòng HĐND và UBND {unit_display};\n"
+            f"{luu_line}\n"
+            f"                                 (Chữ ký số, đóng dấu)"
+        )
+    elif slug == "kn-tb-khong-thu-ly":
+        draft_text = (
+            f"{header_block}"
+            f"{symbol_dateline_row}\n\n"
+            f"THÔNG BÁO\n"
+            f"Về việc không thụ lý giải quyết khiếu nại (Mẫu số 04)\n\n"
+            f"Kính gửi: {recipient}.\n\n"
+            f"Căn cứ Luật Tổ chức chính quyền địa phương số 65/2025/QH15;\n"
+            f"Căn cứ Điều 11 Luật Khiếu nại số 02/2011/QH13;\n"
+            f"Căn cứ Nghị định số 124/2020/NĐ-CP ngày 19/10/2020 của Chính phủ quy định chi tiết một số điều và biện pháp thi hành Luật Khiếu nại;\n\n"
+            f"1. Chủ tịch Ủy ban nhân dân {unit_display} đã nhận được đơn khiếu nại liên quan đến nội dung: {clean_title}.\n"
+            f"2. Qua kiểm tra, rà soát hồ sơ và đối chiếu Điều 11 Luật Khiếu nại số 02/2011/QH13: {summary_text}\n"
+            f"3. Do đơn khiếu nại thuộc trường hợp không được thụ lý giải quyết theo quy định pháp luật, Chủ tịch Ủy ban nhân dân {unit_display} thông báo không thụ lý giải quyết đơn nêu trên và hướng dẫn công dân thực hiện quyền, nghĩa vụ đúng trình tự pháp luật.\n\n"
+            f"Nơi nhận:                        CHỦ TỊCH\n"
+            f"- Như trên;\n"
+            f"- Văn phòng HĐND và UBND {unit_display};\n"
+            f"{luu_line}\n"
+            f"                                 (Chữ ký số, đóng dấu)"
+        )
+    elif slug == "kn-qd-xac-minh":
+        draft_text = (
+            f"{header_block}"
+            f"{symbol_dateline_row}\n\n"
+            f"QUYẾT ĐỊNH\n"
+            f"Về việc xác minh nội dung khiếu nại (Mẫu số 05)\n\n"
+            f"CHỦ TỊCH ỦY BAN NHÂN DÂN {unit_upper}\n\n"
+            f"Căn cứ Luật Tổ chức chính quyền địa phương số 65/2025/QH15;\n"
+            f"Căn cứ Luật Khiếu nại số 02/2011/QH13;\n"
+            f"Căn cứ Nghị định số 124/2020/NĐ-CP ngày 19/10/2020 của Chính phủ quy định chi tiết một số điều và biện pháp thi hành Luật Khiếu nại;\n"
+            f"Xét đề nghị của bộ phận {department['name']};\n\n"
+            f"QUYẾT ĐỊNH:\n\n"
+            f"Điều 1. Tiến hành xác minh nội dung khiếu nại đối với hồ sơ: {clean_title}. Phạm vi xác minh cụ thể: {summary_text}\n"
+            f"Điều 2. Thành lập Tổ xác minh gồm đại diện Văn phòng HĐND và UBND, công chức chuyên môn phụ trách lĩnh vực thuộc {department['name']} để kiểm tra hồ sơ, làm việc với các bên liên quan và báo cáo kết quả xác minh trong thời hạn 15 ngày làm việc.\n"
+            f"Điều 3. Chánh Văn phòng HĐND và UBND, Tổ trưởng Tổ xác minh và các cá nhân, tổ chức có liên quan chịu trách nhiệm thi hành Quyết định này.\n\n"
+            f"Nơi nhận:                        CHỦ TỊCH\n"
+            f"- Như Điều 3;\n"
+            f"- Người khiếu nại (để biết);\n"
+            f"{luu_line}\n"
+            f"                                 (Chữ ký số, đóng dấu)"
+        )
+    elif slug == "kn-bb-lam-viec":
+        draft_text = (
+            f"{header_block}"
+            f"{symbol_dateline_row}\n\n"
+            f"BIÊN BẢN LÀM VIỆC\n"
+            f"Về việc xác minh nội dung khiếu nại (Mẫu số 06 — Nghị định 124/2020/NĐ-CP)\n\n"
+            f"Hôm nay, vào hồi 08 giờ 30 phút, {dateline}, tại trụ sở Ủy ban nhân dân {unit_display}.\n"
+            f"Căn cứ Luật Khiếu nại số 02/2011/QH13 và Nghị định số 124/2020/NĐ-CP ngày 19/10/2020 của Chính phủ.\n\n"
+            f"I. THÀNH PHẦN LÀM VIỆC\n"
+            f"1. Đại diện Tổ xác minh ({department['name']} — UBND {unit_display}): Tổ trưởng và các thành viên Tổ xác minh.\n"
+            f"2. Người khiếu nại / Đại diện cơ quan, tổ chức liên quan: {recipient}.\n\n"
+            f"II. NỘI DUNG LÀM VIỆC\n"
+            f"1. Chủ đề làm việc: {clean_title}.\n"
+            f"2. Trình bày của người khiếu nại và đối chiếu hồ sơ, chứng cứ: {summary_text}\n"
+            f"3. Danh mục tài liệu, chứng cứ đã tiếp nhận và yêu cầu bổ sung trong thời hạn 05 ngày làm việc.\n\n"
+            f"Biên bản kết thúc vào hồi 10 giờ 30 phút cùng ngày, đã được đọc lại cho những người tham gia cùng nghe, nhất trí ký tên xác nhận.\n\n"
+            f"THƯ KÝ                           NGƯỜI CHỦ TRÌ\n"
+            f"(Ký, ghi rõ họ tên)              (Ký, ghi rõ họ tên)"
+        )
+    elif slug == "kn-bc-xac-minh":
+        draft_text = (
+            f"{header_block}"
+            f"{symbol_dateline_row}\n\n"
+            f"BÁO CÁO\n"
+            f"Kết quả xác minh nội dung khiếu nại (Mẫu số 13 — Nghị định 124/2020/NĐ-CP)\n\n"
+            f"Kính gửi: Chủ tịch Ủy ban nhân dân {unit_display}.\n\n"
+            f"Căn cứ Luật Khiếu nại số 02/2011/QH13 và Nghị định số 124/2020/NĐ-CP ngày 19/10/2020 của Chính phủ;\n"
+            f"Thực hiện Quyết định xác minh nội dung khiếu nại của Chủ tịch Ủy ban nhân dân {unit_display}, Tổ xác minh ({department['name']}) báo cáo kết quả như sau:\n\n"
+            f"I. KHÁI QUÁT NỘI DUNG KHIẾU NẠI\n"
+            f"1. Vụ việc xác minh: {clean_title}.\n"
+            f"2. Nội dung yêu cầu của người khiếu nại: {summary_text}\n\n"
+            f"II. KẾT QUẢ KIỂM TRA, XÁC MINH THỰC TẾ\n"
+            f"1. Kết quả rà soát hồ sơ quản lý nhà nước, biên bản làm việc và chứng cứ do các bên cung cấp.\n"
+            f"2. Đối chiếu căn cứ pháp luật hiện hành để nhận định tính đúng, sai của từng nội dung khiếu nại.\n\n"
+            f"III. KẾT LUẬN VÀ KIẾN NGHỊ GIẢI QUYẾT\n"
+            f"1. Đề xuất tổ chức đối thoại bắt buộc theo Điều 30 Luật Khiếu nại trước khi ban hành Quyết định giải quyết lần đầu.\n"
+            f"2. Kiến nghị giữ nguyên, sửa đổi hoặc hủy bỏ một phần quyết định hành chính bị khiếu nại bảo đảm đúng thẩm quyền và quyền lợi hợp pháp của công dân.\n\n"
+            f"Nơi nhận:                        TM. ỦY BAN NHÂN DÂN\n"
+            f"- Như trên;                      CHỦ TỊCH\n"
+            f"- Thường trực Đảng ủy, HĐND {unit_display} (để b/c);\n"
+            f"- Các Phó Chủ tịch UBND {unit_display};\n"
+            f"{luu_line}\n"
+            f"                                 (Chữ ký số, đóng dấu)"
+        )
+    elif slug == "kn-bb-doi-thoai":
+        draft_text = (
+            f"{header_block}"
+            f"{symbol_dateline_row}\n\n"
+            f"BIÊN BẢN ĐỐI THOẠI\n"
+            f"Giải quyết khiếu nại lần đầu (Mẫu số 14 — Nghị định 124/2020/NĐ-CP)\n\n"
+            f"Hôm nay, vào hồi 09 giờ 00 phút, {dateline}, tại Hội trường Ủy ban nhân dân {unit_display}.\n"
+            f"Căn cứ Điều 30 Luật Khiếu nại số 02/2011/QH13 và Nghị định số 124/2020/NĐ-CP ngày 19/10/2020 của Chính phủ.\n\n"
+            f"I. THÀNH PHẦN THAM GIA ĐỐI THOẠI\n"
+            f"1. Người chủ trì đối thoại: Chủ tịch Ủy ban nhân dân {unit_display}.\n"
+            f"2. Tổ xác minh ({department['name']}) và đại diện Ủy ban MTTQ Việt Nam {unit_display}.\n"
+            f"3. Người khiếu nại / Người đại diện hợp pháp: {recipient}.\n\n"
+            f"II. DIỄN BIẾN VÀ KẾT QUẢ ĐỐI THOẠI\n"
+            f"1. Tổ xác minh công bố tóm tắt Báo cáo kết quả xác minh đối với vụ việc: {clean_title}.\n"
+            f"2. Ý kiến phát biểu, tranh luận và tài liệu bổ sung tại buổi đối thoại: {summary_text}\n"
+            f"3. Kết luận của Người chủ trì đối thoại về những nội dung đã thống nhất và những nội dung còn ý kiến khác nhau làm căn cứ ban hành Quyết định giải quyết khiếu nại lần đầu.\n\n"
+            f"Biên bản kết thúc vào hồi 11 giờ 00 phút cùng ngày, đã thông qua trước toàn thể thành phần dự họp và cùng ký tên xác nhận.\n\n"
+            f"THƯ KÝ                           NGƯỜI CHỦ TRÌ\n"
+            f"(Ký, ghi rõ họ tên)              (Ký, ghi rõ họ tên)"
+        )
+    else:  # kn-qd-giai-quyet-lan-dau
+        draft_text = (
+            f"{header_block}"
+            f"{symbol_dateline_row}\n\n"
+            f"QUYẾT ĐỊNH\n"
+            f"Về việc giải quyết khiếu nại lần đầu (Mẫu số 15)\n\n"
+            f"CHỦ TỊCH ỦY BAN NHÂN DÂN {unit_upper}\n\n"
+            f"Căn cứ Luật Tổ chức chính quyền địa phương số 65/2025/QH15;\n"
+            f"Căn cứ Luật Khiếu nại số 02/2011/QH13;\n"
+            f"Căn cứ Nghị định số 124/2020/NĐ-CP ngày 19/10/2020 của Chính phủ quy định chi tiết một số điều và biện pháp thi hành Luật Khiếu nại;\n"
+            f"Xét Báo cáo kết quả xác minh và Biên bản đối thoại của Tổ xác minh ({department['name']});\n\n"
+            f"QUYẾT ĐỊNH:\n\n"
+            f"Điều 1. Kết luận nội dung khiếu nại đối với hồ sơ: {clean_title}. Căn cứ kết quả xác minh và đối thoại: {summary_text}\n"
+            f"Điều 2. Trong thời hạn 30 ngày kể từ ngày nhận được Quyết định này, nếu không đồng ý với Quyết định giải quyết khiếu nại lần đầu, người khiếu nại có quyền khiếu nại lần hai đến người có thẩm quyền giải quyết khiếu nại cấp trên hoặc khởi kiện vụ án hành chính tại Tòa án nhân dân theo quy định của Luật Tố tụng hành chính.\n"
+            f"Điều 3. Chánh Văn phòng HĐND và UBND, công chức chuyên môn {department['name']}, các cơ quan, đơn vị liên quan và {recipient} chịu trách nhiệm thi hành Quyết định này.\n\n"
+            f"Nơi nhận:                        CHỦ TỊCH\n"
+            f"- Như Điều 3;\n"
+            f"- Thanh tra và UBND cấp trên (để b/c);\n"
+            f"{luu_line}\n"
+            f"                                 (Chữ ký số, đóng dấu)"
+        )
+
+    return {
+        "draft_text": draft_text,
+        "canonical_type": canonical_type,
+        "symbol_code": symbol_code,
+        "authority_mode": "chu_tich",
+        "template_slug": slug,
+    }
 
 
 def export_nd30_docx_bytes(draft_text: str, title: str = "Du thao van ban") -> bytes:

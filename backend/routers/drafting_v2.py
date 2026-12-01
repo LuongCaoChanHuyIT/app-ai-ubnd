@@ -21,9 +21,12 @@ from backend.services.doc_parser import (
 )
 from backend.services.llm_gateway import generate_llm_text
 from backend.services.nd30_engine import (
+    ND124_COMPLAINT_CATALOG,
+    ND30_BASE_DOC_TYPE_CATALOG,
     ND30_DOC_TYPE_CATALOG,
     ND30_SLUG_MAP,
     audit_nd30_draft,
+    build_nd124_complaint_draft,
     build_nd30_draft,
     export_nd30_docx_bytes,
     sanitize_llm_nd30_body,
@@ -81,7 +84,9 @@ def get_soan_thao_catalog(actor: ActorContext = Depends(get_actor)) -> dict[str,
                 (actor.agency_id.upper(), actor.email.lower()),
             ).fetchall()
     return {
-        "doc_types": ND30_DOC_TYPE_CATALOG,
+        "doc_types": ND30_BASE_DOC_TYPE_CATALOG,
+        "complaint_templates": ND124_COMPLAINT_CATALOG,
+        "all_templates": ND30_DOC_TYPE_CATALOG,
         "drafts": [dict(r) for r in rows],
     }
 
@@ -132,18 +137,30 @@ def create_nd30_draft(
             "DU": "Các chi bộ, ban xây dựng Đảng trực thuộc Đảng ủy",
             "UBMTTQ": "Ban Công tác Mặt trận các khu phố và các đoàn thể",
         }
-        built = build_nd30_draft(
-            department=dept,
-            doc_type=spec["doc_type"],
-            title=use_title,
-            key_points=req.key_points.strip() or inc_context,
-            recipient=req.recipient.strip()
-            or default_rcpt_map.get(actor.agency_id.upper(), "Các bộ phận chuyên môn trực thuộc UBND"),
-            actor_email=actor.email,
-            authority_mode="auto",
-            db_path=actor.db_path,
-            agency_id=actor.agency_id.upper(),
-        )
+        if slug.startswith("kn-"):
+            built = build_nd124_complaint_draft(
+                slug=slug,
+                department=dept,
+                title=use_title,
+                key_points=req.key_points.strip() or inc_context,
+                recipient=req.recipient.strip()
+                or "Ông/Bà người khiếu nại và các cơ quan, đơn vị liên quan",
+                db_path=actor.db_path,
+                agency_id=actor.agency_id.upper(),
+            )
+        else:
+            built = build_nd30_draft(
+                department=dept,
+                doc_type=spec["doc_type"],
+                title=use_title,
+                key_points=req.key_points.strip() or inc_context,
+                recipient=req.recipient.strip()
+                or default_rcpt_map.get(actor.agency_id.upper(), "Các bộ phận chuyên môn trực thuộc UBND"),
+                actor_email=actor.email,
+                authority_mode="auto",
+                db_path=actor.db_path,
+                agency_id=actor.agency_id.upper(),
+            )
         content = built["draft_text"]
         audit = audit_nd30_draft(
             department_id=dept["code"],
