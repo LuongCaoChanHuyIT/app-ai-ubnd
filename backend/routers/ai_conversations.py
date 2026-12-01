@@ -14,7 +14,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import StreamingResponse
 
-from backend.auth import ActorContext, get_actor
+from backend.auth import ActorContext, assert_agency_and_security_access, get_actor
 from backend.db import get_conn, log_audit, utc_now_iso
 from backend.schemas import (
     ChatArtifactPatchRequest,
@@ -25,6 +25,7 @@ from backend.schemas import (
     MessageFeedbackRequest,
 )
 from backend.services.ai_engine import (
+    LEGAL_RESPONSIBILITY_NOTE,
     _infer_draft_type_and_subject,
     get_department_info,
     synthesize_hybrid_conversation_turn,
@@ -411,9 +412,258 @@ def _serialize_conv_msg(row: dict[str, Any], include_feedback: list[dict[str, An
         "citations": _parse_list(row.get("citations"), row.get("citations_json")),
         "tool_steps": _parse_list(row.get("tool_steps"), row.get("tool_steps_json")),
         "artifacts": _parse_list(row.get("artifacts"), row.get("artifacts_json")),
+        "work_refs": _parse_list(row.get("work_refs"), row.get("work_refs_json")),
         "attachment_ids": _parse_list(row.get("attachment_ids"), row.get("attachment_ids_json")),
         "feedback": include_feedback or [],
         "created_at": row.get("created_at", ""),
+    }
+
+
+_WORK_QUERY_RE = re.compile(
+    r"\b(?:việc|nhiệm\s+vụ|công\s+việc|chưa\s+bắt\s+đầu|đang\s+xử\s+lý|quá\s+hạn|sắp\s+đến\s+hạn|"
+    r"chờ\s+duyệt|gia\s+hạn|văn\s+bản\s+đến|chờ\s+trình|chờ\s+giao|giao\s+tiếp|tình\s+hình\s+công\s+việc)\b",
+    flags=re.IGNORECASE,
+)
+
+_TASK_STAGE_LABELS = {
+    "moi_giao": "Chưa bắt đầu",
+    "dang_xu_ly": "Đang xử lý",
+    "cho_duyet": "Chờ duyệt",
+    "da_xong": "Đã xong",
+}
+
+_INCOMING_STATUS_LABELS = {
+    "moi_den": "Mới đến / Chờ trình",
+    "cho_duyet": "Chờ lãnh đạo giao",
+    "dang_xu_ly": "Đang xử lý",
+    "da_xu_ly": "Đã xử lý",
+}
+
+
+def _task_row_to_work_ref(row: dict[str, Any]) -> dict[str, Any]:
+    tid = int(row["id"])
+    stage = str(row.get("workflow_stage") or "dang_xu_ly")
+    code = str(row.get("ref_doc_number") or "").strip() or f"CV#{tid}"
+    return {
+        "incoming_doc_id": int(row["incoming_doc_id"]) if row.get("incoming_doc_id") is not None else None,
+        "task_id": tid,
+        "code": code,
+        "title": str(row.get("title") or f"Công việc #{tid}"),
+        "due_date": str(row.get("due_date") or ""),
+        "status_label": _TASK_STAGE_LABELS.get(stage, stage),
+    }
+
+
+def _incoming_row_to_work_ref(row: dict[str, Any]) -> dict[str, Any]:
+    did = int(row["id"])
+    st = str(row.get("status") or "tiep_nhan")
+    code = str(row.get("doc_number") or "").strip() or f"VBĐ#{did}"
+    return {
+        "incoming_doc_id": did,
+        "task_id": None,
+        "code": code,
+        "title": str(row.get("title") or row.get("summary") or row.get("doc_number") or f"Văn bản đến #{did}"),
+        "due_date": str(row.get("due_date") or ""),
+        "status_label": _INCOMING_STATUS_LABELS.get(st, st),
+    }
+
+
+def _resolve_work_refs_and_grounding(
+    *,
+    actor: ActorContext,
+    prompt_text: str,
+    work_context: dict[str, Any] | None,
+) -> tuple[list[dict[str, Any]], str]:
+    refs: list[dict[str, Any]] = []
+    seen_keys: set[tuple[int | None, int | None]] = set()
+    context_lines: list[str] = []
+
+    def _add_ref(item: dict[str, Any]) -> None:
+        k = (item.get("task_id"), item.get("incoming_doc_id"))
+        if k not in seen_keys:
+            seen_keys.add(k)
+            refs.append(item)
+
+    with get_conn(actor.db_path) as conn:
+        if isinstance(work_context, dict):
+            raw_tid = work_context.get("task_id")
+            raw_did = work_context.get("incoming_doc_id")
+            if raw_tid is not None:
+                try:
+                    t_row = conn.execute("SELECT * FROM tasks WHERE id = ?", (int(raw_tid),)).fetchone()
+                except Exception:
+                    t_row = None
+                if t_row:
+                    td = dict(t_row)
+                    if str(td.get("agency_id") or "UBND").upper() == actor.agency_id.upper() or actor.role == "owner":
+                        ref_item = _task_row_to_work_ref(td)
+                        _add_ref(ref_item)
+                        context_lines.append(
+                            f"### Công việc đang trao đổi: `{ref_item['code']}` — {ref_item['title']}\n"
+                            f"- **Trạng thái:** {ref_item['status_label']} (tiến độ {int(td.get('progress') or 0)}%)\n"
+                            f"- **Người chủ trì:** {td.get('assignee') or 'Chưa phân công'}\n"
+                            f"- **Hạn xử lý:** {td.get('due_date') or 'Chưa đặt hạn'}\n"
+                            f"- **Nội dung / Yêu cầu chỉ đạo:** {td.get('description') or '(Chưa có mô tả chi tiết)'}"
+                        )
+                        if td.get("incoming_doc_id") is not None and raw_did is None:
+                            raw_did = td["incoming_doc_id"]
+
+            if raw_did is not None:
+                try:
+                    d_row = conn.execute("SELECT * FROM incoming_documents WHERE id = ?", (int(raw_did),)).fetchone()
+                except Exception:
+                    d_row = None
+                if d_row:
+                    dd = dict(d_row)
+                    if str(dd.get("agency_id") or "UBND").upper() == actor.agency_id.upper() or actor.role == "owner":
+                        doc_ref = _incoming_row_to_work_ref(dd)
+                        if not refs:
+                            _add_ref(doc_ref)
+                        context_lines.append(
+                            f"### Văn bản đến liên quan: `{doc_ref['code']}` — {doc_ref['title']}\n"
+                            f"- **Cơ quan ban hành:** {dd.get('issuer') or 'Chưa rõ'} | **Ngày ban hành:** {dd.get('issued_date') or ''}\n"
+                            f"- **Hạn xử lý:** {dd.get('due_date') or 'Chưa đặt hạn'} | **Trạng thái:** {doc_ref['status_label']}\n"
+                            f"- **Trích yếu / Nội dung:** {str(dd.get('extracted_text') or dd.get('summary') or '')[:900]}"
+                        )
+
+        norm_prompt = unicodedata.normalize("NFC", prompt_text or "")
+        if _WORK_QUERY_RE.search(norm_prompt):
+            buckets = compute_actor_work_card_buckets(conn, actor)
+            lower_p = norm_prompt.lower()
+            ordered_bucket_keys: list[str] = []
+            if "chưa bắt đầu" in lower_p or "mới được giao" in lower_p or "mới giao" in lower_p:
+                ordered_bucket_keys.append("moi_giao")
+            if "đang xử lý" in lower_p:
+                ordered_bucket_keys.append("dang_xu_ly")
+            if "quá hạn" in lower_p or "sắp đến hạn" in lower_p:
+                ordered_bucket_keys.append("qua_han_sap_han")
+            if "chờ duyệt" in lower_p or "đã nộp" in lower_p or "duyệt kết quả" in lower_p:
+                ordered_bucket_keys.extend(["cho_duyet", "duyet_ket_qua"])
+            if "chờ trình" in lower_p:
+                ordered_bucket_keys.append("cho_trinh")
+            if "chờ giao" in lower_p:
+                ordered_bucket_keys.extend(["cho_giao", "cho_giao_tiep"])
+            if "văn bản đến" in lower_p:
+                ordered_bucket_keys.append("vb_den_gan_day")
+            if not ordered_bucket_keys:
+                ordered_bucket_keys = [
+                    "moi_giao",
+                    "dang_xu_ly",
+                    "qua_han_sap_han",
+                    "cho_duyet",
+                    "cho_trinh",
+                    "cho_giao",
+                    "vb_den_gan_day",
+                ]
+
+            for bk in ordered_bucket_keys:
+                b_items = buckets.get(bk, {}).get("items") or []
+                for raw_item in b_items:
+                    if len(refs) >= 8:
+                        break
+                    if "workflow_stage" in raw_item or "assignee" in raw_item:
+                        _add_ref(_task_row_to_work_ref(raw_item))
+                    else:
+                        _add_ref(_incoming_row_to_work_ref(raw_item))
+                if len(refs) >= 8:
+                    break
+
+            if refs and not context_lines:
+                table_rows = [
+                    "| Mã | Công việc / Văn bản | Hạn xử lý | Trạng thái |",
+                    "| --- | --- | --- | --- |",
+                ]
+                for rf in refs:
+                    safe_t = str(rf["title"]).replace("|", "/")
+                    table_rows.append(
+                        f"| `{rf['code']}` | {safe_t} | {rf['due_date'] or '—'} | {rf['status_label']} |"
+                    )
+                context_lines.append(
+                    f"## Tổng hợp {len(refs)} đầu việc / văn bản liên quan trong hồ sơ công việc\n\n"
+                    + "\n".join(table_rows)
+                    + "\n\n*Bấm vào chip công việc bên dưới để mở **Bảng việc** và thao tác trực tiếp.*"
+                )
+
+    return refs[:8], "\n\n".join(context_lines)
+
+
+@router.get("/work-context")
+def get_ai_work_context(
+    task_id: int | None = Query(default=None),
+    incoming_doc_id: int | None = Query(default=None),
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    task_out: dict[str, Any] | None = None
+    incoming_out: dict[str, Any] | None = None
+    sibling_tasks: list[dict[str, Any]] = []
+    reply_dispatches: list[dict[str, Any]] = []
+
+    with get_conn(actor.db_path) as conn:
+        resolved_doc_id = incoming_doc_id
+        if task_id is not None:
+            t_row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            if not t_row:
+                raise HTTPException(status_code=404, detail="Không tìm thấy công việc.")
+            td = dict(t_row)
+            assert_agency_and_security_access(
+                actor,
+                resource_agency_id=str(td.get("agency_id") or "UBND"),
+                security_level="thuong",
+                assigned_emails=[str(td.get("assignee") or "").lower()],
+            )
+            task_out = td
+            if resolved_doc_id is None and td.get("incoming_doc_id") is not None:
+                resolved_doc_id = int(td["incoming_doc_id"])
+
+        if resolved_doc_id is not None:
+            d_row = conn.execute(
+                "SELECT * FROM incoming_documents WHERE id = ?", (resolved_doc_id,)
+            ).fetchone()
+            if d_row:
+                dd = dict(d_row)
+                assert_agency_and_security_access(
+                    actor,
+                    resource_agency_id=str(dd.get("agency_id") or "UBND"),
+                    security_level=str(dd.get("security_level") or "thuong"),
+                    assigned_emails=[str(dd.get("assigned_to") or "").lower()],
+                    assigned_department_id=str(dd.get("department_id") or "ALL"),
+                )
+                incoming_out = dd
+                sibling_tasks = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM tasks WHERE incoming_doc_id = ? ORDER BY id DESC",
+                        (resolved_doc_id,),
+                    ).fetchall()
+                ]
+                reply_dispatches = [
+                    dict(r)
+                    for r in conn.execute(
+                        """
+                        SELECT id, issue_number AS doc_number, doc_type, title AS summary, status, created_at AS issued_date
+                        FROM outgoing_documents WHERE incoming_doc_id = ? ORDER BY id DESC
+                        """,
+                        (resolved_doc_id,),
+                    ).fetchall()
+                ]
+        elif task_out is not None:
+            reply_dispatches = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT id, issue_number AS doc_number, doc_type, title AS summary, status, created_at AS issued_date
+                    FROM outgoing_documents WHERE task_id = ? ORDER BY id DESC
+                    """,
+                    (task_out["id"],),
+                ).fetchall()
+            ]
+            sibling_tasks = [task_out]
+
+    return {
+        "task": task_out,
+        "incoming_doc": incoming_out,
+        "reply_dispatches": reply_dispatches,
+        "sibling_tasks": sibling_tasks,
     }
 
 
@@ -887,6 +1137,11 @@ def send_conversation_message(
             use_mode = req.mode or conv["mode"]
 
         ready_files_ephem = [f for f in files_full if f.get("hold_status", "ready") != "held"]
+        ephem_work_refs, ephem_work_grounding = _resolve_work_refs_and_grounding(
+            actor=actor,
+            prompt_text=prompt_text,
+            work_context=req.work_context,
+        )
         synth = synthesize_hybrid_conversation_turn(
             message=prompt_text,
             mode=use_mode,
@@ -904,7 +1159,18 @@ def send_conversation_message(
             actor=actor,
             ready_files=ready_files_ephem,
         )
-        ephem_artifacts = [ephem_art] if ephem_art else []
+        ephem_artifacts = [_serialize_artifact_row(ephem_art)] if ephem_art else []
+        ephem_reply = str(synth["content"] or "")
+        if ephem_work_grounding:
+            if "Hiện chưa tìm thấy văn bản pháp quy khớp trực tiếp" in ephem_reply:
+                ephem_reply = f"{ephem_work_grounding}\n\n*{LEGAL_RESPONSIBILITY_NOTE}*"
+            elif req.work_context:
+                ephem_reply = f"{ephem_work_grounding}\n\n---\n\n{ephem_reply}"
+        if ephem_art and "Đã khởi tạo bản thảo" not in ephem_reply:
+            ephem_reply = (
+                f"Đã khởi tạo bản thảo **{ephem_art['title']}** đúng thể thức Nghị định 30/2020/NĐ-CP ở khung văn bản bên phải.\n\n"
+                f"{ephem_reply}"
+            )
 
         with _SENSITIVE_LOCK:
             conv = _SENSITIVE_CONVS[_ephem_key(actor, conv_id)]
@@ -932,6 +1198,7 @@ def send_conversation_message(
                     "citations": [],
                     "tool_steps": [],
                     "artifacts": [],
+                    "work_refs": [],
                     "attachment_ids": [f["id"] for f in files_full],
                     "created_at": now,
                 }
@@ -940,12 +1207,13 @@ def send_conversation_message(
                 {
                     "id": a_id,
                     "role": "assistant",
-                    "content": synth["content"],
+                    "content": ephem_reply,
                     "mode": synth["mode"],
                     "model_used": synth["model_used"],
                     "citations": synth["citations"],
                     "tool_steps": synth["tool_steps"],
                     "artifacts": ephem_artifacts,
+                    "work_refs": ephem_work_refs,
                     "attachment_ids": [],
                     "created_at": utc_now_iso(),
                 }
@@ -1004,6 +1272,11 @@ def send_conversation_message(
     use_mode = req.mode or str(conv["mode"])
     ready_files = [f for f in files_full if f.get("hold_status", "ready") != "held"]
     t_start = time.perf_counter()
+    work_refs, work_grounding = _resolve_work_refs_and_grounding(
+        actor=actor,
+        prompt_text=prompt_text,
+        work_context=req.work_context,
+    )
     synth = synthesize_hybrid_conversation_turn(
         message=prompt_text,
         mode=use_mode,
@@ -1022,7 +1295,12 @@ def send_conversation_message(
         ready_files=ready_files,
     )
     artifacts_list = [_serialize_artifact_row(built_art)] if built_art else []
-    reply_text = synth["content"]
+    reply_text = str(synth["content"] or "")
+    if work_grounding:
+        if "Hiện chưa tìm thấy văn bản pháp quy khớp trực tiếp" in reply_text:
+            reply_text = f"{work_grounding}\n\n*{LEGAL_RESPONSIBILITY_NOTE}*"
+        elif req.work_context:
+            reply_text = f"{work_grounding}\n\n---\n\n{reply_text}"
     if built_art and "Đã khởi tạo bản thảo" not in reply_text:
         reply_text = (
             f"Đã khởi tạo bản thảo **{built_art['title']}** đúng thể thức Nghị định 30/2020/NĐ-CP ở khung văn bản bên phải.\n\n"
@@ -1042,8 +1320,8 @@ def send_conversation_message(
             INSERT INTO conversation_messages(
                 conversation_id, role, content, mode, model_used,
                 reasoning_text, reasoning_ms,
-                citations_json, tool_steps_json, artifacts_json, attachment_ids_json, created_at
-            ) VALUES (?, 'user', ?, ?, '', '', 0, '[]', '[]', '[]', ?, ?)
+                citations_json, tool_steps_json, artifacts_json, work_refs_json, attachment_ids_json, created_at
+            ) VALUES (?, 'user', ?, ?, '', '', 0, '[]', '[]', '[]', '[]', ?, ?)
             """,
             (
                 conv["id"],
@@ -1058,8 +1336,8 @@ def send_conversation_message(
             INSERT INTO conversation_messages(
                 conversation_id, role, content, mode, model_used,
                 reasoning_text, reasoning_ms,
-                citations_json, tool_steps_json, artifacts_json, attachment_ids_json, created_at
-            ) VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)
+                citations_json, tool_steps_json, artifacts_json, work_refs_json, attachment_ids_json, created_at
+            ) VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)
             """,
             (
                 conv["id"],
@@ -1071,6 +1349,7 @@ def send_conversation_message(
                 json.dumps(synth["citations"], ensure_ascii=False),
                 json.dumps(synth["tool_steps"], ensure_ascii=False),
                 json.dumps(artifacts_list, ensure_ascii=False),
+                json.dumps(work_refs, ensure_ascii=False),
                 utc_now_iso(),
             ),
         )
@@ -1206,6 +1485,11 @@ def stream_conversation_message(
             yield _sse_frame("run_started", {"run_id": run_id, "public_id": conv_id})
             t0 = time.perf_counter()
             ready_stream_files = [f for f in files_full if f.get("hold_status", "ready") != "held"]
+            stream_work_refs, stream_work_grounding = _resolve_work_refs_and_grounding(
+                actor=actor,
+                prompt_text=prompt_text,
+                work_context=req.work_context,
+            )
             synth = synthesize_hybrid_conversation_turn(
                 message=prompt_text,
                 mode=use_mode,
@@ -1234,6 +1518,11 @@ def stream_conversation_message(
                 yield _sse_frame("code_step", step)
 
             full_text = str(synth["content"] or "")
+            if stream_work_grounding:
+                if "Hiện chưa tìm thấy văn bản pháp quy khớp trực tiếp" in full_text:
+                    full_text = f"{stream_work_grounding}\n\n*{LEGAL_RESPONSIBILITY_NOTE}*"
+                elif req.work_context:
+                    full_text = f"{stream_work_grounding}\n\n---\n\n{full_text}"
             if built_stream_art and "Đã khởi tạo bản thảo" not in full_text:
                 full_text = (
                     f"Đã khởi tạo bản thảo **{built_stream_art['title']}** đúng thể thức Nghị định 30/2020/NĐ-CP ở khung văn bản bên phải.\n\n"
@@ -1251,6 +1540,9 @@ def stream_conversation_message(
             if built_stream_art and not run_state["cancelled"]:
                 yield _sse_frame("artifact", stream_artifacts[0])
 
+            if stream_work_refs and not run_state["cancelled"]:
+                yield _sse_frame("work_refs", {"items": stream_work_refs})
+
             if run_state["cancelled"]:
                 partial = "".join(emitted_parts).rstrip()
                 final_content = (
@@ -1258,6 +1550,7 @@ def stream_conversation_message(
                 )
                 stream_artifacts = []
                 built_stream_art = None
+                stream_work_refs = []
             else:
                 final_content = full_text
 
@@ -1300,6 +1593,7 @@ def stream_conversation_message(
                                     "citations": [],
                                     "tool_steps": [],
                                     "artifacts": [],
+                                    "work_refs": [],
                                     "attachment_ids": [f["id"] for f in files_full],
                                     "created_at": now,
                                 }
@@ -1316,6 +1610,7 @@ def stream_conversation_message(
                                     "citations": synth["citations"],
                                     "tool_steps": synth["tool_steps"],
                                     "artifacts": stream_artifacts,
+                                    "work_refs": stream_work_refs,
                                     "attachment_ids": [],
                                     "created_at": utc_now_iso(),
                                 }
@@ -1327,8 +1622,8 @@ def stream_conversation_message(
                             INSERT INTO conversation_messages(
                                 conversation_id, role, content, mode, model_used,
                                 reasoning_text, reasoning_ms,
-                                citations_json, tool_steps_json, artifacts_json, attachment_ids_json, created_at
-                            ) VALUES (?, 'user', ?, ?, '', '', 0, '[]', '[]', '[]', ?, ?)
+                                citations_json, tool_steps_json, artifacts_json, work_refs_json, attachment_ids_json, created_at
+                            ) VALUES (?, 'user', ?, ?, '', '', 0, '[]', '[]', '[]', '[]', ?, ?)
                             """,
                             (
                                 sql_conv_id,
@@ -1343,8 +1638,8 @@ def stream_conversation_message(
                             INSERT INTO conversation_messages(
                                 conversation_id, role, content, mode, model_used,
                                 reasoning_text, reasoning_ms,
-                                citations_json, tool_steps_json, artifacts_json, attachment_ids_json, created_at
-                            ) VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)
+                                citations_json, tool_steps_json, artifacts_json, work_refs_json, attachment_ids_json, created_at
+                            ) VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)
                             """,
                             (
                                 sql_conv_id,
@@ -1356,6 +1651,7 @@ def stream_conversation_message(
                                 json.dumps(synth["citations"], ensure_ascii=False),
                                 json.dumps(synth["tool_steps"], ensure_ascii=False),
                                 json.dumps(stream_artifacts, ensure_ascii=False),
+                                json.dumps(stream_work_refs, ensure_ascii=False),
                                 utc_now_iso(),
                             ),
                         )

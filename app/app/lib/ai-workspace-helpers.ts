@@ -254,3 +254,17 @@ export function exportConversationMarkdown(
   }
   return lines.join("\n");
 }
+
+export function resolveRightPaneMode(
+  _openArtifact: boolean,
+  _openWork: boolean,
+  nextTrigger: "artifact" | "work" | "close",
+): { artifactOpen: boolean; workOpen: boolean } {
+  if (nextTrigger === "artifact") {
+    return { artifactOpen: true, workOpen: false };
+  }
+  if (nextTrigger === "work") {
+    return { artifactOpen: false, workOpen: true };
+  }
+  return { artifactOpen: false, workOpen: false };
+}

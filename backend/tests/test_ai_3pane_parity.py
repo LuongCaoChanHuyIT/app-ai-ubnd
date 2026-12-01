@@ -466,3 +466,91 @@ class TestChatArtifacts(unittest.TestCase):
             404,
         )
         self.assertEqual(self.client.get(f"/api/ai/artifacts/{art_id}/docx", headers=kt_hdr).status_code, 404)
+
+
+class TestWorkRefsAndWorkContext(unittest.TestCase):
+    def setUp(self) -> None:
+        self._prev_db = os.environ.get("UBND_DB_PATH")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmp.name) / "ai_3pane_work_refs.db"
+        os.environ["UBND_DB_PATH"] = str(self.db_path)
+        os.environ.pop("UBND_REQUIRE_AUTH_TOKEN", None)
+        init_db(self.db_path, commune_name="Phường Chợ Quán")
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        if self._prev_db is None:
+            os.environ.pop("UBND_DB_PATH", None)
+        else:
+            os.environ["UBND_DB_PATH"] = self._prev_db
+        self._tmp.cleanup()
+
+    def _auth_headers(self, email: str) -> dict[str, str]:
+        res = self.client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "Ubnd@2026", "tenant_slug": "default"},
+        )
+        self.assertEqual(res.status_code, 200)
+        tok = res.json()["token"]
+        return {
+            "Authorization": f"Bearer {tok}",
+            "X-Actor-Email": email,
+            "X-Tenant-Slug": "default",
+        }
+
+    def test_task_query_emits_work_refs_and_work_context_grounds_followup(self) -> None:
+        vp_hdr = self._auth_headers("canbo.vp@ubnd.vn")
+        due_iso = (date.today() + timedelta(days=3)).isoformat()
+        with get_conn(self.db_path) as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO tasks(
+                    title, description, department_id, agency_id, assignee, due_date, priority,
+                    status, workflow_stage, progress, created_at, updated_at
+                ) VALUES (?, ?, 'VP', 'UBND', 'canbo.vp@ubnd.vn', ?, 'cao', 'cho_xu_ly', 'moi_giao', 0, ?, ?)
+                """,
+                (
+                    "Kiểm tra PCCC chợ dân sinh Khu phố 2",
+                    "Phối hợp Công an phường lập biên bản kiểm tra lối thoát nạn.",
+                    due_iso,
+                    utc_now_iso(),
+                    utc_now_iso(),
+                ),
+            )
+            tid = int(cur.lastrowid)
+            conn.commit()
+
+        cid = self.client.post("/api/ai/conversations", headers=vp_hdr, json={}).json()["conversation"]["public_id"]
+        list_res = self.client.post(
+            f"/api/ai/conversations/{cid}/messages",
+            headers=vp_hdr,
+            json={"message": "Liệt kê các việc được giao cho tôi mà tôi chưa bắt đầu xử lý."},
+        )
+        self.assertEqual(list_res.status_code, 200, msg=list_res.text)
+        ai_msg = list_res.json()["messages"][-1]
+        self.assertGreaterEqual(len(ai_msg["work_refs"]), 1)
+        matched_ref = next((r for r in ai_msg["work_refs"] if r["task_id"] == tid), None)
+        self.assertIsNotNone(matched_ref)
+        self.assertIn("Kiểm tra PCCC", matched_ref["title"])
+
+        ctx_res = self.client.get(f"/api/ai/work-context?task_id={tid}", headers=vp_hdr)
+        self.assertEqual(ctx_res.status_code, 200, msg=ctx_res.text)
+        self.assertEqual(ctx_res.json()["task"]["id"], tid)
+
+        followup_res = self.client.post(
+            f"/api/ai/conversations/{cid}/messages",
+            headers=vp_hdr,
+            json={
+                "message": "Tóm tắt hạn xử lý và yêu cầu phối hợp của việc này",
+                "work_context": {
+                    "task_id": tid,
+                    "incoming_doc_id": None,
+                    "code": f"CV#{tid}",
+                    "title": "Kiểm tra PCCC chợ dân sinh Khu phố 2",
+                },
+            },
+        )
+        self.assertEqual(followup_res.status_code, 200, msg=followup_res.text)
+        followup_reply = followup_res.json()["messages"][-1]["content"]
+        self.assertIn("Kiểm tra PCCC chợ dân sinh Khu phố 2", followup_reply)
+        self.assertIn(due_iso, followup_reply)

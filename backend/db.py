@@ -1409,6 +1409,12 @@ def init_db(
         )
         _ensure_column(
             conn,
+            "conversation_messages",
+            "work_refs_json",
+            "TEXT NOT NULL DEFAULT '[]'",
+        )
+        _ensure_column(
+            conn,
             "message_feedback",
             "tags_json",
             "TEXT NOT NULL DEFAULT '[]'",

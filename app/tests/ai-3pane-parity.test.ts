@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   exportConversationMarkdown,
   groupConversationsByTime,
+  resolveRightPaneMode,
   splitCalcNotes,
 } from "../app/lib/ai-workspace-helpers.ts";
 
@@ -77,4 +78,43 @@ test("ChatArtifactPanel implements 794px A4 preview scaling, inline editing, DOC
   assert.match(src, /Sửa/);
   assert.match(src, /Lưu/);
   assert.doesNotMatch(src, /transition-all/);
+});
+
+test("resolveRightPaneMode enforces mutual exclusion between ArtifactPanel and WorkContextPanel", () => {
+  assert.deepEqual(resolveRightPaneMode(false, true, "artifact"), {
+    artifactOpen: true,
+    workOpen: false,
+  });
+  assert.deepEqual(resolveRightPaneMode(true, false, "work"), {
+    artifactOpen: false,
+    workOpen: true,
+  });
+  assert.deepEqual(resolveRightPaneMode(true, true, "close"), {
+    artifactOpen: false,
+    workOpen: false,
+  });
+});
+
+test("3-pane /ai/hoi-dap workspace and WorkContextPanel satisfy Phuong Cho Quan UX & WIG invariants", () => {
+  const workPanelPath = path.resolve(import.meta.dirname, "../app/components/ai/work-context-panel.tsx");
+  assert.equal(fs.existsSync(workPanelPath), true, "work-context-panel.tsx must exist");
+  const workSrc = fs.readFileSync(workPanelPath, "utf8");
+  assert.match(workSrc, /Đang nói về:/);
+  assert.match(workSrc, /Bảng việc/);
+  assert.match(workSrc, /Bỏ việc đang nói về/);
+  assert.match(workSrc, /Việc của tôi/);
+  assert.match(workSrc, /Văn bản trả lời/);
+  assert.match(workSrc, /Các việc của văn bản/);
+  assert.doesNotMatch(workSrc, /transition-all/);
+
+  const routePath = path.resolve(import.meta.dirname, "../app/routes/ai-hoi-dap.tsx");
+  const routeSrc = fs.readFileSync(routePath, "utf8");
+  assert.match(routeSrc, /Tải Markdown/);
+  assert.match(routeSrc, /Dừng tạo phản hồi/);
+  assert.match(routeSrc, /Quá trình suy luận/);
+  assert.match(routeSrc, /Sử dụng tệp có dấu MẬT\?/);
+  assert.match(routeSrc, /ChatArtifactPanel/);
+  assert.match(routeSrc, /WorkContextPanel/);
+  assert.match(routeSrc, /MessageCommentDialog/);
+  assert.doesNotMatch(routeSrc, /transition-all/);
 });

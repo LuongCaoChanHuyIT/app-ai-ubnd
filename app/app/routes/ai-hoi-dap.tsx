@@ -1,12 +1,20 @@
-import { startTransition, useEffect, useRef, useState, ViewTransition } from "react";
+import { startTransition, useEffect, useMemo, useRef, useState, ViewTransition } from "react";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Briefcase,
+  Calculator,
+  Check,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   Copy,
+  Download,
   Edit3,
   Eye,
+  FileText,
   Lock,
   MessageSquarePlus,
   MoreHorizontal,
@@ -16,6 +24,8 @@ import {
   RotateCcw,
   Search,
   ShieldAlert,
+  Sparkles,
+  Square,
   ThumbsDown,
   ThumbsUp,
   Trash2,
@@ -32,24 +42,51 @@ import {
   type WorkspaceOutletContext,
 } from "~/lib/api";
 import {
+  exportConversationMarkdown,
   groupConversationsByTime,
+  resolveRightPaneMode,
+  splitCalcNotes,
   type AiConversationMeta,
   type AiFileEntry,
   type AiMessageEntry,
+  type AiToolStep,
+  type ChatArtifactMeta,
   type LiveTaskCard,
+  type WorkRefItem,
 } from "~/lib/ai-workspace-helpers";
 import {
   getActiveActorEmail,
   getActiveAuthToken,
   getActiveTenantSlug,
 } from "~/lib/session";
+import { ChatArtifactPanel } from "~/components/ai/chat-artifact-panel";
 import { FileTocModal } from "~/components/ai/file-toc-modal";
+import {
+  DRAFT_COMMENT_TAGS,
+  FeedbackSummaryBanner,
+  MessageCommentDialog,
+  QA_COMMENT_TAGS,
+} from "~/components/ai/message-comment-dialog";
 import { ToolTraceAccordion } from "~/components/ai/tool-trace-accordion";
+import {
+  ActiveWorkContextBar,
+  WorkContextPanel,
+} from "~/components/ai/work-context-panel";
 import {
   DirectDocumentViewerDialog,
   type DocumentViewerTarget,
 } from "~/components/workspace/document-viewer-dialog";
 import { ModuleHeader } from "~/components/workspace/module-surface";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "~/components/ui/alert-dialog";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -67,21 +104,86 @@ export function meta() {
   return [{ title: "AI Trợ lý — Hỏi đáp | Workspace - Trợ lý cơ sở" }];
 }
 
+function ReasoningBox({
+  text,
+  durationMs,
+  defaultOpen = false,
+}: {
+  text?: string;
+  durationMs?: number;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  if (!text || !text.trim()) return null;
+  const secs = durationMs && durationMs > 0 ? `${(durationMs / 1000).toFixed(1)}s` : null;
+  return (
+    <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] text-xs text-[#4B5563]">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left font-medium text-[#374151] transition-colors hover:bg-[#F3F4F6] rounded-xl"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <Sparkles aria-hidden="true" className="h-3.5 w-3.5 text-[#004B8F]" />
+          <span>Quá trình suy luận</span>
+          {secs && <span className="text-[11px] text-[#6B7280] tabular-nums">({secs})</span>}
+        </span>
+        {open ? (
+          <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 text-[#6B7280]" />
+        ) : (
+          <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 text-[#6B7280]" />
+        )}
+      </button>
+      {open && (
+        <div className="border-t border-[#E5E7EB] px-3 py-2.5 whitespace-pre-wrap leading-relaxed text-[12px] text-[#4B5563]">
+          {text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CalcNotesList({ notes }: { notes: Array<{ title: string | null; text: string }> }) {
+  if (notes.length === 0) return null;
+  return (
+    <div className="mt-3 space-y-2">
+      {notes.map((note, idx) => (
+        <details
+          key={idx}
+          className="rounded-lg border border-[#CFE3F7] bg-[#F8FBFF] px-3 py-2 text-xs text-[#1E3A5F]"
+        >
+          <summary className="flex cursor-pointer items-center gap-1.5 font-semibold text-[#004B8F] select-none">
+            <Calculator aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+            <span>{note.title || "Cách tính & đối chiếu số liệu"}</span>
+          </summary>
+          <pre className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono text-[12px] leading-relaxed text-[#111827]">
+            {note.text}
+          </pre>
+        </details>
+      ))}
+    </div>
+  );
+}
+
 export default function AiHoiDapRoute() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const outlet = useOutletContext<WorkspaceOutletContext | undefined>();
-  const deptId = normalizeDepartmentId(
+  const _deptId = normalizeDepartmentId(
     outlet?.currentUser?.role === "officer"
       ? outlet.currentUser.department_id
       : searchParams.get("dept"),
   );
+  void _deptId;
 
   const activeConvParam = searchParams.get("id") || "";
 
   const [historyOpen, setHistoryOpen] = useState(true);
   const [conversations, setConversations] = useState<AiConversationMeta[]>([]);
   const [historyQuery, setHistoryQuery] = useState("");
+  const [renamingConvId, setRenamingConvId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+
   const [activeConv, setActiveConv] = useState<AiConversationMeta | null>(null);
   const [files, setFiles] = useState<AiFileEntry[]>([]);
   const [filesExpanded, setFilesExpanded] = useState(false);
@@ -95,15 +197,42 @@ export default function AiHoiDapRoute() {
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [pendingUserMessage, setPendingUserMessage] = useState<string | null>(null);
+  const [streamingReasoning, setStreamingReasoning] = useState("");
+  const [streamingReasoningMs, setStreamingReasoningMs] = useState(0);
+  const [streamingSteps, setStreamingSteps] = useState<AiToolStep[]>([]);
+  const [streamingDelta, setStreamingDelta] = useState("");
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [tocFile, setTocFile] = useState<AiFileEntry | null>(null);
+  const [heldConfirmFile, setHeldConfirmFile] = useState<AiFileEntry | null>(null);
   const [viewerTarget, setViewerTarget] = useState<DocumentViewerTarget | null>(null);
-  const [commentingMsgId, setCommentingMsgId] = useState<number | null>(null);
-  const [commentText, setCommentText] = useState("");
+
+  const [commentDialogMsg, setCommentDialogMsg] = useState<AiMessageEntry | null>(null);
+  const [commentInitialRating, setCommentInitialRating] = useState<"helpful" | "unhelpful">("unhelpful");
+
+  // 3rd-pane mutually exclusive state: ChatArtifactPanel vs WorkContextPanel
+  const [activeArtifact, setActiveArtifact] = useState<ChatArtifactMeta | null>(null);
+  const [artifactOpen, setArtifactOpen] = useState(false);
+  const [artifactExpanded, setArtifactExpanded] = useState(false);
+
+  const [activeWork, setActiveWork] = useState<WorkRefItem | null>(null);
+  const [workPanelOpen, setWorkPanelOpen] = useState(false);
+
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const activePromptRef = useRef<string>("");
+
+  const latestConversationArtifact = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const arts = messages[i]?.artifacts;
+      if (arts && arts.length > 0) return arts[arts.length - 1];
+    }
+    return null;
+  }, [messages]);
 
   async function refreshSidebarAndCards() {
     const [convRes, cardRes] = await Promise.all([
@@ -123,6 +252,9 @@ export default function AiHoiDapRoute() {
       setActiveConv(null);
       setMessages([]);
       setFiles([]);
+      setActiveArtifact(null);
+      setArtifactOpen(false);
+      setWorkPanelOpen(false);
       return;
     }
     let cancelled = false;
@@ -137,6 +269,8 @@ export default function AiHoiDapRoute() {
           setSensitiveMode(Boolean(res.conversation.is_sensitive));
           setFiles(res.files);
           setMessages(res.messages);
+          const hasHeld = res.files.some((f) => f.hold_status === "held");
+          if (hasHeld) setFilesExpanded(true);
         }
       })
       .catch(() => {
@@ -153,10 +287,29 @@ export default function AiHoiDapRoute() {
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el && (messages.length > 0 || pendingUserMessage)) {
+    if (el && (messages.length > 0 || pendingUserMessage || streamingDelta)) {
       el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
     }
-  }, [messages.length, pendingUserMessage]);
+  }, [messages.length, pendingUserMessage, streamingDelta]);
+
+  function openRightPane(trigger: "artifact" | "work" | "close") {
+    const next = resolveRightPaneMode(artifactOpen, workPanelOpen, trigger);
+    setArtifactOpen(next.artifactOpen);
+    setWorkPanelOpen(next.workOpen);
+    if (!next.artifactOpen) setArtifactExpanded(false);
+  }
+
+  function handleOpenArtifact(art: ChatArtifactMeta) {
+    setActiveArtifact(art);
+    openRightPane("artifact");
+  }
+
+  function handleSelectWorkRef(item: WorkRefItem, openPanel = true) {
+    setActiveWork(item);
+    if (openPanel) {
+      openRightPane("work");
+    }
+  }
 
   async function ensureConversationId(): Promise<string> {
     if (activeConv?.public_id) return activeConv.public_id;
@@ -177,10 +330,14 @@ export default function AiHoiDapRoute() {
   }
 
   function handleStartNewConversation(nextSensitive = false) {
+    abortRef.current?.abort();
     setActiveConv(null);
     setMessages([]);
     setFiles([]);
     setEditingMsgId(null);
+    setActiveArtifact(null);
+    setActiveWork(null);
+    openRightPane("close");
     setSensitiveMode(nextSensitive);
     if (!nextSensitive) setAirGappedMode(false);
     const next = new URLSearchParams(searchParams);
@@ -219,11 +376,61 @@ export default function AiHoiDapRoute() {
       }
       setFiles(latestFiles);
       setFilesExpanded(true);
+      const newlyHeld = latestFiles.find((item) => item.hold_status === "held");
+      if (newlyHeld) {
+        setHeldConfirmFile(newlyHeld);
+      }
     } catch (err) {
       setStatusNote(err instanceof Error ? err.message : "Lỗi đính kèm tài liệu.");
     } finally {
       setUploading(false);
     }
+  }
+
+  async function handleApproveHeldFile(file: AiFileEntry) {
+    if (!activeConv) return;
+    try {
+      const res = await apiRequest<{ file: AiFileEntry }>(
+        `/api/ai/conversations/${encodeURIComponent(activeConv.public_id)}/files/${file.id}/approve-held`,
+        { method: "POST" },
+      );
+      setFiles((prev) => prev.map((f) => (f.id === file.id ? res.file : f)));
+      setStatusNote(`Đã xác nhận cho phép AI đọc tệp ${file.filename}.`);
+    } catch (err) {
+      setStatusNote(err instanceof Error ? err.message : "Không phê duyệt được tệp.");
+    } finally {
+      setHeldConfirmFile(null);
+    }
+  }
+
+  async function handleStopGeneration() {
+    abortRef.current?.abort();
+    const cid = activeConv?.public_id;
+    const promptVal = activePromptRef.current;
+    if (cid) {
+      try {
+        await apiRequest(`/api/ai/conversations/${encodeURIComponent(cid)}/run/cancel`, {
+          method: "POST",
+          body: { run_id: activeRunId, prompt: promptVal },
+        });
+        const detail = await apiRequest<{
+          conversation: AiConversationMeta;
+          files: AiFileEntry[];
+          messages: AiMessageEntry[];
+        }>(`/api/ai/conversations/${encodeURIComponent(cid)}`);
+        setActiveConv(detail.conversation);
+        setFiles(detail.files);
+        setMessages(detail.messages);
+      } catch {
+        // ignore cancel race
+      }
+    }
+    setBusy(false);
+    setPendingUserMessage(null);
+    setStreamingDelta("");
+    setStreamingReasoning("");
+    setStreamingSteps([]);
+    setActiveRunId(null);
   }
 
   async function handleSend(customPrompt?: string, regenerateLast = false) {
@@ -232,6 +439,12 @@ export default function AiHoiDapRoute() {
 
     setBusy(true);
     setStatusNote(null);
+    setStreamingReasoning("");
+    setStreamingReasoningMs(0);
+    setStreamingSteps([]);
+    setStreamingDelta("");
+    setActiveRunId(null);
+    activePromptRef.current = text;
     if (text) setPendingUserMessage(text);
     const targetEditId = editingMsgId;
     if (!customPrompt) {
@@ -239,48 +452,149 @@ export default function AiHoiDapRoute() {
       setEditingMsgId(null);
     }
 
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
       const cid = await ensureConversationId();
-      const res = await apiRequest<{
+      const base = resolveClientApiBase();
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "X-Actor-Email": getActiveActorEmail(),
+        "X-Tenant-Slug": getActiveTenantSlug(),
+      };
+      const tok = getActiveAuthToken();
+      if (tok) headers.Authorization = `Bearer ${tok}`;
+
+      const resp = await fetch(
+        `${base}/api/ai/conversations/${encodeURIComponent(cid)}/messages/stream`,
+        {
+          method: "POST",
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify({
+            message: text,
+            air_gapped: airGappedMode,
+            edit_message_id: targetEditId ?? undefined,
+            regenerate_last: regenerateLast,
+            work_context: activeWork
+              ? {
+                  task_id: activeWork.task_id,
+                  incoming_doc_id: activeWork.incoming_doc_id,
+                  code: activeWork.code,
+                  title: activeWork.title,
+                }
+              : undefined,
+          }),
+        },
+      );
+
+      if (!resp.ok || !resp.body) {
+        const errBody = (await resp.json().catch(() => ({}))) as { detail?: string };
+        throw new Error(errBody.detail || "Không thể gửi câu hỏi.");
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+      let donePayload: {
         conversation: AiConversationMeta;
         messages: AiMessageEntry[];
         files: AiFileEntry[];
-      }>(`/api/ai/conversations/${encodeURIComponent(cid)}/messages`, {
-        method: "POST",
-        body: {
-          message: text,
-          air_gapped: airGappedMode,
-          edit_message_id: targetEditId ?? undefined,
-          regenerate_last: regenerateLast,
-        },
-      });
-      startTransition(() => {
-        setPendingUserMessage(null);
-        setActiveConv(res.conversation);
-        setMessages(res.messages);
-        setFiles(res.files);
-      });
+      } | null = null;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() ?? "";
+        for (const block of blocks) {
+          const lines = block.split("\n");
+          let evName = "message";
+          let dataRaw = "";
+          for (const ln of lines) {
+            if (ln.startsWith("event:")) evName = ln.slice(6).trim();
+            else if (ln.startsWith("data:")) dataRaw += ln.slice(5).trim();
+          }
+          if (!dataRaw) continue;
+          try {
+            const payload = JSON.parse(dataRaw);
+            if (evName === "run_started" && payload.run_id) {
+              setActiveRunId(String(payload.run_id));
+            } else if (evName === "reasoning") {
+              setStreamingReasoning(String(payload.text || ""));
+              setStreamingReasoningMs(Number(payload.duration_ms || 0));
+            } else if (evName === "code_step") {
+              setStreamingSteps((prev) => [...prev, payload as AiToolStep]);
+            } else if (evName === "delta") {
+              setStreamingDelta((prev) => prev + String(payload.text || ""));
+            } else if (evName === "artifact" && payload.artifact_id) {
+              handleOpenArtifact(payload as ChatArtifactMeta);
+            } else if (evName === "done") {
+              donePayload = payload;
+            }
+          } catch {
+            // ignore malformed SSE chunk
+          }
+        }
+      }
+
+      if (donePayload) {
+        const finalData = donePayload;
+        startTransition(() => {
+          setPendingUserMessage(null);
+          setStreamingDelta("");
+          setStreamingReasoning("");
+          setStreamingSteps([]);
+          setActiveConv(finalData.conversation);
+          setMessages(finalData.messages);
+          setFiles(finalData.files);
+        });
+      } else {
+        const detail = await apiRequest<{
+          conversation: AiConversationMeta;
+          files: AiFileEntry[];
+          messages: AiMessageEntry[];
+        }>(`/api/ai/conversations/${encodeURIComponent(cid)}`);
+        setActiveConv(detail.conversation);
+        setMessages(detail.messages);
+        setFiles(detail.files);
+      }
       await refreshSidebarAndCards();
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
       setPendingUserMessage(null);
+      setStreamingDelta("");
       if (!customPrompt && text) setInput(text);
       setStatusNote(err instanceof Error ? err.message : "Không thể gửi câu hỏi.");
     } finally {
+      abortRef.current = null;
       setBusy(false);
+      setActiveRunId(null);
     }
   }
 
-  async function handleRenameConversation(conv: AiConversationMeta) {
-    const nextTitle = window.prompt("Đổi tên cuộc trò chuyện:", conv.title);
-    if (!nextTitle || !nextTitle.trim()) return;
-    await apiRequest(`/api/ai/conversations/${encodeURIComponent(conv.public_id)}`, {
-      method: "PATCH",
-      body: { title: nextTitle.trim() },
-    });
-    if (activeConv?.public_id === conv.public_id) {
-      setActiveConv({ ...activeConv, title: nextTitle.trim() });
+  async function handleCommitRename(convId: string) {
+    const cleaned = renameDraft.trim();
+    if (!cleaned) {
+      setRenamingConvId(null);
+      return;
     }
-    await refreshSidebarAndCards();
+    try {
+      await apiRequest(`/api/ai/conversations/${encodeURIComponent(convId)}`, {
+        method: "PATCH",
+        body: { title: cleaned },
+      });
+      if (activeConv?.public_id === convId) {
+        setActiveConv({ ...activeConv, title: cleaned });
+      }
+      await refreshSidebarAndCards();
+    } finally {
+      setRenamingConvId(null);
+    }
   }
 
   async function handleDeleteConversation(convId: string) {
@@ -293,6 +607,23 @@ export default function AiHoiDapRoute() {
     await refreshSidebarAndCards();
   }
 
+  function handleExportMarkdown() {
+    const md = exportConversationMarkdown(activeConv?.title || "Cuộc trò chuyện", messages);
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const safeTitle = (activeConv?.title || "hoi-dap-ai")
+      .replace(/[^\p{L}\p{N}_-]+/gu, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 60);
+    a.download = `${safeTitle || "hoi-dap-ai"}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   async function handleRemoveFile(fileId: number) {
     if (!activeConv) return;
     await apiRequest(
@@ -302,14 +633,25 @@ export default function AiHoiDapRoute() {
     setFiles((prev) => prev.filter((f) => f.id !== fileId));
   }
 
-  async function handleFeedback(msgId: number, rating: "helpful" | "unhelpful", comment = "") {
-    await apiRequest(`/api/ai/messages/${msgId}/feedback`, {
-      method: "POST",
-      body: { rating, comment },
-    });
+  async function handleSubmitFeedback(
+    msgId: number,
+    rating: "helpful" | "unhelpful",
+    tags: string[] = [],
+    comment = "",
+  ) {
+    const res = await apiRequest<{ feedback?: AiMessageEntry["feedback"] }>(
+      `/api/ai/messages/${msgId}/feedback`,
+      {
+        method: "POST",
+        body: { rating, tags, comment },
+      },
+    );
+    if (res.feedback) {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msgId ? { ...m, feedback: res.feedback } : m)),
+      );
+    }
     setStatusNote("Đã ghi nhận phản hồi chất lượng câu trả lời.");
-    setCommentingMsgId(null);
-    setCommentText("");
   }
 
   async function handleOpenDocCode(code: string) {
@@ -332,11 +674,29 @@ export default function AiHoiDapRoute() {
     }
   }
 
+  function handleArtifactSaved(updated: ChatArtifactMeta) {
+    setActiveArtifact(updated);
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.artifacts?.some((a) => a.artifact_id === updated.artifact_id)
+          ? {
+              ...m,
+              artifacts: m.artifacts.map((a) =>
+                a.artifact_id === updated.artifact_id ? updated : a,
+              ),
+            }
+          : m,
+      ),
+    );
+    setStatusNote(`Đã lưu bản thảo phiên bản v${updated.version_no}.`);
+  }
+
   const filteredConversations = conversations.filter((c) => {
     const kw = historyQuery.trim().toLowerCase();
     return !kw || c.title.toLowerCase().includes(kw);
   });
   const groupedConversations = groupConversationsByTime(filteredConversations);
+  const streamingParsed = splitCalcNotes(streamingDelta, true);
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-[#F9FAFB]">
@@ -362,7 +722,7 @@ export default function AiHoiDapRoute() {
         </ModuleHeader.Root>
       </div>
 
-      {/* Left Pane: Conversation History */}
+      {/* Pane 1: Conversation History Sidebar */}
       {historyOpen && (
         <aside className="flex w-72 shrink-0 flex-col border-r border-[#E5E7EB] bg-[#F3F4F6] h-full">
           <div className="p-3 space-y-2.5 border-b border-[#E5E7EB]">
@@ -429,6 +789,7 @@ export default function AiHoiDapRoute() {
                   </p>
                   {grp.items.map((c) => {
                     const isSelected = activeConv?.public_id === c.public_id;
+                    const isRenaming = renamingConvId === c.public_id;
                     return (
                       <div
                         key={c.public_id}
@@ -439,46 +800,78 @@ export default function AiHoiDapRoute() {
                             : "text-[#111827] hover:bg-white/70",
                         )}
                       >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = new URLSearchParams(searchParams);
-                            next.set("id", c.public_id);
-                            setSearchParams(next);
-                          }}
-                          className="min-w-0 flex-1 text-left"
-                        >
-                          <p className="truncate">{c.title}</p>
-                          <p className="text-[11px] font-normal text-[#6B7280] tabular-nums">
-                            Bắt đầu {(c.created_at || c.updated_at).slice(5, 16).replace("T", " ")}
-                          </p>
-                        </button>
-
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
+                        {isRenaming ? (
+                          <div className="flex flex-1 items-center gap-1">
+                            <Input
+                              aria-label="Nhập tên mới cho cuộc trò chuyện"
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  void handleCommitRename(c.public_id);
+                                } else if (e.key === "Escape") {
+                                  setRenamingConvId(null);
+                                }
+                              }}
+                              className="h-7 bg-white px-2 text-xs"
+                            />
                             <button
                               type="button"
-                              aria-label="Tùy chọn hội thoại"
-                              className="h-7 w-7 shrink-0 inline-flex items-center justify-center rounded-md text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                              aria-label="Lưu tên cuộc trò chuyện"
+                              onClick={() => void handleCommitRename(c.public_id)}
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#004B8F] text-white"
                             >
-                              <MoreHorizontal aria-hidden="true" className="h-4 w-4" />
+                              <Check aria-hidden="true" className="h-3.5 w-3.5" />
                             </button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-36 bg-white border-[#E5E7EB]">
-                            <DropdownMenuItem
-                              onClick={() => void handleRenameConversation(c)}
-                              className="text-xs cursor-pointer"
+                          </div>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = new URLSearchParams(searchParams);
+                                next.set("id", c.public_id);
+                                setSearchParams(next);
+                              }}
+                              className="min-w-0 flex-1 text-left"
                             >
-                              Đổi tên
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => void handleDeleteConversation(c.public_id)}
-                              className="text-xs text-[#B91C1C] cursor-pointer"
-                            >
-                              Xóa
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                              <p className="truncate">{c.title}</p>
+                              <p className="text-[11px] font-normal text-[#6B7280] tabular-nums">
+                                Bắt đầu {(c.created_at || c.updated_at).slice(5, 16).replace("T", " ")}
+                              </p>
+                            </button>
+
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <button
+                                  type="button"
+                                  aria-label="Tùy chọn hội thoại"
+                                  className="h-7 w-7 shrink-0 inline-flex items-center justify-center rounded-md text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                                >
+                                  <MoreHorizontal aria-hidden="true" className="h-4 w-4" />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end" className="w-40 bg-white border-[#E5E7EB]">
+                                <DropdownMenuItem
+                                  onClick={() => {
+                                    setRenamingConvId(c.public_id);
+                                    setRenameDraft(c.title);
+                                  }}
+                                  className="text-xs cursor-pointer"
+                                >
+                                  Đổi tên
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={() => void handleDeleteConversation(c.public_id)}
+                                  className="text-xs text-[#B91C1C] cursor-pointer"
+                                >
+                                  Xóa
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </>
+                        )}
                       </div>
                     );
                   })}
@@ -489,7 +882,7 @@ export default function AiHoiDapRoute() {
         </aside>
       )}
 
-      {/* Right Main Chat Pane */}
+      {/* Pane 2: Main Chat Pane */}
       <div
         className="relative flex min-w-0 flex-1 flex-col h-full bg-[#F9FAFB]"
         onDragOver={(ev) => ev.preventDefault()}
@@ -499,8 +892,8 @@ export default function AiHoiDapRoute() {
           if (dropped.length > 0) void uploadFilesToConversation(dropped);
         }}
       >
-        {/* Top Chat Bar */}
-        <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#E5E7EB] bg-white px-4">
+        {/* Top Chat Sub-Header Bar */}
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[#E5E7EB] bg-white px-4">
           <div className="flex items-center gap-2 min-w-0">
             <Button
               type="button"
@@ -531,18 +924,91 @@ export default function AiHoiDapRoute() {
             )}
           </div>
 
-          {sensitiveMode && activeConv && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void handleDeleteConversation(activeConv.public_id)}
-              className="h-7 gap-1 border-rose-200 bg-rose-50 text-[#B91C1C] hover:bg-rose-100 text-xs"
-            >
-              <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
-              Xóa sạch phiên nhạy cảm
-            </Button>
-          )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {latestConversationArtifact && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleOpenArtifact(activeArtifact || latestConversationArtifact)}
+                className="h-7 gap-1 border-[#004B8F]/30 bg-[#EBF4FC]/60 text-[#004B8F] hover:bg-[#CFE3F7]/60 text-xs"
+              >
+                <FileText aria-hidden="true" className="h-3.5 w-3.5" />
+                Mở bản thảo
+              </Button>
+            )}
+
+            {activeWork && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => openRightPane(workPanelOpen ? "close" : "work")}
+                className="h-7 gap-1 border-[#E5E7EB] text-[#111827] hover:bg-[#F3F4F6] text-xs"
+              >
+                <Briefcase aria-hidden="true" className="h-3.5 w-3.5 text-[#004B8F]" />
+                Bảng việc
+              </Button>
+            )}
+
+            {sensitiveMode && activeConv && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleDeleteConversation(activeConv.public_id)}
+                className="h-7 gap-1 border-rose-200 bg-rose-50 text-[#B91C1C] hover:bg-rose-100 text-xs"
+              >
+                <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+                Xóa sạch phiên nhạy cảm
+              </Button>
+            )}
+
+            {activeConv && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Tùy chọn cuộc trò chuyện"
+                    className="h-8 w-8 text-[#4B5563]"
+                  >
+                    <MoreHorizontal aria-hidden="true" className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48 bg-white border-[#E5E7EB]">
+                  <DropdownMenuItem
+                    onClick={handleExportMarkdown}
+                    className="gap-2 text-xs cursor-pointer"
+                  >
+                    <Download aria-hidden="true" className="h-3.5 w-3.5" />
+                    Tải Markdown
+                  </DropdownMenuItem>
+                  {!sensitiveMode && (
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setHistoryOpen(true);
+                        setRenamingConvId(activeConv.public_id);
+                        setRenameDraft(activeConv.title);
+                      }}
+                      className="gap-2 text-xs cursor-pointer"
+                    >
+                      <Edit3 aria-hidden="true" className="h-3.5 w-3.5" />
+                      Đổi tên cuộc trò chuyện
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem
+                    onClick={() => void handleDeleteConversation(activeConv.public_id)}
+                    className="gap-2 text-xs text-[#B91C1C] cursor-pointer"
+                  >
+                    <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+                    Xóa cuộc trò chuyện
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
         </div>
 
         {statusNote && (
@@ -588,7 +1054,14 @@ export default function AiHoiDapRoute() {
                       <span className="text-sm font-semibold text-[#111827]">
                         {card.title}
                       </span>
-                      <Badge className="bg-[#EBF4FC] text-[#004B8F] border border-[#004B8F]/20 font-mono tabular-nums text-xs">
+                      <Badge
+                        className={cn(
+                          "font-mono tabular-nums text-xs border",
+                          card.urgent
+                            ? "bg-rose-50 text-[#B91C1C] border-rose-200"
+                            : "bg-[#EBF4FC] text-[#004B8F] border-[#004B8F]/20",
+                        )}
+                      >
                         {card.count}
                       </Badge>
                     </div>
@@ -609,6 +1082,7 @@ export default function AiHoiDapRoute() {
                 {messages.map((msg, idx) => {
                   const isUser = msg.role === "user";
                   const isLastAssistant = !isUser && idx === messages.length - 1;
+                  const parsed = isUser ? null : splitCalcNotes(msg.content, false);
                   return (
                     <div
                       key={msg.id}
@@ -658,6 +1132,7 @@ export default function AiHoiDapRoute() {
                         </>
                       ) : (
                         <div className="w-full space-y-2">
+                          <ReasoningBox text={msg.reasoning_text} durationMs={msg.reasoning_ms} />
                           <ToolTraceAccordion steps={msg.tool_steps} />
 
                           {msg.model_used && (
@@ -668,10 +1143,61 @@ export default function AiHoiDapRoute() {
 
                           <div className="rounded-2xl border border-[#E5E7EB] bg-white p-4 sm:p-5 shadow-2xs">
                             <FormattedMarkdown
-                              content={msg.content}
+                              content={parsed ? parsed.body : msg.content}
                               className="text-[15px] leading-[1.7] text-[#111827]"
                               onOpenDocCode={(code) => void handleOpenDocCode(code)}
                             />
+
+                            {parsed && <CalcNotesList notes={parsed.notes} />}
+
+                            {/* Inline Artifact Cards */}
+                            {msg.artifacts && msg.artifacts.length > 0 && (
+                              <div className="mt-3 space-y-2">
+                                {msg.artifacts.map((art) => (
+                                  <button
+                                    key={art.artifact_id}
+                                    type="button"
+                                    onClick={() => handleOpenArtifact(art)}
+                                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#CFE3F7] bg-[#F8FBFF] px-3.5 py-2.5 text-left transition-colors hover:border-[#004B8F]/50 hover:bg-[#EBF4FC]"
+                                  >
+                                    <div className="flex min-w-0 items-center gap-2.5">
+                                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#004B8F] text-white">
+                                        <FileText aria-hidden="true" className="h-4 w-4" />
+                                      </span>
+                                      <div className="min-w-0">
+                                        <p className="truncate text-xs font-semibold text-[#111827]">
+                                          {art.title}
+                                        </p>
+                                        <p className="text-[11px] text-[#4B5563] tabular-nums">
+                                          {art.doc_type} · Phiên bản v{art.version_no} · Chuẩn NĐ 30/2020
+                                        </p>
+                                      </div>
+                                    </div>
+                                    <span className="shrink-0 rounded-md bg-white px-2.5 py-1 text-xs font-semibold text-[#004B8F] border border-[#004B8F]/25">
+                                      Mở bản thảo
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {/* Inline Work Reference Chips */}
+                            {msg.work_refs && msg.work_refs.length > 0 && (
+                              <div className="mt-3 pt-2.5 border-t border-[#E5E7EB] flex flex-wrap items-center gap-1.5">
+                                {msg.work_refs.map((wf, wi) => (
+                                  <button
+                                    key={`${wf.task_id ?? "doc"}-${wf.incoming_doc_id ?? wi}`}
+                                    type="button"
+                                    onClick={() => handleSelectWorkRef(wf, true)}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#004B8F]/25 bg-[#F8FBFF] px-2.5 py-1 text-[11.5px] font-medium text-[#004B8F] transition-colors hover:bg-[#EBF4FC]"
+                                  >
+                                    <Briefcase aria-hidden="true" className="h-3 w-3 shrink-0" />
+                                    <span className="font-mono">{wf.code}</span>
+                                    <span className="max-w-[220px] truncate">{wf.title}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
 
                             {msg.citations && msg.citations.length > 0 && (
                               <div className="mt-3 pt-2.5 border-t border-[#E5E7EB] flex flex-wrap items-center gap-1.5">
@@ -715,7 +1241,7 @@ export default function AiHoiDapRoute() {
                             )}
                             <button
                               type="button"
-                              onClick={() => void handleFeedback(msg.id, "helpful")}
+                              onClick={() => void handleSubmitFeedback(msg.id, "helpful")}
                               className="inline-flex h-7 items-center gap-1 rounded-md px-2 hover:bg-emerald-50 hover:text-[#15803D]"
                             >
                               <ThumbsUp aria-hidden="true" className="h-3.5 w-3.5" />
@@ -723,7 +1249,10 @@ export default function AiHoiDapRoute() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleFeedback(msg.id, "unhelpful")}
+                              onClick={() => {
+                                setCommentInitialRating("unhelpful");
+                                setCommentDialogMsg(msg);
+                              }}
                               className="inline-flex h-7 items-center gap-1 rounded-md px-2 hover:bg-rose-50 hover:text-[#B91C1C]"
                             >
                               <ThumbsDown aria-hidden="true" className="h-3.5 w-3.5" />
@@ -731,7 +1260,12 @@ export default function AiHoiDapRoute() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => setCommentingMsgId(commentingMsgId === msg.id ? null : msg.id)}
+                              onClick={() => {
+                                setCommentInitialRating(
+                                  msg.feedback?.[0]?.rating === "helpful" ? "helpful" : "unhelpful",
+                                );
+                                setCommentDialogMsg(msg);
+                              }}
                               className="inline-flex h-7 items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2.5 font-medium text-[#111827] hover:bg-[#F3F4F6]"
                             >
                               Nhận xét
@@ -754,25 +1288,7 @@ export default function AiHoiDapRoute() {
                             </button>
                           </div>
 
-                          {commentingMsgId === msg.id && (
-                            <div className="flex items-center gap-2 rounded-xl border border-[#E5E7EB] bg-white p-2.5">
-                              <Input
-                                aria-label="Nhập nhận xét chi tiết cho câu trả lời AI"
-                                value={commentText}
-                                onChange={(e) => setCommentText(e.target.value)}
-                                placeholder="Nhập góp ý để cải thiện câu trả lời hành chính…"
-                                className="h-8 text-xs"
-                              />
-                              <Button
-                                type="button"
-                                size="sm"
-                                onClick={() => void handleFeedback(msg.id, "unhelpful", commentText)}
-                                className="h-8 bg-[#004B8F] text-white text-xs"
-                              >
-                                Gửi góp ý
-                              </Button>
-                            </div>
-                          )}
+                          <FeedbackSummaryBanner feedback={msg.feedback} />
                         </div>
                       )}
                     </div>
@@ -782,14 +1298,35 @@ export default function AiHoiDapRoute() {
                 {pendingUserMessage && (
                   <div className="space-y-3" role="status" aria-live="polite">
                     <div className="flex justify-end">
-                      <div className="max-w-[80%] rounded-2xl rounded-tr-md bg-[#004B8F] px-4 py-3 text-[15px] text-white">
+                      <div className="max-w-[80%] rounded-2xl rounded-tr-md bg-[#004B8F] px-4 py-3 text-[15px] text-white whitespace-pre-wrap">
                         {pendingUserMessage}
                       </div>
                     </div>
-                    <div className="rounded-xl border border-[#E5E7EB] bg-white px-4 py-3 text-xs text-[#4B5563] inline-flex items-center gap-2">
-                      <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[#004B8F] animate-pulse" />
-                      Trợ lý AI đang kiểm tra dữ liệu và đối chiếu văn bản…
-                    </div>
+
+                    {streamingReasoning && (
+                      <ReasoningBox
+                        text={streamingReasoning}
+                        durationMs={streamingReasoningMs}
+                        defaultOpen
+                      />
+                    )}
+                    {streamingSteps.length > 0 && <ToolTraceAccordion steps={streamingSteps} />}
+
+                    {streamingDelta ? (
+                      <div className="rounded-2xl border border-[#E5E7EB] bg-white p-4 sm:p-5 shadow-2xs">
+                        <FormattedMarkdown
+                          content={streamingParsed.body}
+                          className="text-[15px] leading-[1.7] text-[#111827]"
+                          onOpenDocCode={(code) => void handleOpenDocCode(code)}
+                        />
+                        <CalcNotesList notes={streamingParsed.notes} />
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-[#E5E7EB] bg-white px-4 py-3 text-xs text-[#4B5563] inline-flex items-center gap-2">
+                        <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[#004B8F] animate-pulse" />
+                        Trợ lý AI đang kiểm tra dữ liệu và đối chiếu văn bản…
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -817,6 +1354,19 @@ export default function AiHoiDapRoute() {
         {/* Bottom Floating Composer */}
         <div className="shrink-0 px-4 sm:px-6 pb-3 pt-1">
           <div className="mx-auto w-full max-w-3xl space-y-2">
+            {/* Active Work Context Bar */}
+            {activeWork && (
+              <ActiveWorkContextBar
+                activeWork={activeWork}
+                workPanelOpen={workPanelOpen}
+                onOpenWorkPanel={() => openRightPane(workPanelOpen ? "close" : "work")}
+                onClearWork={() => {
+                  setActiveWork(null);
+                  if (workPanelOpen) openRightPane("close");
+                }}
+              />
+            )}
+
             {/* Attached Files Strip */}
             {files.length > 0 && (
               <div className="rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2 shadow-2xs space-y-2">
@@ -832,36 +1382,66 @@ export default function AiHoiDapRoute() {
                 </button>
                 {filesExpanded && (
                   <div className="divide-y divide-[#E5E7EB] text-xs">
-                    {files.map((f) => (
-                      <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Badge className="bg-[#EBF4FC] text-[#004B8F] border border-[#004B8F]/25 font-mono text-[10.5px]">
-                            {f.file_code}
-                          </Badge>
-                          <span className="font-medium text-[#111827] truncate">{f.filename}</span>
-                          <span className="text-[11px] text-[#15803D]">Đã sẵn sàng</span>
-                          <span className="text-[11px] text-[#6B7280] tabular-nums">
-                            {f.segment_count} đoạn
-                          </span>
+                    {files.map((f) => {
+                      const isHeld = f.hold_status === "held";
+                      return (
+                        <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <Badge className="bg-[#EBF4FC] text-[#004B8F] border border-[#004B8F]/25 font-mono text-[10.5px]">
+                              {f.file_code}
+                            </Badge>
+                            <span className="font-medium text-[#111827] truncate max-w-[220px]">
+                              {f.filename}
+                            </span>
+                            {isHeld ? (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[11px] font-medium text-[#B91C1C]">
+                                <AlertTriangle aria-hidden="true" className="h-3 w-3" />
+                                Có dấu MẬT — đang cách ly
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-[#15803D]">Đã sẵn sàng</span>
+                            )}
+                            {f.attention_warning && (
+                              <span
+                                title={f.attention_warning.full}
+                                className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-[#A16207]"
+                              >
+                                <AlertTriangle aria-hidden="true" className="h-3 w-3" />
+                                {f.attention_warning.short}
+                              </span>
+                            )}
+                            <span className="text-[11px] text-[#6B7280] tabular-nums">
+                              {f.segment_count} đoạn
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {isHeld && (
+                              <button
+                                type="button"
+                                onClick={() => setHeldConfirmFile(f)}
+                                className="rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-[#B91C1C] hover:bg-rose-100"
+                              >
+                                Xác nhận dùng
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setTocFile(f)}
+                              className="rounded-md border border-[#E5E7EB] px-2 py-0.5 text-[11px] font-medium text-[#004B8F] hover:bg-[#EBF4FC]"
+                            >
+                              Xem mục lục
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveFile(f.id)}
+                              className="rounded-md px-2 py-0.5 text-[11px] text-[#B91C1C] hover:bg-rose-50"
+                            >
+                              Gỡ
+                            </button>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setTocFile(f)}
-                            className="rounded-md border border-[#E5E7EB] px-2 py-0.5 text-[11px] font-medium text-[#004B8F] hover:bg-[#EBF4FC]"
-                          >
-                            Xem mục lục
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleRemoveFile(f.id)}
-                            className="rounded-md px-2 py-0.5 text-[11px] text-[#B91C1C] hover:bg-rose-50"
-                          >
-                            Gỡ
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -917,16 +1497,30 @@ export default function AiHoiDapRoute() {
                   <Paperclip aria-hidden="true" className="h-4 w-4" />
                 </Button>
 
-                <Button
-                  type="button"
-                  size="icon"
-                  disabled={busy || !input.trim()}
-                  onClick={() => void handleSend()}
-                  aria-label="Gửi câu hỏi"
-                  className="h-8 w-8 rounded-lg bg-[#004B8F] hover:bg-[#003C73] disabled:bg-[#F3F4F6] disabled:text-[#6B7280] text-white"
-                >
-                  <ArrowUp aria-hidden="true" className="h-4 w-4" />
-                </Button>
+                {busy ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleStopGeneration()}
+                    aria-label="Dừng tạo phản hồi"
+                    className="h-8 gap-1.5 rounded-lg border-rose-300 bg-rose-50 px-3 text-xs font-semibold text-[#B91C1C] hover:bg-rose-100"
+                  >
+                    <Square aria-hidden="true" className="h-3 w-3 fill-current" />
+                    Dừng tạo phản hồi
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="icon"
+                    disabled={!input.trim()}
+                    onClick={() => void handleSend()}
+                    aria-label="Gửi câu hỏi"
+                    className="h-8 w-8 rounded-lg bg-[#004B8F] hover:bg-[#003C73] disabled:bg-[#F3F4F6] disabled:text-[#6B7280] text-white"
+                  >
+                    <ArrowUp aria-hidden="true" className="h-4 w-4" />
+                  </Button>
+                )}
               </div>
             </div>
 
@@ -936,6 +1530,96 @@ export default function AiHoiDapRoute() {
           </div>
         </div>
       </div>
+
+      {/* Pane 3: Mutually Exclusive Right Drawer (ChatArtifactPanel OR WorkContextPanel) */}
+      {artifactOpen && activeArtifact && (
+        <div
+          className={cn(
+            artifactExpanded
+              ? "fixed inset-0 z-40 bg-slate-100"
+              : "w-[46%] min-w-[400px] max-w-[820px] shrink-0 h-full",
+          )}
+        >
+          <ChatArtifactPanel
+            artifact={activeArtifact}
+            isStreaming={busy}
+            expanded={artifactExpanded}
+            onExpandedChange={setArtifactExpanded}
+            onSaved={handleArtifactSaved}
+            onClose={() => openRightPane("close")}
+          />
+        </div>
+      )}
+
+      {workPanelOpen && activeWork && (
+        <div className="w-[380px] xl:w-[420px] shrink-0 h-full">
+          <WorkContextPanel
+            activeWork={activeWork}
+            onSelectWork={(next) => handleSelectWorkRef(next, true)}
+            onDraftReplyPrompt={(prompt) => void handleSend(prompt)}
+            onClose={() => openRightPane("close")}
+            onWorkMutated={() => void refreshSidebarAndCards().catch(() => {})}
+          />
+        </div>
+      )}
+
+      {/* Confidential HELD Attachment Guard Dialog */}
+      <AlertDialog
+        open={Boolean(heldConfirmFile)}
+        onOpenChange={(open) => !open && setHeldConfirmFile(null)}
+      >
+        <AlertDialogContent className="bg-white border-[#E5E7EB]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-[#111827]">
+              Sử dụng tệp có dấu MẬT?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-[#4B5563] leading-relaxed">
+              Tệp <strong>{heldConfirmFile?.filename}</strong> có dấu chỉ mức độ bảo mật (MẬT / TỐI MẬT) nên hệ thống đang tự động cách ly, chưa gửi vào ngữ cảnh AI. Bạn chỉ nên bấm <strong>Vẫn sử dụng</strong> sau khi xác nhận đây là bản đã giải mật hoặc thuộc phạm vi được phép xử lý nội bộ.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              onClick={() => {
+                if (heldConfirmFile) {
+                  void handleRemoveFile(heldConfirmFile.id);
+                }
+                setHeldConfirmFile(null);
+              }}
+            >
+              Bỏ tệp
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (heldConfirmFile) {
+                  void handleApproveHeldFile(heldConfirmFile);
+                }
+              }}
+              className="bg-[#B91C1C] text-white hover:bg-rose-800"
+            >
+              Vẫn sử dụng
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Structured 6-Tag Feedback Dialog */}
+      <MessageCommentDialog
+        open={Boolean(commentDialogMsg)}
+        onOpenChange={(open) => !open && setCommentDialogMsg(null)}
+        initialRating={commentInitialRating}
+        initialTags={commentDialogMsg?.feedback?.[0]?.tags ?? []}
+        initialNote={commentDialogMsg?.feedback?.[0]?.comment ?? ""}
+        tags={
+          commentDialogMsg?.artifacts && commentDialogMsg.artifacts.length > 0
+            ? DRAFT_COMMENT_TAGS
+            : QA_COMMENT_TAGS
+        }
+        onSubmit={(rating, selectedTags, note) => {
+          if (commentDialogMsg) {
+            void handleSubmitFeedback(commentDialogMsg.id, rating, selectedTags, note);
+          }
+        }}
+      />
 
       <FileTocModal
         open={Boolean(tocFile)}

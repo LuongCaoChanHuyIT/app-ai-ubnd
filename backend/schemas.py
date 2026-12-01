@@ -408,6 +408,7 @@ class ConversationMessageSendRequest(TrimmedModel):
     air_gapped: bool = False
     edit_message_id: int | None = None
     regenerate_last: bool = False
+    work_context: dict[str, str | int | None] | None = None
 
 
 class MessageFeedbackRequest(TrimmedModel):
