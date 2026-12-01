@@ -5,6 +5,7 @@ const FORWARDED_REQUEST_HEADERS = [
   "authorization",
   "content-type",
   "cookie",
+  "last-event-id",
   "x-auth-token",
   "x-actor-email",
   "x-tenant-slug",
@@ -57,6 +58,7 @@ export async function proxyApiRequest(request: Request): Promise<Response> {
       "x-content-type-options",
       "content-security-policy",
       "cache-control",
+      "x-accel-buffering",
       "x-frame-options",
       "referrer-policy",
     ] as const;

@@ -225,6 +225,13 @@ export default function AiHoiDapRoute() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const activePromptRef = useRef<string>("");
+  const skipNextFetchForIdRef = useRef<string | null>(null);
+
+  const canApproveWork =
+    outlet?.currentUser?.role === "owner" ||
+    ["super_admin", "ward_admin", "agency_leader", "dept_head"].includes(
+      outlet?.currentUser?.rbac_role || "",
+    );
 
   const latestConversationArtifact = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -254,9 +261,21 @@ export default function AiHoiDapRoute() {
       setFiles([]);
       setActiveArtifact(null);
       setArtifactOpen(false);
+      setArtifactExpanded(false);
+      setActiveWork(null);
       setWorkPanelOpen(false);
       return;
     }
+    if (skipNextFetchForIdRef.current === activeConvParam) {
+      skipNextFetchForIdRef.current = null;
+      return;
+    }
+    // Switching conversations: clear stale right-pane context before loading the selected thread
+    setActiveArtifact(null);
+    setArtifactOpen(false);
+    setArtifactExpanded(false);
+    setActiveWork(null);
+    setWorkPanelOpen(false);
     let cancelled = false;
     void apiRequest<{
       conversation: AiConversationMeta;
@@ -321,6 +340,7 @@ export default function AiHoiDapRoute() {
       },
     );
     const cid = created.conversation.public_id;
+    skipNextFetchForIdRef.current = cid;
     setActiveConv(created.conversation);
     const next = new URLSearchParams(searchParams);
     next.set("id", cid);
@@ -1295,13 +1315,15 @@ export default function AiHoiDapRoute() {
                   );
                 })}
 
-                {pendingUserMessage && (
+                {(busy || pendingUserMessage) && (
                   <div className="space-y-3" role="status" aria-live="polite">
-                    <div className="flex justify-end">
-                      <div className="max-w-[80%] rounded-2xl rounded-tr-md bg-[#004B8F] px-4 py-3 text-[15px] text-white whitespace-pre-wrap">
-                        {pendingUserMessage}
+                    {pendingUserMessage && (
+                      <div className="flex justify-end">
+                        <div className="max-w-[80%] rounded-2xl rounded-tr-md bg-[#004B8F] px-4 py-3 text-[15px] text-white whitespace-pre-wrap">
+                          {pendingUserMessage}
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     {streamingReasoning && (
                       <ReasoningBox
@@ -1537,7 +1559,7 @@ export default function AiHoiDapRoute() {
           className={cn(
             artifactExpanded
               ? "fixed inset-0 z-40 bg-slate-100"
-              : "w-[46%] min-w-[400px] max-w-[820px] shrink-0 h-full",
+              : "fixed inset-0 z-40 bg-slate-100 lg:static lg:z-auto lg:w-[46%] lg:min-w-[400px] lg:max-w-[820px] shrink-0 h-full",
           )}
         >
           <ChatArtifactPanel
@@ -1552,9 +1574,10 @@ export default function AiHoiDapRoute() {
       )}
 
       {workPanelOpen && activeWork && (
-        <div className="w-[380px] xl:w-[420px] shrink-0 h-full">
+        <div className="fixed inset-0 z-40 bg-white lg:static lg:z-auto lg:w-[380px] xl:w-[420px] shrink-0 h-full">
           <WorkContextPanel
             activeWork={activeWork}
+            canApprove={canApproveWork}
             onSelectWork={(next) => handleSelectWorkRef(next, true)}
             onDraftReplyPrompt={(prompt) => void handleSend(prompt)}
             onClose={() => openRightPane("close")}

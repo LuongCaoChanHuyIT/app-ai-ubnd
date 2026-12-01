@@ -202,12 +202,35 @@ def _extract_clerical_metadata(text: str, filename: str, profile: dict[str, Any]
 
 
 def _extract_assigned_tokens(raw_assigned: str, extra_creator: str = "") -> list[str]:
-    tokens = [
-        p.strip().lower()
-        for p in re.split(r"[,;|\s]+", f"{raw_assigned} {extra_creator}")
-        if "@" in p
-    ]
-    return tokens
+    return list(
+        dict.fromkeys(
+            m.lower()
+            for m in re.findall(
+                r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+",
+                f"{raw_assigned} {extra_creator}",
+            )
+        )
+    )
+
+
+def _extract_task_participants(task: dict[str, Any]) -> list[str]:
+    raw_coords = task.get("coordinators_json") or task.get("coordinators") or ""
+    if isinstance(raw_coords, list):
+        coord_str = " ".join(str(c) for c in raw_coords)
+    else:
+        coord_str = str(raw_coords)
+    return _extract_assigned_tokens(str(task.get("assignee") or ""), coord_str)
+
+
+def _parse_iso_date_or_400(raw: str, label: str) -> date:
+    cleaned = (raw or "").strip()[:10]
+    try:
+        return date.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{label} không đúng định dạng ngày YYYY-MM-DD.",
+        ) from exc
 
 
 def _can_actor_see_dispatch_in_list(actor: ActorContext, row: dict[str, Any], is_outgoing: bool = False) -> bool:
@@ -287,6 +310,8 @@ def _load_accessible_doc_for_kind(
     actor: ActorContext,
     doc_kind: str,
     doc_id: int,
+    *,
+    enforce_dept_scope: bool = False,
 ) -> dict[str, Any]:
     kind = doc_kind.strip().lower()
     if kind not in {"den", "di"}:
@@ -315,8 +340,8 @@ def _load_accessible_doc_for_kind(
         assigned_emails=_extract_assigned_tokens("", str(doc.get("created_by") or "")),
         assigned_department_id=(
             str(doc.get("department_id") or "ALL")
-            if str(doc.get("status") or "") == "du_thao"
-            else None
+            if enforce_dept_scope or str(doc.get("status") or "") == "du_thao"
+            else ""
         ),
     )
     return doc
@@ -533,18 +558,16 @@ def get_incoming_delegate_suggestions(
         open_counts: dict[str, int] = {}
         for t_row in conn.execute(
             """
-            SELECT lower(assignee) AS em, COUNT(*) AS cnt
+            SELECT assignee
             FROM tasks
             WHERE upper(agency_id) = ?
               AND workflow_stage != 'da_xong'
               AND status != 'hoan_thanh'
-            GROUP BY lower(assignee)
             """,
             (doc_agency,),
         ).fetchall():
-            em_str = str(t_row["em"] or "").strip()
-            if em_str:
-                open_counts[em_str] = int(t_row["cnt"] or 0)
+            for tok in _extract_assigned_tokens(str(t_row["assignee"] or "")):
+                open_counts[tok] = open_counts.get(tok, 0) + 1
 
         users = conn.execute(
             """
@@ -1217,7 +1240,12 @@ def leader_approve_outgoing_dispatch(
         )
     now = utc_now_iso()
     with get_conn(actor.db_path) as conn:
-        doc = _load_accessible_doc_for_kind(conn, actor, "di", doc_id)
+        doc = _load_accessible_doc_for_kind(conn, actor, "di", doc_id, enforce_dept_scope=True)
+        if str(doc.get("status") or "") in {"thu_hoi", "hoan_thanh", "da_phat_hanh", "luu_tru"}:
+            raise HTTPException(
+                status_code=409,
+                detail="Không thể duyệt ký văn bản đi đã thu hồi, lưu kho hoặc đã hoàn thành phát hành.",
+            )
         conn.execute(
             """
             UPDATE outgoing_documents
@@ -1275,7 +1303,12 @@ def return_outgoing_dispatch(
     _require_task_approver(actor, "trả lại dự thảo văn bản đi")
     now = utc_now_iso()
     with get_conn(actor.db_path) as conn:
-        doc = _load_accessible_doc_for_kind(conn, actor, "di", doc_id)
+        doc = _load_accessible_doc_for_kind(conn, actor, "di", doc_id, enforce_dept_scope=True)
+        if str(doc.get("status") or "") in {"thu_hoi", "hoan_thanh", "da_phat_hanh"}:
+            raise HTTPException(
+                status_code=409,
+                detail="Không thể trả lại văn bản đi đã thu hồi hoặc đã phát hành.",
+            )
         conn.execute(
             """
             UPDATE outgoing_documents
@@ -1323,7 +1356,7 @@ def archive_outgoing_dispatch(
     _require_intake_actor(actor)
     now = utc_now_iso()
     with get_conn(actor.db_path) as conn:
-        _load_accessible_doc_for_kind(conn, actor, "di", doc_id)
+        _load_accessible_doc_for_kind(conn, actor, "di", doc_id, enforce_dept_scope=True)
         conn.execute(
             "UPDATE outgoing_documents SET status = 'luu_tru', updated_at = ? WHERE id = ?",
             (now, doc_id),
@@ -1352,7 +1385,7 @@ def recall_outgoing_dispatch(
     _require_intake_actor(actor)
     now = utc_now_iso()
     with get_conn(actor.db_path) as conn:
-        doc = _load_accessible_doc_for_kind(conn, actor, "di", doc_id)
+        doc = _load_accessible_doc_for_kind(conn, actor, "di", doc_id, enforce_dept_scope=True)
         conn.execute(
             """
             UPDATE outgoing_documents
@@ -1747,7 +1780,8 @@ def patch_task_v2(
             actor,
             resource_agency_id=str(t.get("agency_id") or "UBND"),
             security_level="thuong",
-            assigned_emails=_extract_assigned_tokens(str(t.get("assignee") or "")),
+            assigned_emails=_extract_task_participants(t),
+            assigned_department_id=str(t.get("department_id") or "ALL"),
         )
 
         next_stage = req.workflow_stage if req.workflow_stage is not None else str(t.get("workflow_stage") or "dang_xu_ly")
@@ -1999,14 +2033,22 @@ def delegate_task_v2(
             actor,
             resource_agency_id=str(t.get("agency_id") or "UBND"),
             security_level="thuong",
-            assigned_emails=_extract_assigned_tokens(str(t.get("assignee") or "")),
+            assigned_emails=_extract_task_participants(t),
+            assigned_department_id=str(t.get("department_id") or "ALL"),
         )
         parent_due = str(t.get("due_date") or "").strip()[:10]
-        if internal_due and parent_due and internal_due > parent_due:
-            raise HTTPException(
-                status_code=400,
-                detail="Hạn nội bộ không được muộn hơn hạn được giao.",
-            )
+        if internal_due:
+            internal_due_dt = _parse_iso_date_or_400(internal_due, "Hạn nội bộ")
+            if parent_due:
+                try:
+                    parent_due_dt = date.fromisoformat(parent_due)
+                except ValueError:
+                    parent_due_dt = None
+                if parent_due_dt is not None and internal_due_dt > parent_due_dt:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Hạn nội bộ không được muộn hơn hạn được giao.",
+                    )
 
         next_stage = (
             "moi_giao"
@@ -2031,6 +2073,16 @@ def delegate_task_v2(
                 task_id,
             ),
         )
+        if t.get("incoming_doc_id") is not None:
+            _record_doc_history(
+                conn,
+                doc_kind="den",
+                doc_id=int(t["incoming_doc_id"]),
+                actor=actor,
+                action="DELEGATE_TASK",
+                detail=f"Giao tiếp nhiệm vụ #{task_id} cho {lead_email}" + (f" (hạn nội bộ {internal_due})" if internal_due else ""),
+                now=now,
+            )
         task_agency = str(t.get("agency_id") or actor.agency_id or "UBND").upper()
         for rcpt in dict.fromkeys([lead_email, *clean_coords]):
             conn.execute(
@@ -2070,18 +2122,47 @@ def create_task_extension_request(
 ) -> dict[str, Any]:
     now = utc_now_iso()
     new_due = req.new_due_date.strip()[:10]
+    new_due_dt = _parse_iso_date_or_400(new_due, "Hạn đề nghị mới")
     with get_conn(actor.db_path) as conn:
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ.")
         t = dict(row)
+        participants = _extract_task_participants(t)
         assert_agency_and_security_access(
             actor,
             resource_agency_id=str(t.get("agency_id") or "UBND"),
             security_level="thuong",
-            assigned_emails=_extract_assigned_tokens(str(t.get("assignee") or "")),
+            assigned_emails=participants,
+            assigned_department_id=str(t.get("department_id") or "ALL"),
         )
+        is_manager = actor.role == "owner" or actor.rbac_role in {
+            "super_admin",
+            "ward_admin",
+            "agency_leader",
+            "dept_head",
+        }
+        if not is_manager and actor.email.lower() not in set(participants):
+            raise HTTPException(
+                status_code=403,
+                detail="Chỉ cán bộ được phân công thực hiện hoặc lãnh đạo phụ trách mới được gửi đề nghị gia hạn.",
+            )
+        if str(t.get("workflow_stage") or "") == "da_xong" or str(t.get("status") or "") == "hoan_thanh":
+            raise HTTPException(
+                status_code=409,
+                detail="Không thể xin gia hạn đối với nhiệm vụ đã hoàn thành.",
+            )
         old_due = str(t.get("due_date") or "").strip()[:10]
+        if old_due:
+            try:
+                old_due_dt = date.fromisoformat(old_due)
+            except ValueError:
+                old_due_dt = None
+            if old_due_dt is not None and new_due_dt <= old_due_dt:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Hạn gia hạn mới phải muộn hơn hạn xử lý hiện tại.",
+                )
         cur = conn.execute(
             """
             INSERT INTO task_extension_requests(
@@ -2138,7 +2219,8 @@ def decide_task_extension_request(
             actor,
             resource_agency_id=str(t.get("agency_id") or "UBND"),
             security_level="thuong",
-            assigned_emails=_extract_assigned_tokens(str(t.get("assignee") or "")),
+            assigned_emails=_extract_task_participants(t),
+            assigned_department_id=str(t.get("department_id") or "ALL"),
         )
         ext_row = conn.execute(
             "SELECT * FROM task_extension_requests WHERE id = ? AND task_id = ?",
@@ -2147,6 +2229,11 @@ def decide_task_extension_request(
         if not ext_row:
             raise HTTPException(status_code=404, detail="Không tìm thấy đề nghị gia hạn.")
         ext = dict(ext_row)
+        if str(ext.get("status") or "") != "cho_duyet":
+            raise HTTPException(
+                status_code=409,
+                detail="Đề nghị gia hạn này đã được xử lý trước đó.",
+            )
         next_status = "da_duyet" if req.approved else "tu_choi"
         conn.execute(
             """
@@ -2207,12 +2294,30 @@ def return_task_v2(
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ.")
         t = dict(row)
+        participants = _extract_task_participants(t)
         assert_agency_and_security_access(
             actor,
             resource_agency_id=str(t.get("agency_id") or "UBND"),
             security_level="thuong",
-            assigned_emails=_extract_assigned_tokens(str(t.get("assignee") or "")),
+            assigned_emails=participants,
+            assigned_department_id=str(t.get("department_id") or "ALL"),
         )
+        is_manager = actor.role == "owner" or actor.rbac_role in {
+            "super_admin",
+            "ward_admin",
+            "agency_leader",
+            "dept_head",
+        }
+        if not is_manager and actor.email.lower() not in set(participants):
+            raise HTTPException(
+                status_code=403,
+                detail="Chỉ cán bộ được phân công thực hiện hoặc lãnh đạo phụ trách mới được trả lại nhiệm vụ.",
+            )
+        if str(t.get("workflow_stage") or "") == "da_xong" or str(t.get("status") or "") == "hoan_thanh":
+            raise HTTPException(
+                status_code=409,
+                detail="Không thể trả lại nhiệm vụ đã hoàn thành.",
+            )
         conn.execute(
             """
             UPDATE tasks
@@ -2221,6 +2326,16 @@ def return_task_v2(
             """,
             (req.reason.strip(), now, task_id),
         )
+        if t.get("incoming_doc_id") is not None:
+            _record_doc_history(
+                conn,
+                doc_kind="den",
+                doc_id=int(t["incoming_doc_id"]),
+                actor=actor,
+                action="RETURN_TASK",
+                detail=f"Trả lại nhiệm vụ #{task_id}: {req.reason.strip()}",
+                now=now,
+            )
         _notify_task_approvers(
             conn,
             task=t,
@@ -2264,7 +2379,8 @@ def redo_task_v2(
             actor,
             resource_agency_id=str(t.get("agency_id") or "UBND"),
             security_level="thuong",
-            assigned_emails=_extract_assigned_tokens(str(t.get("assignee") or "")),
+            assigned_emails=_extract_task_participants(t),
+            assigned_department_id=str(t.get("department_id") or "ALL"),
         )
         if str(t.get("workflow_stage") or "") not in {"cho_duyet", "da_xong"}:
             raise HTTPException(
@@ -2282,16 +2398,25 @@ def redo_task_v2(
             """,
             (next_prog, next_reopen, req.points_to_fix.strip(), now, task_id),
         )
+        if t.get("incoming_doc_id") is not None:
+            _record_doc_history(
+                conn,
+                doc_kind="den",
+                doc_id=int(t["incoming_doc_id"]),
+                actor=actor,
+                action="REDO_TASK",
+                detail=f"Yêu cầu làm lại nhiệm vụ #{task_id} (lần {next_reopen}): {req.points_to_fix.strip()}",
+                now=now,
+            )
         task_agency = str(t.get("agency_id") or actor.agency_id or "UBND").upper()
-        assignee_em = str(t.get("assignee") or "").strip().lower()
-        if "@" in assignee_em:
+        for rcpt in _extract_assigned_tokens(str(t.get("assignee") or "")):
             conn.execute(
                 """
                 INSERT INTO notifications(recipient_email, agency_id, title, body, link_href, category, is_read, created_at)
                 VALUES (?, ?, ?, ?, '/van-ban/cong-viec?tab=can_lam', 'cong_viec', 0, ?)
                 """,
                 (
-                    assignee_em,
+                    rcpt,
                     task_agency,
                     f"Yêu cầu làm lại nhiệm vụ #{task_id} (lần {next_reopen})",
                     f"{t['title']} — Điểm cần sửa: {req.points_to_fix.strip()}",

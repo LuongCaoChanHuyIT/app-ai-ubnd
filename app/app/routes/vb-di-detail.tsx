@@ -64,14 +64,18 @@ export default function VbDiDetailPage() {
 
   const [reasonMode, setReasonMode] = useState<"return" | "recall" | null>(null);
   const [reasonText, setReasonText] = useState("");
+  const [dialogError, setDialogError] = useState("");
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
 
   const canLeaderApprove =
     ctx.currentUser?.role === "owner" ||
     ["super_admin", "ward_admin", "agency_leader"].includes(ctx.currentUser?.rbac_role || "");
 
+  const canApproveReturn =
+    canLeaderApprove || ctx.currentUser?.rbac_role === "dept_head";
+
   const canManageLifecycle =
-    canLeaderApprove ||
-    ["dept_head", "clerk"].includes(ctx.currentUser?.rbac_role || "");
+    canApproveReturn || ctx.currentUser?.rbac_role === "clerk";
 
   async function fetchNextIssueNumber(
     docType: string,
@@ -152,6 +156,7 @@ export default function VbDiDetailPage() {
         },
       );
       setDoc(res.document);
+      setHistoryRefreshKey((k) => k + 1);
       setStatusNotice("Đã cập nhật số phát hành văn bản đi.");
     } catch (err) {
       setErrorMsg(
@@ -173,6 +178,7 @@ export default function VbDiDetailPage() {
         { method: "POST", body: { note: "Lãnh đạo đồng ý duyệt ký phát hành" } },
       );
       setDoc(res.document);
+      setHistoryRefreshKey((k) => k + 1);
       setStatusNotice("Đã duyệt ký văn bản đi — chuyển Văn thư cấp số phát hành.");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Không thể duyệt ký văn bản.");
@@ -192,6 +198,7 @@ export default function VbDiDetailPage() {
         { method: "POST" },
       );
       setDoc(res.document);
+      setHistoryRefreshKey((k) => k + 1);
       setStatusNotice("Đã chuyển văn bản vào trạng thái Lưu kho.");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Không thể lưu trữ văn bản.");
@@ -204,6 +211,7 @@ export default function VbDiDetailPage() {
     e.preventDefault();
     if (!docId || !reasonMode || !reasonText.trim() || actionBusy) return;
     setActionBusy(true);
+    setDialogError("");
     setErrorMsg("");
     setStatusNotice("");
     try {
@@ -216,6 +224,7 @@ export default function VbDiDetailPage() {
         body: { reason: reasonText.trim() },
       });
       setDoc(res.document);
+      setHistoryRefreshKey((k) => k + 1);
       setStatusNotice(
         reasonMode === "return"
           ? "Đã trả lại dự thảo cho chuyên viên chỉnh sửa."
@@ -224,7 +233,7 @@ export default function VbDiDetailPage() {
       setReasonMode(null);
       setReasonText("");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Không thực hiện được thao tác.");
+      setDialogError(err instanceof Error ? err.message : "Không thực hiện được thao tác.");
     } finally {
       setActionBusy(false);
     }
@@ -429,7 +438,7 @@ export default function VbDiDetailPage() {
                   </div>
                   <Button
                     type="submit"
-                    disabled={saving}
+                    disabled={saving || !canManageLifecycle || doc.status === "thu_hoi" || doc.status === "luu_tru"}
                     className="w-full bg-[#15803D] hover:bg-[#166534] text-white font-semibold"
                   >
                     <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 mr-1.5" />
@@ -444,19 +453,20 @@ export default function VbDiDetailPage() {
                       Luân chuyển & Kiểm soát văn bản đi
                     </h3>
                     <div className="grid grid-cols-1 gap-2">
-                      {canLeaderApprove && doc.status !== "cho_phat_hanh" && doc.status !== "thu_hoi" && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={actionBusy}
-                          onClick={() => void handleLeaderApprove()}
-                          className="w-full justify-center gap-1.5 bg-[#004B8F] hover:bg-[#003B73] text-white text-xs"
-                        >
-                          <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5" />
-                          Lãnh đạo duyệt
-                        </Button>
-                      )}
-                      {doc.status !== "thu_hoi" && (
+                      {canLeaderApprove &&
+                        !["cho_phat_hanh", "thu_hoi", "hoan_thanh", "luu_tru"].includes(doc.status) && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={actionBusy}
+                            onClick={() => void handleLeaderApprove()}
+                            className="w-full justify-center gap-1.5 bg-[#004B8F] hover:bg-[#003B73] text-white text-xs"
+                          >
+                            <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5" />
+                            Lãnh đạo duyệt
+                          </Button>
+                        )}
+                      {canApproveReturn && doc.status !== "thu_hoi" && doc.status !== "hoan_thanh" && (
                         <Button
                           type="button"
                           size="sm"
@@ -465,6 +475,7 @@ export default function VbDiDetailPage() {
                           onClick={() => {
                             setReasonMode("return");
                             setReasonText("");
+                            setDialogError("");
                           }}
                           className="w-full justify-center gap-1.5 border-amber-300 text-[#A16207] hover:bg-amber-50 text-xs"
                         >
@@ -494,6 +505,7 @@ export default function VbDiDetailPage() {
                           onClick={() => {
                             setReasonMode("recall");
                             setReasonText("");
+                            setDialogError("");
                           }}
                           className="w-full justify-center gap-1.5 border-red-200 text-[#B91C1C] hover:bg-red-50 text-xs"
                         >
@@ -511,11 +523,20 @@ export default function VbDiDetailPage() {
               docKind="di"
               docId={doc.id}
               currentUserEmail={ctx.currentUser?.email || ""}
+              refreshKey={historyRefreshKey}
             />
           </>
         )}
 
-        <Dialog open={Boolean(reasonMode)} onOpenChange={(o) => !o && setReasonMode(null)}>
+        <Dialog
+          open={Boolean(reasonMode)}
+          onOpenChange={(o) => {
+            if (!o) {
+              setReasonMode(null);
+              setDialogError("");
+            }
+          }}
+        >
           <DialogContent className="sm:max-w-md bg-white border-[#E5E7EB]">
             <DialogHeader>
               <DialogTitle className="text-base font-bold text-[#111827]">
@@ -523,6 +544,11 @@ export default function VbDiDetailPage() {
               </DialogTitle>
             </DialogHeader>
             <form onSubmit={(e) => void handleSubmitReason(e)} className="space-y-3 text-xs">
+              {dialogError && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[#B91C1C]">
+                  {dialogError}
+                </div>
+              )}
               <div className="space-y-1">
                 <label htmlFor="di-action-reason" className="font-semibold">
                   {reasonMode === "return" ? "Nội dung yêu cầu chỉnh sửa" : "Lý do thu hồi văn bản"}

@@ -101,7 +101,7 @@ def create_nd30_draft(
     if not spec:
         raise HTTPException(
             status_code=404,
-            detail=f"Loại văn bản '{slug}' không thuộc danh mục 15 mẫu Nghị định 30/2020/NĐ-CP.",
+            detail=f"Loại văn bản '{slug}' không thuộc danh mục mẫu văn bản Nghị định 30/2020/NĐ-CP & Nghị định 124/2020/NĐ-CP.",
         )
 
     now = utc_now_iso()
@@ -162,12 +162,13 @@ def create_nd30_draft(
                 agency_id=actor.agency_id.upper(),
             )
         content = built["draft_text"]
+        audit_agency = "UBND" if slug.startswith("kn-") else actor.agency_id.upper()
         audit = audit_nd30_draft(
             department_id=dept["code"],
             doc_type=spec["doc_type"],
             draft_text=content,
             db_path=actor.db_path,
-            agency_id=actor.agency_id.upper(),
+            agency_id=audit_agency,
         )
         cur = conn.execute(
             """
@@ -204,12 +205,13 @@ def get_nd30_draft(
 ) -> dict[str, Any]:
     with get_conn(actor.db_path) as conn:
         draft = _load_accessible_draft(conn, actor, draft_id)
+    audit_agency = "UBND" if str(draft["doc_slug"]).startswith("kn-") else str(draft["agency_id"] or "UBND")
     audit = audit_nd30_draft(
         department_id=str(draft["department_id"] or "VP"),
         doc_type=str(draft["doc_type"]),
         draft_text=str(draft["content"]),
         db_path=actor.db_path,
-        agency_id=str(draft["agency_id"] or "UBND"),
+        agency_id=audit_agency,
     )
     return {"draft": draft, "audit": audit}
 
@@ -227,12 +229,13 @@ def patch_nd30_draft(
         next_content = req.content if req.content is not None else str(draft["content"])
         next_status = req.status.strip() if req.status is not None else str(draft["status"])
 
+        audit_agency = "UBND" if str(draft["doc_slug"]).startswith("kn-") else str(draft["agency_id"] or "UBND")
         audit = audit_nd30_draft(
             department_id=str(draft["department_id"] or "VP"),
             doc_type=str(draft["doc_type"]),
             draft_text=next_content,
             db_path=actor.db_path,
-            agency_id=str(draft["agency_id"] or "UBND"),
+            agency_id=audit_agency,
         )
         conn.execute(
             """
@@ -328,24 +331,35 @@ def run_nd30_draft_copilot(
             added = _formalize_instruction_clause(req.instruction, req.reference_file_text)
             merged_clauses = (existing_body[:4] + added)[:7]
 
-        rebuilt = build_nd30_draft(
-            department=dept,
-            doc_type=str(draft["doc_type"]),
-            title=str(draft["title"]),
-            key_points="\n".join(merged_clauses),
-            actor_email=actor.email,
-            authority_mode="auto",
-            db_path=actor.db_path,
-            custom_body_lines=merged_clauses,
-            agency_id=str(draft["agency_id"] or "UBND"),
-        )
+        is_nd124 = str(draft["doc_slug"]).startswith("kn-")
+        if is_nd124:
+            rebuilt = build_nd124_complaint_draft(
+                slug=str(draft["doc_slug"]),
+                department=dept,
+                title=str(draft["title"]),
+                key_points="\n".join(merged_clauses),
+                db_path=actor.db_path,
+                agency_id="UBND",
+            )
+        else:
+            rebuilt = build_nd30_draft(
+                department=dept,
+                doc_type=str(draft["doc_type"]),
+                title=str(draft["title"]),
+                key_points="\n".join(merged_clauses),
+                actor_email=actor.email,
+                authority_mode="auto",
+                db_path=actor.db_path,
+                custom_body_lines=merged_clauses,
+                agency_id=str(draft["agency_id"] or "UBND"),
+            )
         new_content = rebuilt["draft_text"]
         audit = audit_nd30_draft(
             department_id=str(draft["department_id"] or "VP"),
             doc_type=str(draft["doc_type"]),
             draft_text=new_content,
             db_path=actor.db_path,
-            agency_id=str(draft["agency_id"] or "UBND"),
+            agency_id="UBND" if is_nd124 else str(draft["agency_id"] or "UBND"),
         )
         conn.execute(
             "UPDATE draft_documents SET content = ?, audit_score = ?, updated_at = ? WHERE id = ?",

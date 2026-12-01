@@ -56,6 +56,7 @@ const STAGE_LABEL_MAP: Record<string, string> = {
   moi_giao: "Chưa bắt đầu",
   dang_xu_ly: "Đang xử lý",
   cho_duyet: "Chờ duyệt",
+  tra_lai: "Đã trả lại",
   da_xong: "Đã xong",
 };
 
@@ -103,12 +104,14 @@ export function ActiveWorkContextBar({
 
 export function WorkContextPanel({
   activeWork,
+  canApprove = false,
   onSelectWork,
   onDraftReplyPrompt,
   onClose,
   onWorkMutated,
 }: {
   activeWork: WorkRefItem;
+  canApprove?: boolean;
   onSelectWork: (next: WorkRefItem) => void;
   onDraftReplyPrompt: (prompt: string) => void;
   onClose: () => void;
@@ -271,7 +274,7 @@ export function WorkContextPanel({
                           Nộp kết quả
                         </Button>
                       )}
-                    {currentTask.workflow_stage === "cho_duyet" && (
+                    {canApprove && currentTask.workflow_stage === "cho_duyet" && (
                       <Button
                         type="button"
                         size="sm"

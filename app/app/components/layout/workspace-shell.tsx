@@ -279,6 +279,7 @@ export function WorkspaceShell({
     let es: EventSource | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let retryDelayMs = 2000;
+    let lastEventId = 0;
 
     function connectNotificationStream() {
       if (cancelled || !(typeof window !== "undefined" && "EventSource" in window)) {
@@ -286,12 +287,21 @@ export function WorkspaceShell({
       }
       try {
         const base = resolveClientApiBase();
-        const streamUrl = `${base}/api/me/notifications/stream`;
+        const streamUrl =
+          lastEventId > 0
+            ? `${base}/api/me/notifications/stream?since_id=${lastEventId}`
+            : `${base}/api/me/notifications/stream`;
         es = new EventSource(streamUrl, { withCredentials: true });
         es.addEventListener("ready", (ev) => {
           retryDelayMs = 2000;
           try {
-            const payload = JSON.parse((ev as MessageEvent).data) as { unread_count?: number };
+            const payload = JSON.parse((ev as MessageEvent).data) as {
+              unread_count?: number;
+              latest_id?: number;
+            };
+            if (typeof payload.latest_id === "number" && payload.latest_id > lastEventId) {
+              lastEventId = payload.latest_id;
+            }
             if (!cancelled && typeof payload.unread_count === "number") {
               setUnreadCount(payload.unread_count);
             }
@@ -308,6 +318,9 @@ export function WorkspaceShell({
             };
             if (!cancelled && payload.notification) {
               const incoming = payload.notification;
+              if (incoming.id > lastEventId) {
+                lastEventId = incoming.id;
+              }
               setNotifications((prev) =>
                 prev.some((n) => n.id === incoming.id) ? prev : [incoming, ...prev].slice(0, 6),
               );
@@ -343,6 +356,12 @@ export function WorkspaceShell({
       if (retryTimer) clearTimeout(retryTimer);
     };
   }, [actorEmail, activeTenantSlug, currentUser.home_launcher_mode]);
+
+  useEffect(() => {
+    if (!liveToast) return;
+    const t = setTimeout(() => setLiveToast(null), 12000);
+    return () => clearTimeout(t);
+  }, [liveToast]);
 
   const optimisticDeptParam = navigation.location
     ? new URLSearchParams(navigation.location.search).get("dept")
@@ -903,7 +922,7 @@ export function WorkspaceShell({
               <p className="text-[#4B5563] line-clamp-2">{liveToast.body}</p>
             )}
             <Link
-              to={liveToast.link_href || "/thong-bao"}
+              to={liveToast.link_href || "/van-ban/thong-bao"}
               onClick={() => setLiveToast(null)}
               className="inline-block font-semibold text-[#004B8F] hover:underline"
             >

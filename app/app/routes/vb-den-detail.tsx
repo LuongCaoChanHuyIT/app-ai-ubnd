@@ -86,6 +86,8 @@ export default function VbDenDetailPage() {
   const [delegateInternalDue, setDelegateInternalDue] = useState("");
   const [delegateNote, setDelegateNote] = useState("");
   const [delegating, setDelegating] = useState(false);
+  const [dialogError, setDialogError] = useState("");
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
 
   const canAssign =
     ctx.currentUser?.role === "owner" ||
@@ -156,6 +158,7 @@ export default function VbDenDetailPage() {
       });
       setNote("");
       setStatusNotice("Đã phân công xử lý và thông báo cho cán bộ chủ trì.");
+      setHistoryRefreshKey((k) => k + 1);
       await loadDetail();
     } catch (err) {
       setErrorMsg(
@@ -171,10 +174,11 @@ export default function VbDenDetailPage() {
     if (!delegateTask || !delegateLead.trim() || delegating) return;
     const dueErr = validateInternalDueDate(delegateInternalDue, delegateTask.due_date);
     if (dueErr) {
-      setErrorMsg(dueErr);
+      setDialogError(dueErr);
       return;
     }
     setDelegating(true);
+    setDialogError("");
     setErrorMsg("");
     setStatusNotice("");
     try {
@@ -193,9 +197,10 @@ export default function VbDenDetailPage() {
       });
       setDelegateTask(null);
       setStatusNotice("Đã giao tiếp việc trong phòng cho chuyên viên phụ trách.");
+      setHistoryRefreshKey((k) => k + 1);
       await loadDetail();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Không thể giao tiếp việc.");
+      setDialogError(err instanceof Error ? err.message : "Không thể giao tiếp việc.");
     } finally {
       setDelegating(false);
     }
@@ -210,6 +215,7 @@ export default function VbDenDetailPage() {
         method: "PATCH",
         body: { status: nextStatus },
       });
+      setHistoryRefreshKey((k) => k + 1);
       await loadDetail();
     } catch (err) {
       setErrorMsg(
@@ -372,8 +378,15 @@ export default function VbDenDetailPage() {
                                 setDelegateTask(t);
                                 setDelegateLead(candidates[0]?.email || "");
                                 setDelegateCoords((t.coordinators || []).join(", "));
-                                setDelegateInternalDue(suggestedInternalDue || t.internal_due_date || t.due_date || "");
+                                const rawPrefill =
+                                  suggestedInternalDue || t.internal_due_date || t.due_date || "";
+                                const clampedPrefill =
+                                  t.due_date && rawPrefill && rawPrefill > t.due_date
+                                    ? t.due_date
+                                    : rawPrefill;
+                                setDelegateInternalDue(clampedPrefill);
                                 setDelegateNote(t.delegation_note || "");
+                                setDialogError("");
                               }}
                               className="h-7 gap-1 border-[#004B8F]/30 text-[#004B8F] hover:bg-[#EBF4FC] text-[11px]"
                             >
@@ -495,11 +508,20 @@ export default function VbDenDetailPage() {
               docKind="den"
               docId={doc.id}
               currentUserEmail={ctx.currentUser?.email || ""}
+              refreshKey={historyRefreshKey}
             />
           </>
         )}
 
-        <Dialog open={Boolean(delegateTask)} onOpenChange={(o) => !o && setDelegateTask(null)}>
+        <Dialog
+          open={Boolean(delegateTask)}
+          onOpenChange={(o) => {
+            if (!o) {
+              setDelegateTask(null);
+              setDialogError("");
+            }
+          }}
+        >
           <DialogContent className="sm:max-w-md bg-white border-[#E5E7EB]">
             <DialogHeader>
               <DialogTitle className="text-base font-bold text-[#111827]">
@@ -507,6 +529,11 @@ export default function VbDenDetailPage() {
               </DialogTitle>
             </DialogHeader>
             <form onSubmit={(e) => void handleDelegateSubmit(e)} className="space-y-3 text-xs">
+              {dialogError && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[#B91C1C]">
+                  {dialogError}
+                </div>
+              )}
               <div className="space-y-1">
                 <label htmlFor="del-lead" className="font-semibold">
                   Chuyên viên chủ trì (Email)

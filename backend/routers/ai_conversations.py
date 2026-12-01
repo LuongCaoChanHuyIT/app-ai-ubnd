@@ -55,6 +55,25 @@ _SENSITIVE_ARTIFACTS: dict[str, dict[str, Any]] = {}
 _SENSITIVE_NEXT_ID = 100_000
 _ACTIVE_RUNS_LOCK = threading.Lock()
 _ACTIVE_RUNS: dict[str, dict[str, Any]] = {}
+_COMPLETED_RUNS: dict[str, float] = {}
+
+
+def _extract_email_tokens(raw: str) -> list[str]:
+    return list(
+        dict.fromkeys(
+            m.lower()
+            for m in re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+", str(raw or ""))
+        )
+    )
+
+
+def _extract_task_emails(row: dict[str, Any]) -> list[str]:
+    raw_coords = row.get("coordinators_json") or row.get("coordinators") or ""
+    if isinstance(raw_coords, list):
+        coord_str = " ".join(str(c) for c in raw_coords)
+    else:
+        coord_str = str(raw_coords)
+    return _extract_email_tokens(f"{row.get('assignee') or ''} {coord_str}")
 
 _DRAFT_INTENT_RE = re.compile(
     r"\b(?:soạn(?:\s+thảo)?|soan(?:\s+thao)?|dự\s+thảo|du\s+thao|lập|lap|viết|viet)\s+"
@@ -249,12 +268,13 @@ def detect_confidential_marker(
 ) -> bool:
     if (explicit_security_level or "").strip().lower() in {"mat", "toi_mat"}:
         return True
+    norm_filename = unicodedata.normalize("NFC", filename or "")
     if re.search(
         r"(?i)(?:^|[\s_\-\[\(])(tối\s*mật|tuyệt\s*mật|độ\s*mật|mật)(?:$|[\s_\-\]\).])",
-        filename or "",
+        norm_filename,
     ):
         return True
-    head = (extracted_text or "")[:600]
+    head = unicodedata.normalize("NFC", (extracted_text or "")[:600])
     if re.search(r"(?m)^\s*\[?\s*(TỐI\s*MẬT|TUYỆT\s*MẬT|MẬT)\s*\]?\s*$", head):
         return True
     if re.search(
@@ -429,14 +449,17 @@ _TASK_STAGE_LABELS = {
     "moi_giao": "Chưa bắt đầu",
     "dang_xu_ly": "Đang xử lý",
     "cho_duyet": "Chờ duyệt",
+    "tra_lai": "Đã trả lại",
     "da_xong": "Đã xong",
 }
 
 _INCOMING_STATUS_LABELS = {
-    "moi_den": "Mới đến / Chờ trình",
-    "cho_duyet": "Chờ lãnh đạo giao",
+    "tiep_nhan": "Mới tiếp nhận / Chờ trình",
+    "cho_phan_cong": "Chờ lãnh đạo giao",
+    "da_phan_cong": "Đã phân công",
     "dang_xu_ly": "Đang xử lý",
     "da_xu_ly": "Đã xử lý",
+    "thu_hoi": "Đã thu hồi",
 }
 
 
@@ -495,7 +518,18 @@ def _resolve_work_refs_and_grounding(
                     t_row = None
                 if t_row:
                     td = dict(t_row)
-                    if str(td.get("agency_id") or "UBND").upper() == actor.agency_id.upper() or actor.role == "owner":
+                    task_allowed = True
+                    try:
+                        assert_agency_and_security_access(
+                            actor,
+                            resource_agency_id=str(td.get("agency_id") or "UBND"),
+                            security_level="thuong",
+                            assigned_emails=_extract_task_emails(td),
+                            assigned_department_id=str(td.get("department_id") or "ALL"),
+                        )
+                    except HTTPException:
+                        task_allowed = False
+                    if task_allowed:
                         ref_item = _task_row_to_work_ref(td)
                         _add_ref(ref_item)
                         context_lines.append(
@@ -515,7 +549,18 @@ def _resolve_work_refs_and_grounding(
                     d_row = None
                 if d_row:
                     dd = dict(d_row)
-                    if str(dd.get("agency_id") or "UBND").upper() == actor.agency_id.upper() or actor.role == "owner":
+                    doc_allowed = True
+                    try:
+                        assert_agency_and_security_access(
+                            actor,
+                            resource_agency_id=str(dd.get("agency_id") or "UBND"),
+                            security_level=str(dd.get("security_level") or "thuong"),
+                            assigned_emails=_extract_email_tokens(str(dd.get("assigned_to") or "")),
+                            assigned_department_id=str(dd.get("department_id") or "ALL"),
+                        )
+                    except HTTPException:
+                        doc_allowed = False
+                    if doc_allowed:
                         doc_ref = _incoming_row_to_work_ref(dd)
                         if not refs:
                             _add_ref(doc_ref)
@@ -598,6 +643,36 @@ def get_ai_work_context(
     sibling_tasks: list[dict[str, Any]] = []
     reply_dispatches: list[dict[str, Any]] = []
 
+    def _filter_reply_dispatches(rows: list[Any]) -> list[dict[str, Any]]:
+        allowed_items: list[dict[str, Any]] = []
+        for raw in rows:
+            rd = dict(raw)
+            try:
+                assert_agency_and_security_access(
+                    actor,
+                    resource_agency_id=str(rd.get("agency_id") or "UBND"),
+                    security_level=str(rd.get("security_level") or "thuong"),
+                    assigned_emails=_extract_email_tokens(str(rd.get("created_by") or "")),
+                    assigned_department_id=(
+                        str(rd.get("department_id") or "ALL")
+                        if str(rd.get("status") or "") == "du_thao"
+                        else ""
+                    ),
+                )
+            except HTTPException:
+                continue
+            allowed_items.append(
+                {
+                    "id": rd["id"],
+                    "doc_number": rd["doc_number"],
+                    "doc_type": rd["doc_type"],
+                    "summary": rd["summary"],
+                    "status": rd["status"],
+                    "issued_date": rd["issued_date"],
+                }
+            )
+        return allowed_items
+
     with get_conn(actor.db_path) as conn:
         resolved_doc_id = incoming_doc_id
         if task_id is not None:
@@ -609,7 +684,8 @@ def get_ai_work_context(
                 actor,
                 resource_agency_id=str(td.get("agency_id") or "UBND"),
                 security_level="thuong",
-                assigned_emails=[str(td.get("assignee") or "").lower()],
+                assigned_emails=_extract_task_emails(td),
+                assigned_department_id=str(td.get("department_id") or "ALL"),
             )
             task_out = td
             if resolved_doc_id is None and td.get("incoming_doc_id") is not None:
@@ -625,38 +701,48 @@ def get_ai_work_context(
                     actor,
                     resource_agency_id=str(dd.get("agency_id") or "UBND"),
                     security_level=str(dd.get("security_level") or "thuong"),
-                    assigned_emails=[str(dd.get("assigned_to") or "").lower()],
+                    assigned_emails=_extract_email_tokens(str(dd.get("assigned_to") or "")),
                     assigned_department_id=str(dd.get("department_id") or "ALL"),
                 )
                 incoming_out = dd
-                sibling_tasks = [
-                    dict(r)
-                    for r in conn.execute(
-                        "SELECT * FROM tasks WHERE incoming_doc_id = ? ORDER BY id DESC",
-                        (resolved_doc_id,),
-                    ).fetchall()
-                ]
-                reply_dispatches = [
-                    dict(r)
-                    for r in conn.execute(
+                raw_siblings = conn.execute(
+                    "SELECT * FROM tasks WHERE incoming_doc_id = ? ORDER BY id DESC",
+                    (resolved_doc_id,),
+                ).fetchall()
+                for r in raw_siblings:
+                    sd = dict(r)
+                    try:
+                        assert_agency_and_security_access(
+                            actor,
+                            resource_agency_id=str(sd.get("agency_id") or "UBND"),
+                            security_level="thuong",
+                            assigned_emails=_extract_task_emails(sd),
+                            assigned_department_id=str(sd.get("department_id") or "ALL"),
+                        )
+                        sibling_tasks.append(sd)
+                    except HTTPException:
+                        continue
+                reply_dispatches = _filter_reply_dispatches(
+                    conn.execute(
                         """
-                        SELECT id, issue_number AS doc_number, doc_type, title AS summary, status, created_at AS issued_date
+                        SELECT id, issue_number AS doc_number, doc_type, title AS summary, status,
+                               created_at AS issued_date, agency_id, security_level, department_id, created_by
                         FROM outgoing_documents WHERE incoming_doc_id = ? ORDER BY id DESC
                         """,
                         (resolved_doc_id,),
                     ).fetchall()
-                ]
+                )
         elif task_out is not None:
-            reply_dispatches = [
-                dict(r)
-                for r in conn.execute(
+            reply_dispatches = _filter_reply_dispatches(
+                conn.execute(
                     """
-                    SELECT id, issue_number AS doc_number, doc_type, title AS summary, status, created_at AS issued_date
+                    SELECT id, issue_number AS doc_number, doc_type, title AS summary, status,
+                           created_at AS issued_date, agency_id, security_level, department_id, created_by
                     FROM outgoing_documents WHERE task_id = ? ORDER BY id DESC
                     """,
                     (task_out["id"],),
                 ).fetchall()
-            ]
+            )
             sibling_tasks = [task_out]
 
     return {
@@ -807,7 +893,18 @@ def get_conversation_detail(
             for f in files:
                 f.pop("extracted_text", None)
                 f.pop("tables", None)
-            msgs = [_serialize_conv_msg(m) for m in conv["messages"]]
+            msgs = []
+            for m in conv["messages"]:
+                sm = _serialize_conv_msg(m)
+                if sm["artifacts"]:
+                    hydrated: list[dict[str, Any]] = []
+                    for a in sm["artifacts"]:
+                        if isinstance(a, dict) and a.get("artifact_id"):
+                            ak = f"{actor.tenant_slug}::{actor.email.lower()}::{a['artifact_id']}"
+                            live_art = _SENSITIVE_ARTIFACTS.get(ak)
+                            hydrated.append(_serialize_artifact_row(live_art) if live_art else a)
+                    sm["artifacts"] = hydrated
+                msgs.append(sm)
             meta = {k: v for k, v in conv.items() if k not in {"files", "messages"}}
         return {"conversation": meta, "files": files, "messages": msgs}
 
@@ -900,7 +997,20 @@ def delete_conversation(
 ) -> dict[str, Any]:
     if conv_id.startswith("ephem_"):
         with _SENSITIVE_LOCK:
-            existed = _SENSITIVE_CONVS.pop(_ephem_key(actor, conv_id), None) is not None
+            popped = _SENSITIVE_CONVS.pop(_ephem_key(actor, conv_id), None)
+            existed = popped is not None
+            user_prefix = f"{actor.tenant_slug}::{actor.email.lower()}::"
+            art_ids_to_drop: set[str] = set()
+            if popped:
+                for m in popped.get("messages", []):
+                    for a in m.get("artifacts", []) or []:
+                        if isinstance(a, dict) and a.get("artifact_id"):
+                            art_ids_to_drop.add(f"{user_prefix}{a['artifact_id']}")
+            for ak, av in list(_SENSITIVE_ARTIFACTS.items()):
+                if ak in art_ids_to_drop or (
+                    ak.startswith(user_prefix) and av.get("conv_public_id") == conv_id
+                ):
+                    _SENSITIVE_ARTIFACTS.pop(ak, None)
         log_audit(actor.email, actor.department_id, "AI", "WIPE_SENSITIVE_SESSION", "Đã hủy trắng phiên nhạy cảm khỏi RAM", actor.db_path)
         return {"deleted": True, "sensitive_wiped": existed}
 
@@ -1032,11 +1142,20 @@ def approve_held_conversation_file(
             if not target:
                 raise HTTPException(status_code=404, detail="Không tìm thấy tệp đính kèm.")
             target["hold_status"] = "ready"
+            target_filename = str(target.get("filename") or "")
             files_out = [_serialize_conv_file(x) for x in conv["files"]]
         for fo in files_out:
             fo.pop("extracted_text", None)
             fo.pop("tables", None)
         approved = next(fo for fo in files_out if fo["id"] == file_id)
+        log_audit(
+            actor.email,
+            actor.department_id,
+            "AI",
+            "APPROVE_HELD_FILE",
+            f"Phê duyệt đưa tệp có dấu MẬT #{file_id} ({target_filename}) vào ngữ cảnh AI trong phiên nhạy cảm {conv_id}",
+            actor.db_path,
+        )
         return {"file": approved, "files": files_out}
 
     with get_conn(actor.db_path) as conn:
@@ -1181,8 +1300,10 @@ def send_conversation_message(
             if ephem_art:
                 _SENSITIVE_ARTIFACTS[f"{actor.tenant_slug}::{actor.email.lower()}::{ephem_art['artifact_id']}"] = {
                     **ephem_art,
+                    "conv_public_id": conv_id,
+                    "tenant_slug": actor.tenant_slug,
                     "owner_email": actor.email.lower(),
-                    "agency_id": actor.agency_id,
+                    "agency_id": actor.agency_id.upper(),
                 }
             if conv["title"] == "Cuộc trò chuyện mới":
                 conv["title"] = prompt_text[:72]
@@ -1575,8 +1696,10 @@ def stream_conversation_message(
                                     f"{actor.tenant_slug}::{actor.email.lower()}::{built_stream_art['artifact_id']}"
                                 ] = {
                                     **built_stream_art,
+                                    "conv_public_id": conv_id,
+                                    "tenant_slug": actor.tenant_slug,
                                     "owner_email": actor.email.lower(),
-                                    "agency_id": actor.agency_id,
+                                    "agency_id": actor.agency_id.upper(),
                                 }
                             conv_ref["title"] = next_title
                             conv_ref["mode"] = synth["mode"]
@@ -1689,6 +1812,12 @@ def stream_conversation_message(
             yield _sse_frame("done", detail)
         finally:
             with _ACTIVE_RUNS_LOCK:
+                if run_state.get("saved"):
+                    _COMPLETED_RUNS[run_id] = time.monotonic()
+                    if len(_COMPLETED_RUNS) > 512:
+                        oldest = sorted(_COMPLETED_RUNS.items(), key=lambda kv: kv[1])[:128]
+                        for old_k, _ in oldest:
+                            _COMPLETED_RUNS.pop(old_k, None)
                 if _ACTIVE_RUNS.get(run_key) is run_state:
                     _ACTIVE_RUNS.pop(run_key, None)
 
@@ -1726,12 +1855,13 @@ def cancel_conversation_run(
 
     with _ACTIVE_RUNS_LOCK:
         active = _ACTIVE_RUNS.get(run_key)
+        already_completed = bool(req.run_id and req.run_id in _COMPLETED_RUNS)
         if active is not None:
             active["cancelled"] = True
             if not active.get("saved") and prompt_fallback:
                 active["saved"] = True
                 need_persist_fallback = True
-        elif prompt_fallback:
+        elif prompt_fallback and not already_completed:
             need_persist_fallback = True
 
     if need_persist_fallback and prompt_fallback:
@@ -1878,122 +2008,9 @@ def _load_owned_artifact_or_404(conn: Any, actor: ActorContext, artifact_id: str
     row = conn.execute(
         """
         SELECT * FROM chat_artifacts
-        WHERE artifact_id = ? AND lower(owner_email) = ? AND agency_id = ?
+        WHERE artifact_id = ? AND lower(owner_email) = ? AND upper(agency_id) = ?
         """,
-        (artifact_id, actor.email.lower(), actor.agency_id),
-    ).fetchone()
-    if not row:
-        raise HTTPException(status_code=404, detail="Không tìm thấy bản thảo văn bản.")
-    return dict(row)
-
-
-@router.get("/artifacts/{artifact_id}")
-def get_chat_artifact(
-    artifact_id: str,
-    actor: ActorContext = Depends(get_actor),
-) -> dict[str, Any]:
-    with _SENSITIVE_LOCK:
-        ep = _SENSITIVE_ARTIFACTS.get(artifact_id)
-        if ep is not None:
-            if (
-                ep.get("owner_email") != actor.email.lower()
-                or ep.get("agency_id") != actor.agency_id
-                or ep.get("tenant_slug") != actor.tenant_slug
-            ):
-                raise HTTPException(status_code=404, detail="Không tìm thấy bản thảo văn bản.")
-            return {"artifact": _serialize_artifact_row(ep)}
-
-    with get_conn(actor.db_path) as conn:
-        art = _load_owned_artifact_or_404(conn, actor, artifact_id)
-    return {"artifact": _serialize_artifact_row(art)}
-
-
-@router.patch("/artifacts/{artifact_id}")
-def patch_chat_artifact(
-    artifact_id: str,
-    req: ChatArtifactPatchRequest,
-    actor: ActorContext = Depends(get_actor),
-) -> dict[str, Any]:
-    now = utc_now_iso()
-    with _SENSITIVE_LOCK:
-        ep = _SENSITIVE_ARTIFACTS.get(artifact_id)
-        if ep is not None:
-            if (
-                ep.get("owner_email") != actor.email.lower()
-                or ep.get("agency_id") != actor.agency_id
-                or ep.get("tenant_slug") != actor.tenant_slug
-            ):
-                raise HTTPException(status_code=404, detail="Không tìm thấy bản thảo văn bản.")
-            ep["title"] = (req.title.strip() if req.title and req.title.strip() else str(ep["title"]))[:240]
-            ep["content"] = req.content
-            ep["html_preview"] = render_official_artifact_html(
-                req.content, str(ep.get("doc_type") or "Công văn"), actor.agency_id
-            )
-            ep["version_no"] = int(ep.get("version_no") or 1) + 1
-            ep["updated_at"] = now
-            return {"artifact": _serialize_artifact_row(ep)}
-
-    with get_conn(actor.db_path) as conn:
-        art = _load_owned_artifact_or_404(conn, actor, artifact_id)
-        next_title = (req.title.strip() if req.title and req.title.strip() else str(art["title"]))[:240]
-        next_version = int(art["version_no"] or 1) + 1
-        next_html = render_official_artifact_html(
-            req.content, str(art["doc_type"] or "Công văn"), str(art["agency_id"] or "UBND")
-        )
-        conn.execute(
-            """
-            UPDATE chat_artifacts
-            SET title = ?, content = ?, html_preview = ?, version_no = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (next_title, req.content, next_html, next_version, now, art["id"]),
-        )
-        conn.commit()
-        updated = _load_owned_artifact_or_404(conn, actor, artifact_id)
-    return {"artifact": _serialize_artifact_row(updated)}
-
-
-@router.get("/artifacts/{artifact_id}/docx")
-def export_chat_artifact_docx(
-    artifact_id: str,
-    actor: ActorContext = Depends(get_actor),
-) -> Response:
-    art_data: dict[str, Any] | None = None
-    with _SENSITIVE_LOCK:
-        ep = _SENSITIVE_ARTIFACTS.get(artifact_id)
-        if ep is not None:
-            if (
-                ep.get("owner_email") != actor.email.lower()
-                or ep.get("agency_id") != actor.agency_id
-                or ep.get("tenant_slug") != actor.tenant_slug
-            ):
-                raise HTTPException(status_code=404, detail="Không tìm thấy bản thảo văn bản.")
-            art_data = dict(ep)
-
-    if art_data is None:
-        with get_conn(actor.db_path) as conn:
-            art_data = _load_owned_artifact_or_404(conn, actor, artifact_id)
-
-    docx_bytes = export_nd30_docx_bytes(str(art_data["content"]), str(art_data["title"]))
-    safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "-", artifact_id) or "du-thao"
-    fname = f"{safe_name}.docx"
-    encoded = quote(fname, safe="")
-    return Response(
-        content=docx_bytes,
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers={
-            "Content-Disposition": f"attachment; filename=\"{fname}\"; filename*=UTF-8''{encoded}",
-        },
-    )
-
-
-def _load_owned_artifact_or_404(conn: Any, actor: ActorContext, artifact_id: str) -> dict[str, Any]:
-    row = conn.execute(
-        """
-        SELECT * FROM chat_artifacts
-        WHERE artifact_id = ? AND lower(owner_email) = ? AND agency_id = ?
-        """,
-        (artifact_id, actor.email.lower(), actor.agency_id),
+        (artifact_id, actor.email.lower(), actor.agency_id.upper()),
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy bản thảo văn bản.")
@@ -2008,7 +2025,7 @@ def get_chat_artifact(
     ephem_k = f"{actor.tenant_slug}::{actor.email.lower()}::{artifact_id}"
     with _SENSITIVE_LOCK:
         ephem_art = _SENSITIVE_ARTIFACTS.get(ephem_k)
-        if ephem_art and ephem_art.get("agency_id") == actor.agency_id:
+        if ephem_art and str(ephem_art.get("agency_id") or "").upper() == actor.agency_id.upper():
             return {"artifact": _serialize_artifact_row(ephem_art)}
     with get_conn(actor.db_path) as conn:
         art = _load_owned_artifact_or_404(conn, actor, artifact_id)
@@ -2025,8 +2042,8 @@ def patch_chat_artifact(
     ephem_k = f"{actor.tenant_slug}::{actor.email.lower()}::{artifact_id}"
     with _SENSITIVE_LOCK:
         ephem_art = _SENSITIVE_ARTIFACTS.get(ephem_k)
-        if ephem_art and ephem_art.get("agency_id") == actor.agency_id:
-            next_title = req.title.strip() if req.title and req.title.strip() else str(ephem_art["title"])
+        if ephem_art and str(ephem_art.get("agency_id") or "").upper() == actor.agency_id.upper():
+            next_title = (req.title.strip() if req.title and req.title.strip() else str(ephem_art["title"]))[:240]
             ephem_art["title"] = next_title
             ephem_art["content"] = req.content
             ephem_art["html_preview"] = render_official_artifact_html(
@@ -2038,7 +2055,7 @@ def patch_chat_artifact(
 
     with get_conn(actor.db_path) as conn:
         art = _load_owned_artifact_or_404(conn, actor, artifact_id)
-        next_title = req.title.strip() if req.title and req.title.strip() else str(art["title"])
+        next_title = (req.title.strip() if req.title and req.title.strip() else str(art["title"]))[:240]
         next_version = int(art.get("version_no") or 1) + 1
         next_preview = render_official_artifact_html(
             req.content, str(art.get("doc_type") or "Công văn"), str(art.get("agency_id") or actor.agency_id)
@@ -2065,14 +2082,14 @@ def export_chat_artifact_docx(
     art_data: dict[str, Any] | None = None
     with _SENSITIVE_LOCK:
         ephem_art = _SENSITIVE_ARTIFACTS.get(ephem_k)
-        if ephem_art and ephem_art.get("agency_id") == actor.agency_id:
+        if ephem_art and str(ephem_art.get("agency_id") or "").upper() == actor.agency_id.upper():
             art_data = dict(ephem_art)
     if art_data is None:
         with get_conn(actor.db_path) as conn:
             art_data = _load_owned_artifact_or_404(conn, actor, artifact_id)
 
     docx_bytes = export_nd30_docx_bytes(str(art_data["content"]), str(art_data["title"]))
-    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", artifact_id)
+    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", artifact_id) or "du-thao"
     fname = f"du-thao-{safe_slug}.docx"
     encoded = quote(fname, safe="")
     return Response(

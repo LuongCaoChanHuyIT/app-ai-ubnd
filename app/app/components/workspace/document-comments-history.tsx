@@ -14,6 +14,9 @@ const HISTORY_ACTION_LABELS: Record<string, string> = {
   CREATE: "Khởi tạo / Tiếp nhận",
   UPDATE: "Cập nhật hồ sơ",
   ASSIGN: "Phân công xử lý",
+  DELEGATE_TASK: "Giao tiếp trong phòng",
+  RETURN_TASK: "Trả lại nhiệm vụ",
+  REDO_TASK: "Yêu cầu làm lại",
   LEADER_APPROVE: "Lãnh đạo phê duyệt",
   RETURN_DRAFT: "Trả lại chỉnh sửa",
   ISSUE_NUMBER: "Cấp số phát hành",
@@ -25,10 +28,12 @@ export function DocumentCommentsAndHistory({
   docKind,
   docId,
   currentUserEmail,
+  refreshKey = 0,
 }: {
   docKind: "den" | "di";
   docId: number;
   currentUserEmail: string;
+  refreshKey?: number;
 }) {
   const [activeTab, setActiveTab] = useState<"comments" | "history">("comments");
   const [comments, setComments] = useState<DocumentCommentItem[]>([]);
@@ -55,7 +60,7 @@ export function DocumentCommentsAndHistory({
 
   useEffect(() => {
     void loadAll();
-  }, [docKind, docId, currentUserEmail]);
+  }, [docKind, docId, currentUserEmail, refreshKey]);
 
   async function handleCreateComment(e: React.FormEvent) {
     e.preventDefault();

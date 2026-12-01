@@ -287,6 +287,7 @@ def compute_actor_task_buckets(conn: Any, actor: ActorContext) -> dict[str, Any]
     dang_xu_ly: list[dict[str, Any]] = []
     qua_han_sap_han: list[dict[str, Any]] = []
     cho_duyet: list[dict[str, Any]] = []
+    tra_lai: list[dict[str, Any]] = []
     da_xong: list[dict[str, Any]] = []
     theo_doi: list[dict[str, Any]] = []
 
@@ -298,6 +299,10 @@ def compute_actor_task_buckets(conn: Any, actor: ActorContext) -> dict[str, Any]
         is_done = status == "hoan_thanh" or stage == "da_xong"
         if is_done:
             da_xong.append(r)
+            continue
+
+        if stage == "tra_lai":
+            tra_lai.append(r)
             continue
 
         if stage == "cho_duyet":
@@ -327,6 +332,7 @@ def compute_actor_task_buckets(conn: Any, actor: ActorContext) -> dict[str, Any]
         "dang_xu_ly": dang_xu_ly,
         "qua_han_sap_han": qua_han_sap_han,
         "cho_duyet": cho_duyet,
+        "tra_lai": tra_lai,
         "can_lam": can_lam,
         "theo_doi": theo_doi,
         "da_xong": da_xong,
@@ -436,20 +442,56 @@ def resolve_work_card_role_profile(actor: ActorContext) -> str:
     return "staff"
 
 
+def _extract_email_tokens(raw: str) -> list[str]:
+    return list(
+        dict.fromkeys(
+            m.lower()
+            for m in re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+", str(raw or ""))
+        )
+    )
+
+
+def _can_actor_see_incoming_doc(actor: ActorContext, row: dict[str, Any]) -> bool:
+    if actor.role == "owner" or actor.rbac_role in {"super_admin", "ward_admin"}:
+        return True
+    row_agency = str(row.get("agency_id") or "UBND").upper()
+    actor_agency = str(actor.agency_id or "UBND").upper()
+    assigned_raw = str(row.get("assigned_to") or "")
+    assigned_emails = set(_extract_email_tokens(assigned_raw))
+    is_assigned = actor.email.lower() in assigned_emails or (
+        not assigned_emails
+        and bool(actor.full_name)
+        and actor.full_name.strip().lower() == assigned_raw.strip().lower()
+    )
+    if row_agency != actor_agency and not is_assigned:
+        return False
+    sec = str(row.get("security_level") or "thuong").lower()
+    if sec in {"mat", "toi_mat"}:
+        if actor.rbac_role in {"agency_leader", "clerk"} and row_agency == actor_agency:
+            return True
+        return is_assigned
+    if actor.rbac_role in {"agency_leader", "clerk"}:
+        return True
+    row_dept = str(row.get("department_id") or "ALL").upper()
+    return row_dept in {"ALL", "", str(actor.department_id or "").upper()} or is_assigned
+
+
 def compute_actor_work_card_buckets(conn: Any, actor: ActorContext) -> dict[str, dict[str, Any]]:
     base = compute_actor_task_buckets(conn, actor)
     role_profile = resolve_work_card_role_profile(actor)
     today_iso = str(base["today_iso"])
     week_ago_iso = (date.today() - timedelta(days=7)).isoformat()
     agency_up = str(actor.agency_id or "UBND").upper()
+    actor_dept_up = str(actor.department_id or "").upper()
 
-    inc_rows = [
+    raw_inc_rows = [
         dict(r)
         for r in conn.execute(
             "SELECT * FROM incoming_documents WHERE upper(agency_id) = ? ORDER BY id DESC",
             (agency_up,),
         ).fetchall()
     ]
+    inc_rows = [r for r in raw_inc_rows if _can_actor_see_incoming_doc(actor, r)]
     can_submit_inc = role_profile in {"clerk", "office"}
     can_assign_inc = role_profile in {"leader", "office"}
     can_review_work = role_profile in {"leader", "office", "department"}
@@ -469,6 +511,7 @@ def compute_actor_work_card_buckets(conn: Any, actor: ActorContext) -> dict[str,
                 and str(r.get("status") or "") in {"tiep_nhan", "cho_phan_cong"}
             )
         ]
+        + list(base.get("tra_lai", []))
         if can_assign_inc
         else []
     )
@@ -479,9 +522,18 @@ def compute_actor_work_card_buckets(conn: Any, actor: ActorContext) -> dict[str,
     ext_items: list[dict[str, Any]] = []
     if can_review_work:
         try:
-            ext_items = [
-                dict(r)
-                for r in conn.execute(
+            if role_profile == "department":
+                ext_rows = conn.execute(
+                    """
+                    SELECT e.* FROM task_extension_requests e
+                    JOIN tasks t ON t.id = e.task_id
+                    WHERE upper(t.agency_id) = ? AND upper(t.department_id) = ? AND e.status = 'cho_duyet'
+                    ORDER BY e.id DESC
+                    """,
+                    (agency_up, actor_dept_up),
+                ).fetchall()
+            else:
+                ext_rows = conn.execute(
                     """
                     SELECT e.* FROM task_extension_requests e
                     JOIN tasks t ON t.id = e.task_id
@@ -490,7 +542,7 @@ def compute_actor_work_card_buckets(conn: Any, actor: ActorContext) -> dict[str,
                     """,
                     (agency_up,),
                 ).fetchall()
-            ]
+            ext_items = [dict(r) for r in ext_rows]
         except Exception:
             ext_items = []
 
@@ -498,8 +550,13 @@ def compute_actor_work_card_buckets(conn: Any, actor: ActorContext) -> dict[str,
         [
             r
             for r in base["moi_giao"]
-            if str(r.get("department_id") or "").upper() == str(actor.department_id or "").upper()
+            if str(r.get("department_id") or "").upper() == actor_dept_up
             and not str(r.get("delegated_by") or "").strip()
+        ]
+        + [
+            r
+            for r in base.get("tra_lai", [])
+            if str(r.get("department_id") or "").upper() == actor_dept_up
         ]
         if role_profile == "department"
         else []

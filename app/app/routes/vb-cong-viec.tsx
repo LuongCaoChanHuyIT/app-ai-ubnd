@@ -213,16 +213,18 @@ export default function VbCongViecPage() {
 
   const [redoTarget, setRedoTarget] = useState<TaskV2Item | null>(null);
   const [redoPoints, setRedoPoints] = useState("");
+  const [dialogError, setDialogError] = useState("");
 
   async function handleDelegateTask(e: React.FormEvent) {
     e.preventDefault();
-    if (!delegateTarget || !delegateLead.trim()) return;
+    if (!delegateTarget || !delegateLead.trim() || busyId !== null) return;
     const dueErr = validateInternalDueDate(delegateInternalDue, delegateTarget.due_date);
     if (dueErr) {
-      setErrorMsg(dueErr);
+      setDialogError(dueErr);
       return;
     }
     setBusyId(delegateTarget.id);
+    setDialogError("");
     setErrorMsg("");
     try {
       const coords = delegateCoords
@@ -241,7 +243,7 @@ export default function VbCongViecPage() {
       setDelegateTarget(null);
       await loadTasks();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Không thể giao tiếp công việc.");
+      setDialogError(err instanceof Error ? err.message : "Không thể giao tiếp công việc.");
     } finally {
       setBusyId(null);
     }
@@ -249,8 +251,9 @@ export default function VbCongViecPage() {
 
   async function handleRequestExtension(e: React.FormEvent) {
     e.preventDefault();
-    if (!extTarget || !extNewDue.trim() || !extReason.trim()) return;
+    if (!extTarget || !extNewDue.trim() || !extReason.trim() || busyId !== null) return;
     setBusyId(extTarget.id);
+    setDialogError("");
     setErrorMsg("");
     try {
       await apiRequest(`/api/van-ban/cong-viec/${extTarget.id}/extensions`, {
@@ -262,7 +265,7 @@ export default function VbCongViecPage() {
       setExtReason("");
       await loadTasks();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Không thể gửi yêu cầu gia hạn.");
+      setDialogError(err instanceof Error ? err.message : "Không thể gửi yêu cầu gia hạn.");
     } finally {
       setBusyId(null);
     }
@@ -286,8 +289,9 @@ export default function VbCongViecPage() {
 
   async function handleReturnTask(e: React.FormEvent) {
     e.preventDefault();
-    if (!returnTarget || !returnReason.trim()) return;
+    if (!returnTarget || !returnReason.trim() || busyId !== null) return;
     setBusyId(returnTarget.id);
+    setDialogError("");
     setErrorMsg("");
     try {
       await apiRequest(`/api/van-ban/cong-viec/${returnTarget.id}/return`, {
@@ -298,7 +302,7 @@ export default function VbCongViecPage() {
       setReturnReason("");
       await loadTasks();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Không thể trả lại công việc.");
+      setDialogError(err instanceof Error ? err.message : "Không thể trả lại công việc.");
     } finally {
       setBusyId(null);
     }
@@ -306,8 +310,9 @@ export default function VbCongViecPage() {
 
   async function handleRedoTask(e: React.FormEvent) {
     e.preventDefault();
-    if (!redoTarget || !redoPoints.trim()) return;
+    if (!redoTarget || !redoPoints.trim() || busyId !== null) return;
     setBusyId(redoTarget.id);
+    setDialogError("");
     setErrorMsg("");
     try {
       await apiRequest(`/api/van-ban/cong-viec/${redoTarget.id}/redo`, {
@@ -318,7 +323,7 @@ export default function VbCongViecPage() {
       setRedoPoints("");
       await loadTasks();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Không thể yêu cầu làm lại.");
+      setDialogError(err instanceof Error ? err.message : "Không thể yêu cầu làm lại.");
     } finally {
       setBusyId(null);
     }
@@ -757,6 +762,7 @@ export default function VbCongViecPage() {
                           setDelegateCoords((task.coordinators || []).join(", "));
                           setDelegateInternalDue(task.internal_due_date || task.due_date || "");
                           setDelegateNote(task.delegation_note || "");
+                          setDialogError("");
                         }}
                         className="h-8 gap-1 border-[#E5E7EB] text-xs"
                       >
@@ -775,6 +781,7 @@ export default function VbCongViecPage() {
                           setExtTarget(task);
                           setExtNewDue(task.due_date || "");
                           setExtReason("");
+                          setDialogError("");
                         }}
                         className="h-8 gap-1 border-[#E5E7EB] text-xs"
                       >
@@ -792,6 +799,7 @@ export default function VbCongViecPage() {
                         onClick={() => {
                           setReturnTarget(task);
                           setReturnReason("");
+                          setDialogError("");
                         }}
                         className="h-8 gap-1 border-amber-200 text-[#A16207] hover:bg-amber-50 text-xs"
                       >
@@ -840,6 +848,7 @@ export default function VbCongViecPage() {
                           onClick={() => {
                             setRedoTarget(task);
                             setRedoPoints("");
+                            setDialogError("");
                           }}
                           className="h-8 gap-1 border-rose-200 text-[#B91C1C] hover:bg-rose-50 text-xs"
                         >
@@ -1033,7 +1042,15 @@ export default function VbCongViecPage() {
         </Dialog>
 
         {/* Delegate Dialog */}
-        <Dialog open={Boolean(delegateTarget)} onOpenChange={(o) => !o && setDelegateTarget(null)}>
+        <Dialog
+          open={Boolean(delegateTarget)}
+          onOpenChange={(o) => {
+            if (!o) {
+              setDelegateTarget(null);
+              setDialogError("");
+            }
+          }}
+        >
           <DialogContent className="sm:max-w-md bg-white border-[#E5E7EB]">
             <DialogHeader>
               <DialogTitle className="text-base font-bold text-[#111827]">
@@ -1041,6 +1058,11 @@ export default function VbCongViecPage() {
               </DialogTitle>
             </DialogHeader>
             <form onSubmit={(e) => void handleDelegateTask(e)} className="space-y-3 text-xs">
+              {dialogError && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[#B91C1C]">
+                  {dialogError}
+                </div>
+              )}
               <div className="space-y-1">
                 <label htmlFor="cv-del-lead" className="font-semibold">
                   Chuyên viên chủ trì (Email)
@@ -1089,8 +1111,8 @@ export default function VbCongViecPage() {
                 <Button type="button" variant="outline" onClick={() => setDelegateTarget(null)}>
                   Hủy
                 </Button>
-                <Button type="submit" className="bg-[#004B8F] text-white">
-                  Xác nhận giao tiếp
+                <Button type="submit" disabled={busyId !== null} className="bg-[#004B8F] text-white">
+                  {busyId !== null ? "Đang xử lý…" : "Xác nhận giao tiếp"}
                 </Button>
               </DialogFooter>
             </form>
@@ -1098,7 +1120,15 @@ export default function VbCongViecPage() {
         </Dialog>
 
         {/* Request Extension Dialog */}
-        <Dialog open={Boolean(extTarget)} onOpenChange={(o) => !o && setExtTarget(null)}>
+        <Dialog
+          open={Boolean(extTarget)}
+          onOpenChange={(o) => {
+            if (!o) {
+              setExtTarget(null);
+              setDialogError("");
+            }
+          }}
+        >
           <DialogContent className="sm:max-w-md bg-white border-[#E5E7EB]">
             <DialogHeader>
               <DialogTitle className="text-base font-bold text-[#111827]">
@@ -1106,6 +1136,11 @@ export default function VbCongViecPage() {
               </DialogTitle>
             </DialogHeader>
             <form onSubmit={(e) => void handleRequestExtension(e)} className="space-y-3 text-xs">
+              {dialogError && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[#B91C1C]">
+                  {dialogError}
+                </div>
+              )}
               <div className="space-y-1">
                 <label htmlFor="cv-ext-due" className="font-semibold">
                   Hạn mới đề xuất
@@ -1135,8 +1170,8 @@ export default function VbCongViecPage() {
                 <Button type="button" variant="outline" onClick={() => setExtTarget(null)}>
                   Hủy
                 </Button>
-                <Button type="submit" className="bg-[#004B8F] text-white">
-                  Gửi đề nghị gia hạn
+                <Button type="submit" disabled={busyId !== null} className="bg-[#004B8F] text-white">
+                  {busyId !== null ? "Đang gửi…" : "Gửi đề nghị gia hạn"}
                 </Button>
               </DialogFooter>
             </form>
@@ -1144,7 +1179,15 @@ export default function VbCongViecPage() {
         </Dialog>
 
         {/* Return Task Dialog */}
-        <Dialog open={Boolean(returnTarget)} onOpenChange={(o) => !o && setReturnTarget(null)}>
+        <Dialog
+          open={Boolean(returnTarget)}
+          onOpenChange={(o) => {
+            if (!o) {
+              setReturnTarget(null);
+              setDialogError("");
+            }
+          }}
+        >
           <DialogContent className="sm:max-w-md bg-white border-[#E5E7EB]">
             <DialogHeader>
               <DialogTitle className="text-base font-bold text-[#111827]">
@@ -1152,6 +1195,11 @@ export default function VbCongViecPage() {
               </DialogTitle>
             </DialogHeader>
             <form onSubmit={(e) => void handleReturnTask(e)} className="space-y-3 text-xs">
+              {dialogError && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[#B91C1C]">
+                  {dialogError}
+                </div>
+              )}
               <div className="space-y-1">
                 <label htmlFor="cv-ret-reason" className="font-semibold">
                   Lý do trả lại
@@ -1169,8 +1217,8 @@ export default function VbCongViecPage() {
                 <Button type="button" variant="outline" onClick={() => setReturnTarget(null)}>
                   Hủy
                 </Button>
-                <Button type="submit" className="bg-[#A16207] text-white">
-                  Xác nhận trả lại
+                <Button type="submit" disabled={busyId !== null} className="bg-[#A16207] text-white">
+                  {busyId !== null ? "Đang xử lý…" : "Xác nhận trả lại"}
                 </Button>
               </DialogFooter>
             </form>
@@ -1178,7 +1226,15 @@ export default function VbCongViecPage() {
         </Dialog>
 
         {/* Redo Task Dialog */}
-        <Dialog open={Boolean(redoTarget)} onOpenChange={(o) => !o && setRedoTarget(null)}>
+        <Dialog
+          open={Boolean(redoTarget)}
+          onOpenChange={(o) => {
+            if (!o) {
+              setRedoTarget(null);
+              setDialogError("");
+            }
+          }}
+        >
           <DialogContent className="sm:max-w-md bg-white border-[#E5E7EB]">
             <DialogHeader>
               <DialogTitle className="text-base font-bold text-[#111827]">
@@ -1186,6 +1242,11 @@ export default function VbCongViecPage() {
               </DialogTitle>
             </DialogHeader>
             <form onSubmit={(e) => void handleRedoTask(e)} className="space-y-3 text-xs">
+              {dialogError && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[#B91C1C]">
+                  {dialogError}
+                </div>
+              )}
               <div className="space-y-1">
                 <label htmlFor="cv-redo-points" className="font-semibold">
                   Nội dung cần chỉnh sửa / bổ sung
@@ -1203,8 +1264,8 @@ export default function VbCongViecPage() {
                 <Button type="button" variant="outline" onClick={() => setRedoTarget(null)}>
                   Hủy
                 </Button>
-                <Button type="submit" className="bg-[#B91C1C] text-white">
-                  Gửi yêu cầu làm lại
+                <Button type="submit" disabled={busyId !== null} className="bg-[#B91C1C] text-white">
+                  {busyId !== null ? "Đang gửi…" : "Gửi yêu cầu làm lại"}
                 </Button>
               </DialogFooter>
             </form>

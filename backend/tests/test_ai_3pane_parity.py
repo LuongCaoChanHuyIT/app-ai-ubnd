@@ -554,3 +554,153 @@ class TestWorkRefsAndWorkContext(unittest.TestCase):
         followup_reply = followup_res.json()["messages"][-1]["content"]
         self.assertIn("Kiểm tra PCCC chợ dân sinh Khu phố 2", followup_reply)
         self.assertIn(due_iso, followup_reply)
+
+
+class TestSecurityAndReviewHardening(unittest.TestCase):
+    def setUp(self) -> None:
+        self._prev_db = os.environ.get("UBND_DB_PATH")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmp.name) / "ai_3pane_review_hardening.db"
+        os.environ["UBND_DB_PATH"] = str(self.db_path)
+        os.environ.pop("UBND_REQUIRE_AUTH_TOKEN", None)
+        init_db(self.db_path, commune_name="Phường Chợ Quán")
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        if self._prev_db is None:
+            os.environ.pop("UBND_DB_PATH", None)
+        else:
+            os.environ["UBND_DB_PATH"] = self._prev_db
+        self._tmp.cleanup()
+
+    def _auth_headers(self, email: str) -> dict[str, str]:
+        res = self.client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "Ubnd@2026", "tenant_slug": "default"},
+        )
+        self.assertEqual(res.status_code, 200)
+        tok = res.json()["token"]
+        return {
+            "Authorization": f"Bearer {tok}",
+            "X-Actor-Email": email,
+            "X-Tenant-Slug": "default",
+        }
+
+    def test_mat_incoming_doc_never_leaks_via_work_context_or_vb_den_query(self) -> None:
+        now = utc_now_iso()
+        with get_conn(self.db_path) as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO incoming_documents(
+                    arrival_number, doc_number, issued_date, received_date, doc_type, issuer,
+                    field_code, title, urgency, security_level, due_date, status,
+                    agency_id, department_id, assigned_to, extracted_text, created_by, created_at, updated_at
+                ) VALUES (901, '77/CATP-MẬT', '2026-11-29', ?, 'Công văn', 'Công an TP',
+                          'AN', 'Phương án mật bảo vệ mục tiêu trọng điểm', 'hoa_toc', 'mat', '2026-12-10',
+                          'da_phan_cong', 'UBND', 'KT', 'canbo.kt@ubnd.vn', 'MÃ BÍ MẬT 554433 TUYỆT ĐỐI KHÔNG TIẾT LỘ',
+                          'tsh.co@tshorg.vn', ?, ?)
+                """,
+                (date.today().isoformat(), now, now),
+            )
+            mat_doc_id = int(cur.lastrowid)
+            conn.commit()
+
+        vp_hdr = self._auth_headers("canbo.vp@ubnd.vn")
+        cid = self.client.post("/api/ai/conversations", headers=vp_hdr, json={}).json()["conversation"]["public_id"]
+
+        # 1. Direct work_context injection must NOT leak secret text
+        r_ctx = self.client.post(
+            f"/api/ai/conversations/{cid}/messages",
+            headers=vp_hdr,
+            json={
+                "message": "Tóm tắt nội dung văn bản này giúp tôi",
+                "work_context": {"incoming_doc_id": mat_doc_id, "task_id": None, "code": "77/CATP-MẬT"},
+            },
+        )
+        self.assertEqual(r_ctx.status_code, 200)
+        self.assertNotIn("554433", r_ctx.json()["messages"][-1]["content"])
+        self.assertNotIn("77/CATP-MẬT", r_ctx.json()["messages"][-1]["content"])
+
+        # 2. Querying "văn bản đến" must NOT leak MẬT doc in work_refs or content
+        r_list = self.client.post(
+            f"/api/ai/conversations/{cid}/messages",
+            headers=vp_hdr,
+            json={"message": "Liệt kê văn bản đến gần đây"},
+        )
+        self.assertEqual(r_list.status_code, 200)
+        ai_m = r_list.json()["messages"][-1]
+        self.assertFalse(any(w.get("incoming_doc_id") == mat_doc_id for w in ai_m.get("work_refs", [])))
+        self.assertNotIn("77/CATP-MẬT", ai_m["content"])
+
+        # 3. Direct /api/ai/work-context returns 403
+        wc = self.client.get(f"/api/ai/work-context?incoming_doc_id={mat_doc_id}", headers=vp_hdr)
+        self.assertEqual(wc.status_code, 403)
+
+    def test_ephemeral_sensitive_artifact_crud_docx_and_ram_wipe(self) -> None:
+        vp_hdr = self._auth_headers("canbo.vp@ubnd.vn")
+        cid = self.client.post(
+            "/api/ai/conversations",
+            headers=vp_hdr,
+            json={"is_sensitive": True},
+        ).json()["conversation"]["public_id"]
+        self.assertTrue(cid.startswith("ephem_"))
+
+        msg_res = self.client.post(
+            f"/api/ai/conversations/{cid}/messages",
+            headers=vp_hdr,
+            json={"message": "Soạn giấy mời họp giao ban tuần tới tại UBND phường"},
+        )
+        self.assertEqual(msg_res.status_code, 200, msg=msg_res.text)
+        arts = msg_res.json()["messages"][-1]["artifacts"]
+        self.assertEqual(len(arts), 1)
+        art_id = arts[0]["artifact_id"]
+        self.assertEqual(arts[0]["doc_type"], "Giấy mời")
+
+        # GET, PATCH, DOCX must succeed on ephemeral artifact (previously 404 due to duplicate route)
+        self.assertEqual(self.client.get(f"/api/ai/artifacts/{art_id}", headers=vp_hdr).status_code, 200)
+        p_res = self.client.patch(
+            f"/api/ai/artifacts/{art_id}",
+            headers=vp_hdr,
+            json={"content": arts[0]["content"] + "\nBổ sung phòng họp số 2."},
+        )
+        self.assertEqual(p_res.status_code, 200, msg=p_res.text)
+        self.assertEqual(p_res.json()["artifact"]["version_no"], 2)
+        d_res = self.client.get(f"/api/ai/artifacts/{art_id}/docx", headers=vp_hdr)
+        self.assertEqual(d_res.status_code, 200)
+        self.assertEqual(d_res.content[:2], b"PK")
+
+        # Wiping ephemeral session must also purge its RAM artifacts
+        self.assertEqual(self.client.delete(f"/api/ai/conversations/{cid}", headers=vp_hdr).status_code, 200)
+        self.assertEqual(self.client.get(f"/api/ai/artifacts/{art_id}", headers=vp_hdr).status_code, 404)
+
+    def test_nfd_unicode_mat_filename_quarantined_and_ephemeral_approve_logged(self) -> None:
+        import unicodedata
+
+        nfd_name = unicodedata.normalize("NFD", "bao_cao_MẬT_2026.txt")
+        self.assertTrue(detect_confidential_marker(nfd_name, "Nội dung bình thường", "thuong"))
+
+        vp_hdr = self._auth_headers("canbo.vp@ubnd.vn")
+        cid = self.client.post(
+            "/api/ai/conversations",
+            headers=vp_hdr,
+            json={"is_sensitive": True},
+        ).json()["conversation"]["public_id"]
+        up = self.client.post(
+            f"/api/ai/conversations/{cid}/files",
+            headers=vp_hdr,
+            files={"file": (nfd_name, "Nội dung mật nhạy cảm".encode("utf-8"), "text/plain")},
+        )
+        self.assertEqual(up.status_code, 201)
+        f_item = up.json()["files"][0]
+        self.assertEqual(f_item["hold_status"], "held")
+
+        app_res = self.client.post(
+            f"/api/ai/conversations/{cid}/files/{f_item['id']}/approve-held",
+            headers=vp_hdr,
+        )
+        self.assertEqual(app_res.status_code, 200)
+        with get_conn(self.db_path) as conn:
+            audit_row = conn.execute(
+                "SELECT * FROM audit_logs WHERE action = 'APPROVE_HELD_FILE' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            self.assertIsNotNone(audit_row)

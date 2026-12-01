@@ -170,6 +170,8 @@ def _infer_draft_type_and_subject(message: str) -> tuple[str, str]:
         ("Báo cáo", "bao cao"),
         ("Thông báo", "thong bao"),
         ("Tờ trình", "to trinh"),
+        ("Giấy mời", "giay moi"),
+        ("Biên bản", "bien ban"),
         ("Công văn", "cong van"),
     )
     for canonical, unaccented in candidates:

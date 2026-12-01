@@ -36,7 +36,9 @@ export function ChatArtifactPanel({
   onClose,
 }: ChatArtifactPanelProps) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const paperRef = useRef<HTMLDivElement | null>(null);
   const [scale, setScale] = useState(0.62);
+  const [paperHeight, setPaperHeight] = useState(1123);
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(artifact.title);
   const [draftContent, setDraftContent] = useState(artifact.content);
@@ -66,6 +68,20 @@ export function ChatArtifactPanel({
     observer.observe(el);
     return () => observer.disconnect();
   }, [expanded, editing]);
+
+  useEffect(() => {
+    const paperEl = paperRef.current;
+    if (!paperEl || typeof ResizeObserver === "undefined") return;
+    const syncHeight = () => {
+      if (paperEl.offsetHeight > 0) {
+        setPaperHeight(paperEl.offsetHeight);
+      }
+    };
+    syncHeight();
+    const obs = new ResizeObserver(syncHeight);
+    obs.observe(paperEl);
+    return () => obs.disconnect();
+  }, [artifact.html_preview, editing]);
 
   async function handleSave() {
     if (!draftContent.trim()) {
@@ -144,7 +160,7 @@ export function ChatArtifactPanel({
       <header className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-blue-50 text-blue-700">
-            <FileText className="h-4 w-4" />
+            <FileText aria-hidden="true" className="h-4 w-4" />
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
@@ -183,7 +199,7 @@ export function ChatArtifactPanel({
                 disabled={saving}
                 className="inline-flex items-center gap-1 rounded-md bg-blue-700 px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:opacity-60"
               >
-                <Check className="h-3.5 w-3.5" />
+                <Check aria-hidden="true" className="h-3.5 w-3.5" />
                 {saving ? "Đang lưu…" : "Lưu"}
               </button>
             </>
@@ -195,7 +211,7 @@ export function ChatArtifactPanel({
                 disabled={isStreaming}
                 className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
               >
-                <Pencil className="h-3.5 w-3.5" />
+                <Pencil aria-hidden="true" className="h-3.5 w-3.5" />
                 Sửa
               </button>
               <button
@@ -204,7 +220,7 @@ export function ChatArtifactPanel({
                 disabled={downloading || isStreaming}
                 className="inline-flex items-center gap-1 rounded-md bg-blue-700 px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:opacity-50"
               >
-                <Download className="h-3.5 w-3.5" />
+                <Download aria-hidden="true" className="h-3.5 w-3.5" />
                 {downloading ? "Đang xuất…" : "Tải DOCX"}
               </button>
             </>
@@ -217,7 +233,11 @@ export function ChatArtifactPanel({
             title={expanded ? "Thu gọn khung văn bản" : "Mở rộng khung văn bản"}
             className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
           >
-            {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            {expanded ? (
+              <Minimize2 aria-hidden="true" className="h-4 w-4" />
+            ) : (
+              <Maximize2 aria-hidden="true" className="h-4 w-4" />
+            )}
           </button>
           <button
             type="button"
@@ -226,7 +246,7 @@ export function ChatArtifactPanel({
             title="Đóng bản thảo"
             className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
           >
-            <X className="h-4 w-4" />
+            <X aria-hidden="true" className="h-4 w-4" />
           </button>
         </div>
       </header>
@@ -263,10 +283,12 @@ export function ChatArtifactPanel({
             <div
               style={{
                 width: `${Math.round(A4_WIDTH_PX * scale)}px`,
+                height: `${Math.ceil(paperHeight * scale)}px`,
               }}
-              className="relative"
+              className="relative overflow-hidden"
             >
               <div
+                ref={paperRef}
                 style={{
                   width: `${A4_WIDTH_PX}px`,
                   transform: `scale(${scale})`,

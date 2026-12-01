@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+import anyio
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 
 from backend.auth import (
@@ -876,10 +878,14 @@ def mark_all_notifications_read(actor: ActorContext = Depends(get_actor)) -> dic
 @router.get("/me/notifications/stream")
 def stream_my_notifications(
     once: bool = Query(default=False),
+    since_id: int = Query(default=0, ge=0),
+    last_event_id: str = Header(default="", alias="Last-Event-ID"),
     actor: ActorContext = Depends(get_actor),
 ) -> StreamingResponse:
     email = actor.email.lower()
     db_path = actor.db_path
+    header_cursor = int(last_event_id.strip()) if last_event_id.strip().isdigit() else 0
+    initial_cursor = max(since_id, header_cursor)
 
     def _query_snapshot() -> tuple[int, int, list[dict[str, Any]]]:
         with get_conn(db_path) as conn:
@@ -896,7 +902,7 @@ def stream_my_notifications(
                     SELECT * FROM notifications
                     WHERE lower(recipient_email) = ?
                     ORDER BY id DESC
-                    LIMIT 5
+                    LIMIT 10
                     """,
                     (email,),
                 ).fetchall()
@@ -906,23 +912,30 @@ def stream_my_notifications(
             item["is_read"] = bool(item["is_read"])
         return unread, latest_id, latest_rows
 
-    def _event_gen() -> Iterator[str]:
-        unread, last_id, latest_rows = _query_snapshot()
-        yield f"event: ready\ndata: {json.dumps({'unread_count': unread, 'latest_id': last_id}, ensure_ascii=False)}\n\n"
+    async def _event_gen() -> AsyncIterator[str]:
+        unread, latest_id, latest_rows = await anyio.to_thread.run_sync(_query_snapshot)
+        last_id = max(initial_cursor, latest_id) if initial_cursor == 0 else initial_cursor
+        yield f"event: ready\ndata: {json.dumps({'unread_count': unread, 'latest_id': latest_id}, ensure_ascii=False)}\n\n"
+        if initial_cursor > 0 and latest_id > initial_cursor:
+            missed = [r for r in reversed(latest_rows) if int(r["id"]) > initial_cursor]
+            for item in missed:
+                yield f"id: {item['id']}\nevent: notification\ndata: {json.dumps({'notification': item, 'unread_count': unread}, ensure_ascii=False)}\n\n"
+            last_id = latest_id
         if once:
-            if latest_rows and not latest_rows[0]["is_read"]:
-                yield f"event: notification\ndata: {json.dumps({'notification': latest_rows[0], 'unread_count': unread}, ensure_ascii=False)}\n\n"
+            if initial_cursor == 0 and latest_rows and not latest_rows[0]["is_read"]:
+                top = latest_rows[0]
+                yield f"id: {top['id']}\nevent: notification\ndata: {json.dumps({'notification': top, 'unread_count': unread}, ensure_ascii=False)}\n\n"
             return
 
-        # Keep connection bounded (~24s) so browser EventSource reconnects cleanly without leaking worker threads
+        # Keep connection bounded (~24s) with non-blocking asyncio.sleep so browser EventSource reconnects cleanly
         deadline = time.monotonic() + 24.0
         while time.monotonic() < deadline:
-            time.sleep(3.0)
-            cur_unread, cur_latest_id, cur_rows = _query_snapshot()
+            await asyncio.sleep(3.0)
+            cur_unread, cur_latest_id, cur_rows = await anyio.to_thread.run_sync(_query_snapshot)
             if cur_latest_id > last_id:
                 new_items = [r for r in reversed(cur_rows) if int(r["id"]) > last_id]
                 for item in new_items:
-                    yield f"event: notification\ndata: {json.dumps({'notification': item, 'unread_count': cur_unread}, ensure_ascii=False)}\n\n"
+                    yield f"id: {item['id']}\nevent: notification\ndata: {json.dumps({'notification': item, 'unread_count': cur_unread}, ensure_ascii=False)}\n\n"
                 last_id = cur_latest_id
                 unread = cur_unread
             elif cur_unread != unread:

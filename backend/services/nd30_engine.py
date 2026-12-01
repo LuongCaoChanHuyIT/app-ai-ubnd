@@ -1530,10 +1530,10 @@ def build_nd124_complaint_draft(
     """Generate a statutory complaint-resolution document compliant with NĐ 30/2020 & NĐ 124/2020/NĐ-CP."""
     spec = ND30_SLUG_MAP[slug]
     dept_code = str(department.get("code") or "VP").upper()
-    ag_upper = (agency_id or "UBND").strip().upper()
     commune_raw = get_commune_name(db_path)
     unit_upper, unit_display, place_name = parse_commune_identity(commune_raw)
-    canonical_type, symbol_code = resolve_doc_symbol_and_kind(spec["doc_type"], dept_code, ag_upper)
+    # Statutory NĐ 124/2020/NĐ-CP complaint-resolution acts are always issued under UBND authority.
+    canonical_type, symbol_code = resolve_doc_symbol_and_kind(spec["doc_type"], dept_code, "UBND")
 
     def _two_col(left_col: str, right_col: str, min_width: int = 32) -> str:
         pad = max(4, min_width - len(left_col))

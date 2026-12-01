@@ -609,3 +609,217 @@ class TestNd124ComplaintTemplatesAndSseBell(unittest.TestCase):
         self.assertEqual(unauth.status_code, 401)
 
 
+class TestClericalReviewHardening(unittest.TestCase):
+    def setUp(self) -> None:
+        self._prev_db = os.environ.get("UBND_DB_PATH")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmp.name) / "clerical_review_hardening.db"
+        os.environ["UBND_DB_PATH"] = str(self.db_path)
+        os.environ.pop("UBND_REQUIRE_AUTH_TOKEN", None)
+        init_db(self.db_path, commune_name="Phường Chợ Quán")
+        self.client = TestClient(app)
+        now = utc_now_iso()
+        pwd = hash_password("Ubnd@2026")
+        with get_conn(self.db_path) as conn:
+            personas = [
+                ("leader.ubnd@ubnd.vn", "Lê Chủ Tịch", "Chủ tịch UBND", "officer", "agency_leader", "UBND", "VP", 1, 1, 1, 1),
+                ("head.kt@ubnd.vn", "Ngô Trưởng Phòng KT", "Trưởng phòng KT", "officer", "dept_head", "UBND", "KT", 1, 1, 1, 1),
+                ("head.nnmt@ubnd.vn", "Trần Trưởng Phòng NNMT", "Trưởng phòng NNMT", "officer", "dept_head", "UBND", "NNMT", 1, 1, 1, 1),
+                ("spec.nnmt@ubnd.vn", "Nguyễn Địa Chính", "Chuyên viên NNMT", "officer", "specialist", "UBND", "NNMT", 0, 0, 0, 1),
+                ("spec.kt@ubnd.vn", "Phạm Kinh Tế", "Chuyên viên KT", "officer", "specialist", "UBND", "KT", 0, 0, 0, 1),
+            ]
+            for email, fname, pos, role, rbac, ag, dept, priv, mdoc, adoc, mtask in personas:
+                conn.execute(
+                    """
+                    INSERT INTO users_rbac(
+                        email, full_name, position, role, rbac_role, agency_id, department_id,
+                        private_repo_access, can_manage_docs, can_approve_doc_requests,
+                        can_manage_tasks, password_hash, active, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                    """,
+                    (email, fname, pos, role, rbac, ag, dept, priv, mdoc, adoc, mtask, pwd, now),
+                )
+            cur_t = conn.execute(
+                """
+                INSERT INTO tasks(
+                    title, description, department_id, agency_id, assignee, due_date, priority,
+                    status, workflow_stage, progress, created_at, updated_at
+                ) VALUES ('Xác minh đất đai NNMT', 'Chi tiết', 'NNMT', 'UBND',
+                          'Nguyễn Địa Chính (spec.nnmt@ubnd.vn)', '2026-12-10', 'cao',
+                          'dang_thuc_hien', 'cho_duyet', 90, ?, ?)
+                """,
+                (now, now),
+            )
+            self.nnmt_task_id = int(cur_t.lastrowid)
+            conn.commit()
+
+    def tearDown(self) -> None:
+        if self._prev_db is None:
+            os.environ.pop("UBND_DB_PATH", None)
+        else:
+            os.environ["UBND_DB_PATH"] = self._prev_db
+        self._tmp.cleanup()
+
+    def _auth_headers(self, email: str) -> dict[str, str]:
+        res = self.client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "Ubnd@2026", "tenant_slug": "default"},
+        )
+        self.assertEqual(res.status_code, 200)
+        tok = res.json()["token"]
+        return {
+            "Authorization": f"Bearer {tok}",
+            "X-Actor-Email": email,
+            "X-Tenant-Slug": "default",
+        }
+
+    def test_cross_dept_task_idor_blocked_extension_redecide_409_and_redo_notifies_formatted_assignee(self) -> None:
+        head_kt = self._auth_headers("head.kt@ubnd.vn")
+        head_nnmt = self._auth_headers("head.nnmt@ubnd.vn")
+        spec_kt = self._auth_headers("spec.kt@ubnd.vn")
+        spec_nnmt = self._auth_headers("spec.nnmt@ubnd.vn")
+        leader = self._auth_headers("leader.ubnd@ubnd.vn")
+
+        # 1. Cross-department dept_head cannot delegate or redo NNMT task -> 403
+        self.assertEqual(
+            self.client.post(
+                f"/api/van-ban/cong-viec/{self.nnmt_task_id}/delegate",
+                headers=head_kt,
+                json={"lead_email": "spec.kt@ubnd.vn", "internal_due_date": "2026-12-08"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/van-ban/cong-viec/{self.nnmt_task_id}/redo",
+                headers=head_kt,
+                json={"points_to_fix": "Sửa chéo phòng"},
+            ).status_code,
+            403,
+        )
+
+        # 2. Unrelated specialist cannot return or request extension on another officer's task -> 403
+        self.assertEqual(
+            self.client.post(
+                f"/api/van-ban/cong-viec/{self.nnmt_task_id}/return",
+                headers=spec_kt,
+                json={"reason": "Phá hoại trái phép"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/van-ban/cong-viec/{self.nnmt_task_id}/extensions",
+                headers=spec_kt,
+                json={"new_due_date": "2026-12-20", "reason": "Spam gia hạn chéo phòng"},
+            ).status_code,
+            403,
+        )
+
+        # 3. Assigned specialist requests extension; rejecting once locks it (re-approving -> 409)
+        ext_res = self.client.post(
+            f"/api/van-ban/cong-viec/{self.nnmt_task_id}/extensions",
+            headers=spec_nnmt,
+            json={"new_due_date": "2026-12-18", "reason": "Chờ đo đạc"},
+        )
+        self.assertEqual(ext_res.status_code, 201, msg=ext_res.text)
+        ext_id = ext_res.json()["extension"]["id"]
+        self.assertEqual(
+            self.client.patch(
+                f"/api/van-ban/cong-viec/{self.nnmt_task_id}/extensions/{ext_id}",
+                headers=head_kt,
+                json={"approved": True},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/van-ban/cong-viec/{self.nnmt_task_id}/extensions/{ext_id}",
+                headers=head_nnmt,
+                json={"approved": False, "review_note": "Từ chối"},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/van-ban/cong-viec/{self.nnmt_task_id}/extensions/{ext_id}",
+                headers=leader,
+                json={"approved": True, "review_note": "Duyệt lại trái quy trình"},
+            ).status_code,
+            409,
+        )
+
+        # 4. Redo extracts email from "Full Name (email)" and delivers notification
+        redo_res = self.client.post(
+            f"/api/van-ban/cong-viec/{self.nnmt_task_id}/redo",
+            headers=head_nnmt,
+            json={"points_to_fix": "Bổ sung tọa độ VN2000"},
+        )
+        self.assertEqual(redo_res.status_code, 200, msg=redo_res.text)
+        notif_res = self.client.get("/api/me/notifications", headers=spec_nnmt).json()
+        self.assertTrue(any("Yêu cầu làm lại" in n["title"] for n in notif_res["notifications"]))
+
+    def test_outgoing_state_guard_and_nd124_copilot_preserves_statutory_citations(self) -> None:
+        leader = self._auth_headers("leader.ubnd@ubnd.vn")
+        head_kt = self._auth_headers("head.kt@ubnd.vn")
+
+        # Outgoing doc in VP -> KT dept_head cannot return it; recalled doc cannot be leader-approved (409)
+        out_id = self.client.post(
+            "/api/van-ban/di",
+            headers=leader,
+            json={
+                "doc_type": "Công văn",
+                "title": "V/v tổng hợp báo cáo văn phòng",
+                "status": "cho_ky",
+                "content": "Nội dung báo cáo VP",
+                "department_id": "VP",
+            },
+        ).json()["document"]["id"]
+        self.assertEqual(
+            self.client.post(
+                f"/api/van-ban/di/{out_id}/return",
+                headers=head_kt,
+                json={"reason": "Trả lại chéo phòng"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/van-ban/di/{out_id}/recall",
+                headers=leader,
+                json={"reason": "Thu hồi để điều chỉnh"},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/van-ban/di/{out_id}/leader-approve",
+                headers=leader,
+                json={"note": "Duyệt văn bản đã thu hồi"},
+            ).status_code,
+            409,
+        )
+
+        # ND124 copilot preserves statutory complaint resolution structure & citations
+        cr = self.client.post(
+            "/api/soan-thao/drafts",
+            headers=leader,
+            json={
+                "doc_slug": "kn-qd-giai-quyet-lan-dau",
+                "title": "Giải quyết khiếu nại ông Trần Văn Bình",
+            },
+        )
+        self.assertEqual(cr.status_code, 201)
+        did = cr.json()["draft"]["id"]
+        cop = self.client.post(
+            f"/api/soan-thao/drafts/{did}/copilot",
+            headers=leader,
+            json={"instruction": "Bổ sung nội dung đối chiếu bản đồ địa chính năm 2004."},
+        )
+        self.assertEqual(cop.status_code, 200, msg=cop.text)
+        cop_body = cop.json()
+        self.assertIn("124/2020/NĐ-CP", cop_body["draft"]["content"])
+        self.assertIn("khiếu nại lần hai", cop_body["draft"]["content"].lower())
+        self.assertGreaterEqual(cop_body["audit"]["score"], 90)
+
+
