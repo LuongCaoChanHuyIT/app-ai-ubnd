@@ -268,3 +268,237 @@ class TestDelegationExtensionsAndRedo(unittest.TestCase):
         t_ret = ret.json()["task"]
         self.assertEqual(t_ret["workflow_stage"], "tra_lai")
         self.assertIn("phòng Kinh tế", t_ret["return_reason"])
+
+
+class TestOutgoingWorkflowCommentsAndHistory(unittest.TestCase):
+    def setUp(self) -> None:
+        self._prev_db = os.environ.get("UBND_DB_PATH")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmp.name) / "clerical_outgoing_comments.db"
+        os.environ["UBND_DB_PATH"] = str(self.db_path)
+        os.environ.pop("UBND_REQUIRE_AUTH_TOKEN", None)
+        init_db(self.db_path, commune_name="Phường Chợ Quán")
+        self.client = TestClient(app)
+
+        now = utc_now_iso()
+        pwd = hash_password("Ubnd@2026")
+        with get_conn(self.db_path) as conn:
+            personas = [
+                ("leader.ubnd@ubnd.vn", "Lê Chủ Tịch", "Chủ tịch UBND", "officer", "agency_leader", "UBND", "VP", 1, 1, 1, 1),
+                ("clerk.vp@ubnd.vn", "Võ Văn Thư", "Văn thư lưu trữ", "officer", "clerk", "UBND", "VP", 1, 1, 0, 1),
+                ("spec.a@ubnd.vn", "Nguyễn Chuyên Viên A", "Chuyên viên", "officer", "specialist", "UBND", "VP", 0, 0, 0, 1),
+                ("spec.b@ubnd.vn", "Phạm Chuyên Viên B", "Chuyên viên", "officer", "specialist", "UBND", "VP", 0, 0, 0, 1),
+            ]
+            for email, fname, pos, role, rbac, ag, dept, priv, mdoc, adoc, mtask in personas:
+                conn.execute(
+                    """
+                    INSERT INTO users_rbac(
+                        email, full_name, position, role, rbac_role, agency_id, department_id,
+                        private_repo_access, can_manage_docs, can_approve_doc_requests,
+                        can_manage_tasks, password_hash, active, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                    """,
+                    (email, fname, pos, role, rbac, ag, dept, priv, mdoc, adoc, mtask, pwd, now),
+                )
+            cur_inc = conn.execute(
+                """
+                INSERT INTO incoming_documents(
+                    arrival_number, doc_number, issued_date, received_date, doc_type, issuer,
+                    field_code, title, urgency, security_level, due_date, status,
+                    agency_id, department_id, assigned_to, created_by, created_at, updated_at
+                ) VALUES (601, '99/UBND-TP', '2026-11-28', '2026-11-29', 'Công văn', 'UBND Thành phố',
+                          'HC', 'Triển khai kế hoạch cải cách hành chính quý IV', 'thuong', 'thuong', '2026-12-10',
+                          'da_phan_cong', 'UBND', 'VP', 'spec.a@ubnd.vn', 'clerk.vp@ubnd.vn', ?, ?)
+                """,
+                (now, now),
+            )
+            self.inc_id = int(cur_inc.lastrowid)
+            conn.commit()
+
+    def tearDown(self) -> None:
+        if self._prev_db is None:
+            os.environ.pop("UBND_DB_PATH", None)
+        else:
+            os.environ["UBND_DB_PATH"] = self._prev_db
+        self._tmp.cleanup()
+
+    def _auth_headers(self, email: str) -> dict[str, str]:
+        res = self.client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "Ubnd@2026", "tenant_slug": "default"},
+        )
+        self.assertEqual(res.status_code, 200)
+        tok = res.json()["token"]
+        return {
+            "Authorization": f"Bearer {tok}",
+            "X-Actor-Email": email,
+            "X-Tenant-Slug": "default",
+        }
+
+    def test_outgoing_ai_summary_extracts_bases_score_and_enforces_mat_403(self) -> None:
+        leader_hdr = self._auth_headers("leader.ubnd@ubnd.vn")
+        clerk_hdr = self._auth_headers("clerk.vp@ubnd.vn")
+        spec_b_hdr = self._auth_headers("spec.b@ubnd.vn")
+
+        draft_content = (
+            "ỦY BAN NHÂN DÂN PHƯỜNG CHỢ QUÁN        CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\n"
+            "                                       Độc lập - Tự do - Hạnh phúc\n"
+            "Số: .../UBND-VP                        Phường Chợ Quán, ngày 30 tháng 11 năm 2026\n\n"
+            "V/v tăng cường công tác vệ sinh môi trường đô thị\n\n"
+            "Căn cứ Luật Tổ chức chính quyền địa phương số 65/2025/QH15;\n"
+            "Căn cứ Luật Bảo vệ môi trường số 72/2020/QH14;\n"
+            "1. Đề nghị các khu phố tổ chức ra quân tổng vệ sinh trước ngày 05/12/2026.\n"
+            "2. Giao bộ phận NNMT kiểm tra, tổng hợp báo cáo UBND phường.\n\n"
+            "Nơi nhận:                              TM. ỦY BAN NHÂN DÂN\n"
+            "- Các khu phố;                         CHỦ TỊCH\n"
+            "- Lưu: VT.\n"
+        )
+        res_out = self.client.post(
+            "/api/van-ban/di",
+            headers=clerk_hdr,
+            json={
+                "doc_type": "Công văn",
+                "title": "V/v tăng cường công tác vệ sinh môi trường đô thị",
+                "recipient": "Các khu phố, Phòng NNMT",
+                "status": "cho_ky",
+                "content": draft_content,
+                "department_id": "VP",
+            },
+        )
+        self.assertEqual(res_out.status_code, 201, msg=res_out.text)
+        out_id = res_out.json()["document"]["id"]
+
+        sum_res = self.client.get(f"/api/van-ban/di/{out_id}/ai-summary", headers=leader_hdr)
+        self.assertEqual(sum_res.status_code, 200, msg=sum_res.text)
+        summary = sum_res.json()
+        self.assertEqual(summary["doc_id"], out_id)
+        self.assertGreaterEqual(len(summary["legal_bases"]), 2)
+        self.assertGreaterEqual(len(summary["key_points"]), 1)
+        self.assertIn("Các khu phố", summary["recipient_scope"])
+        self.assertIsInstance(summary["audit_score"], int)
+
+        # MẬT outgoing doc created by leader -> unrelated spec.b gets 403
+        mat_out = self.client.post(
+            "/api/van-ban/di",
+            headers=leader_hdr,
+            json={
+                "doc_type": "Báo cáo",
+                "title": "Báo cáo mật phương án an ninh trật tự",
+                "recipient": "Công an Thành phố",
+                "security_level": "mat",
+                "status": "cho_ky",
+                "content": "Nội dung báo cáo mật an ninh trật tự.",
+                "department_id": "VP",
+            },
+        ).json()["document"]["id"]
+        forb = self.client.get(f"/api/van-ban/di/{mat_out}/ai-summary", headers=spec_b_hdr)
+        self.assertEqual(forb.status_code, 403)
+
+    def test_outgoing_return_approve_archive_recall_and_full_history_timeline(self) -> None:
+        leader_hdr = self._auth_headers("leader.ubnd@ubnd.vn")
+        clerk_hdr = self._auth_headers("clerk.vp@ubnd.vn")
+
+        out_id = self.client.post(
+            "/api/van-ban/di",
+            headers=clerk_hdr,
+            json={
+                "doc_type": "Công văn",
+                "title": "V/v báo cáo cải cách hành chính quý IV",
+                "recipient": "UBND Thành phố",
+                "status": "cho_ky",
+                "content": "Dự thảo lần 1 báo cáo cải cách hành chính.",
+                "department_id": "VP",
+            },
+        ).json()["document"]["id"]
+
+        # 1. Leader returns draft
+        ret = self.client.post(
+            f"/api/van-ban/di/{out_id}/return",
+            headers=leader_hdr,
+            json={"reason": "Bổ sung số liệu tỷ lệ giải quyết hồ sơ trực tuyến"},
+        )
+        self.assertEqual(ret.status_code, 200, msg=ret.text)
+        self.assertEqual(ret.json()["document"]["status"], "tra_lai")
+        self.assertIn("trực tuyến", ret.json()["document"]["return_reason"])
+
+        # 2. Leader approves draft -> cho_phat_hanh
+        app_res = self.client.post(
+            f"/api/van-ban/di/{out_id}/leader-approve",
+            headers=leader_hdr,
+            json={"note": "Thống nhất nội dung, chuyển văn thư cấp số phát hành"},
+        )
+        self.assertEqual(app_res.status_code, 200, msg=app_res.text)
+        self.assertEqual(app_res.json()["document"]["status"], "cho_phat_hanh")
+
+        # 3. Clerk archives
+        arch = self.client.post(f"/api/van-ban/di/{out_id}/archive", headers=clerk_hdr)
+        self.assertEqual(arch.status_code, 200, msg=arch.text)
+        self.assertEqual(arch.json()["document"]["status"], "luu_tru")
+
+        # 4. Leader recalls
+        rec = self.client.post(
+            f"/api/van-ban/di/{out_id}/recall",
+            headers=leader_hdr,
+            json={"reason": "Đính chính phụ lục số liệu trước khi gửi lại"},
+        )
+        self.assertEqual(rec.status_code, 200, msg=rec.text)
+        self.assertEqual(rec.json()["document"]["status"], "thu_hoi")
+        self.assertIn("phụ lục", rec.json()["document"]["recall_reason"])
+
+        # 5. History timeline captures all transitions in chronological order
+        hist = self.client.get(f"/api/van-ban/di/{out_id}/history", headers=leader_hdr)
+        self.assertEqual(hist.status_code, 200, msg=hist.text)
+        actions = [h["action"] for h in hist.json()["history"]]
+        for expected in ("CREATE", "RETURN_DRAFT", "LEADER_APPROVE", "ARCHIVE", "RECALL"):
+            self.assertIn(expected, actions)
+
+    def test_document_comments_enforce_author_only_edit_and_delete(self) -> None:
+        spec_a_hdr = self._auth_headers("spec.a@ubnd.vn")
+        spec_b_hdr = self._auth_headers("spec.b@ubnd.vn")
+
+        c_res = self.client.post(
+            f"/api/van-ban/den/{self.inc_id}/comments",
+            headers=spec_a_hdr,
+            json={"body": "Đã liên hệ Khu phố 1 để lấy số liệu bổ sung."},
+        )
+        self.assertEqual(c_res.status_code, 201, msg=c_res.text)
+        cid = c_res.json()["comment"]["id"]
+
+        # Officer B cannot edit or delete Officer A's comment
+        self.assertEqual(
+            self.client.patch(
+                f"/api/van-ban/den/{self.inc_id}/comments/{cid}",
+                headers=spec_b_hdr,
+                json={"body": "Sửa hộ trái phép"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.delete(
+                f"/api/van-ban/den/{self.inc_id}/comments/{cid}",
+                headers=spec_b_hdr,
+            ).status_code,
+            403,
+        )
+
+        # Officer A edits and deletes cleanly
+        edit_res = self.client.patch(
+            f"/api/van-ban/den/{self.inc_id}/comments/{cid}",
+            headers=spec_a_hdr,
+            json={"body": "Đã nhận đủ số liệu từ Khu phố 1 và Khu phố 2."},
+        )
+        self.assertEqual(edit_res.status_code, 200, msg=edit_res.text)
+        self.assertIn("Khu phố 2", edit_res.json()["comment"]["body"])
+
+        list_res = self.client.get(f"/api/van-ban/den/{self.inc_id}/comments", headers=spec_b_hdr)
+        self.assertEqual(list_res.status_code, 200)
+        self.assertEqual(len(list_res.json()["comments"]), 1)
+
+        del_res = self.client.delete(
+            f"/api/van-ban/den/{self.inc_id}/comments/{cid}",
+            headers=spec_a_hdr,
+        )
+        self.assertEqual(del_res.status_code, 200)
+        after_del = self.client.get(f"/api/van-ban/den/{self.inc_id}/comments", headers=spec_a_hdr).json()
+        self.assertEqual(len(after_del["comments"]), 0)
+

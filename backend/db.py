@@ -575,6 +575,28 @@ CREATE TABLE IF NOT EXISTS task_extension_requests (
     decided_at TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS document_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_kind TEXT NOT NULL,
+    doc_id INTEGER NOT NULL,
+    author_email TEXT NOT NULL,
+    author_name TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS document_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_kind TEXT NOT NULL,
+    doc_id INTEGER NOT NULL,
+    actor_email TEXT NOT NULL,
+    actor_name TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -1387,6 +1409,10 @@ def init_db(
         _ensure_column(conn, "tasks", "reopen_count", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "outgoing_documents", "incoming_doc_id", "INTEGER")
         _ensure_column(conn, "outgoing_documents", "task_id", "INTEGER")
+        _ensure_column(conn, "outgoing_documents", "return_reason", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "outgoing_documents", "recall_reason", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "outgoing_documents", "approved_by", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "outgoing_documents", "approved_at", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "draft_documents", "task_id", "INTEGER")
         _ensure_column(conn, "citizen_feedbacks", "task_id", "INTEGER")
         _ensure_column(

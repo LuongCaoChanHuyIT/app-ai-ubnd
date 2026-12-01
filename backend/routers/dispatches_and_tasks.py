@@ -10,9 +10,13 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from backend.auth import ActorContext, assert_agency_and_security_access, get_actor
 from backend.db import get_conn, log_audit, utc_now_iso
 from backend.schemas import (
+    DocumentCommentCreateRequest,
+    DocumentCommentPatchRequest,
     IncomingDocAssignRequest,
     IncomingDocCreateRequest,
     IncomingDocPatchRequest,
+    OutgoingActionNoteRequest,
+    OutgoingActionReasonRequest,
     OutgoingDocCreateRequest,
     OutgoingDocPatchRequest,
     TaskDelegateRequest,
@@ -30,7 +34,7 @@ from backend.services.doc_parser import (
     read_upload_bounded,
 )
 from backend.services.legal_kb import fold_vietnamese
-from backend.services.nd30_engine import resolve_doc_symbol_and_kind
+from backend.services.nd30_engine import audit_nd30_draft, resolve_doc_symbol_and_kind
 from backend.services.tool_trace import compute_actor_task_buckets
 
 router = APIRouter(prefix="/api/van-ban", tags=["dispatches-and-tasks"])
@@ -251,6 +255,73 @@ def _serialize_incoming(row: Any) -> dict[str, Any]:
     return d
 
 
+def _record_doc_history(
+    conn: Any,
+    *,
+    doc_kind: str,
+    doc_id: int,
+    actor: ActorContext,
+    action: str,
+    detail: str,
+    now: str,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO document_history(doc_kind, doc_id, actor_email, actor_name, action, detail, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            doc_kind,
+            int(doc_id),
+            actor.email.lower(),
+            actor.full_name or actor.email,
+            action,
+            detail,
+            now,
+        ),
+    )
+
+
+def _load_accessible_doc_for_kind(
+    conn: Any,
+    actor: ActorContext,
+    doc_kind: str,
+    doc_id: int,
+) -> dict[str, Any]:
+    kind = doc_kind.strip().lower()
+    if kind not in {"den", "di"}:
+        raise HTTPException(status_code=400, detail="Loại văn bản không hợp lệ (chỉ chấp nhận 'den' hoặc 'di').")
+    if kind == "den":
+        row = conn.execute("SELECT * FROM incoming_documents WHERE id = ?", (doc_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy văn bản đến.")
+        doc = _serialize_incoming(row)
+        assert_agency_and_security_access(
+            actor,
+            resource_agency_id=str(doc["agency_id"]),
+            security_level=str(doc["security_level"]),
+            assigned_emails=_extract_assigned_tokens(str(doc.get("assigned_to") or "")),
+            assigned_department_id=str(doc.get("department_id") or "ALL"),
+        )
+        return doc
+    row = conn.execute("SELECT * FROM outgoing_documents WHERE id = ?", (doc_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy văn bản đi.")
+    doc = dict(row)
+    assert_agency_and_security_access(
+        actor,
+        resource_agency_id=str(doc["agency_id"]),
+        security_level=str(doc["security_level"]),
+        assigned_emails=_extract_assigned_tokens("", str(doc.get("created_by") or "")),
+        assigned_department_id=(
+            str(doc.get("department_id") or "ALL")
+            if str(doc.get("status") or "") == "du_thao"
+            else None
+        ),
+    )
+    return doc
+
+
 @router.post("/den/extract")
 async def extract_incoming_dispatch(
     main_file: UploadFile = File(...),
@@ -377,6 +448,15 @@ def create_incoming_dispatch(
             ),
         )
         doc_id = int(cur.lastrowid)
+        _record_doc_history(
+            conn,
+            doc_kind="den",
+            doc_id=doc_id,
+            actor=actor,
+            action="CREATE",
+            detail=f"Tiếp nhận văn bản đến {req.doc_number} ({req.issuer})",
+            now=now,
+        )
         conn.commit()
         saved = _serialize_incoming(
             conn.execute("SELECT * FROM incoming_documents WHERE id = ?", (doc_id,)).fetchone()
@@ -556,6 +636,15 @@ def patch_incoming_dispatch(
             """,
             (next_status, next_due, next_assigned, now, doc_id),
         )
+        _record_doc_history(
+            conn,
+            doc_kind="den",
+            doc_id=doc_id,
+            actor=actor,
+            action="UPDATE",
+            detail=f"Cập nhật trạng thái văn bản đến -> {next_status}",
+            now=now,
+        )
         conn.commit()
         updated = _serialize_incoming(
             conn.execute("SELECT * FROM incoming_documents WHERE id = ?", (doc_id,)).fetchone()
@@ -644,6 +733,15 @@ def assign_incoming_dispatch(
             WHERE id = ?
             """,
             (assignee_email, target_dept, use_due, now, doc_id),
+        )
+        _record_doc_history(
+            conn,
+            doc_kind="den",
+            doc_id=doc_id,
+            actor=actor,
+            action="ASSIGN",
+            detail=f"Phân công xử lý cho {assignee_display} (hạn {use_due})",
+            now=now,
         )
         conn.execute(
             """
@@ -875,6 +973,15 @@ def create_outgoing_dispatch(
             ),
         )
         doc_id = int(cur.lastrowid)
+        _record_doc_history(
+            conn,
+            doc_kind="di",
+            doc_id=doc_id,
+            actor=actor,
+            action="CREATE",
+            detail=f"Khởi tạo văn bản đi ({req.doc_type}): {req.title.strip()[:120]}",
+            now=now,
+        )
         if req.status == "hoan_thanh" and req.incoming_doc_id:
             conn.execute(
                 """
@@ -1028,10 +1135,383 @@ def patch_outgoing_dispatch(
                 """,
                 (now, linked_tid),
             )
+        _record_doc_history(
+            conn,
+            doc_kind="di",
+            doc_id=doc_id,
+            actor=actor,
+            action="ISSUE_NUMBER" if (req.issue_number and req.issue_number.strip()) else "UPDATE",
+            detail=(
+                f"Cấp số phát hành {req.issue_number.strip()} (trạng thái {next_status})"
+                if (req.issue_number and req.issue_number.strip())
+                else f"Cập nhật văn bản đi (trạng thái {next_status})"
+            ),
+            now=now,
+        )
         conn.commit()
         updated = dict(conn.execute("SELECT * FROM outgoing_documents WHERE id = ?", (doc_id,)).fetchone())
     log_audit(actor.email, actor.department_id, "VB_DI", "PATCH_OUTGOING", f"Cập nhật VB đi #{doc_id}", actor.db_path)
     return {"document": updated}
+
+
+@router.get("/di/{doc_id}/ai-summary")
+def get_outgoing_ai_summary(
+    doc_id: int,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    with get_conn(actor.db_path) as conn:
+        doc = _load_accessible_doc_for_kind(conn, actor, "di", doc_id)
+
+    content = str(doc.get("content") or "")
+    lines = [ln.strip() for ln in content.splitlines() if ln.strip()]
+    legal_bases: list[str] = []
+    key_points: list[str] = []
+    for ln in lines:
+        low = ln.lower()
+        if low.startswith(("căn cứ ", "theo đề nghị ", "xét đề nghị ")):
+            legal_bases.append(ln.rstrip(";,."))
+        elif re.match(r"^(?:điều\s+\d+|i{1,3}\.|[1-9]\.|-\s+)", low) and not low.startswith("- lưu"):
+            key_points.append(ln)
+    if not key_points and lines:
+        key_points = [
+            ln
+            for ln in lines
+            if len(ln) >= 24
+            and not ln.isupper()
+            and not ln.lower().startswith(("căn cứ", "số:", "nơi nhận", "- lưu"))
+        ][:4]
+
+    audit = audit_nd30_draft(
+        department_id=str(doc.get("department_id") or "VP"),
+        doc_type=str(doc.get("doc_type") or "Công văn"),
+        draft_text=content,
+        db_path=actor.db_path,
+        agency_id=str(doc.get("agency_id") or "UBND"),
+    )
+    recipient_scope = str(doc.get("recipient") or "").strip() or "Các bộ phận chuyên môn và tổ chức liên quan"
+    headline = f"{doc.get('doc_type') or 'Văn bản'}: {doc.get('title') or ''}".strip()
+    purpose = (
+        f"Trình {doc.get('signer') or 'Lãnh đạo cơ quan'} xem xét ký duyệt gửi {recipient_scope}."
+    )
+    return {
+        "doc_id": doc_id,
+        "headline": headline,
+        "purpose": purpose,
+        "legal_bases": legal_bases[:6],
+        "key_points": key_points[:6],
+        "recipient_scope": recipient_scope,
+        "audit_score": int(audit.get("score") or 0),
+    }
+
+
+@router.post("/di/{doc_id}/leader-approve")
+def leader_approve_outgoing_dispatch(
+    doc_id: int,
+    req: OutgoingActionNoteRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    if actor.role != "owner" and actor.rbac_role not in {"super_admin", "ward_admin", "agency_leader"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Chỉ Lãnh đạo cơ quan hoặc Quản trị viên mới được phép duyệt ký văn bản đi.",
+        )
+    now = utc_now_iso()
+    with get_conn(actor.db_path) as conn:
+        doc = _load_accessible_doc_for_kind(conn, actor, "di", doc_id)
+        conn.execute(
+            """
+            UPDATE outgoing_documents
+            SET status = 'cho_phat_hanh', approved_by = ?, approved_at = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (actor.email.lower(), now, now, doc_id),
+        )
+        _record_doc_history(
+            conn,
+            doc_kind="di",
+            doc_id=doc_id,
+            actor=actor,
+            action="LEADER_APPROVE",
+            detail=req.note.strip() or "Lãnh đạo phê duyệt, chuyển Văn thư cấp số phát hành",
+            now=now,
+        )
+        doc_agency = str(doc.get("agency_id") or actor.agency_id or "UBND").upper()
+        notify_targets: list[str] = []
+        creator_em = str(doc.get("created_by") or "").strip().lower()
+        if "@" in creator_em:
+            notify_targets.append(creator_em)
+        for c_row in conn.execute(
+            "SELECT email FROM users_rbac WHERE active = 1 AND upper(agency_id) = ? AND rbac_role = 'clerk'",
+            (doc_agency,),
+        ).fetchall():
+            notify_targets.append(str(c_row["email"]).lower())
+        for rcpt in dict.fromkeys(notify_targets):
+            conn.execute(
+                """
+                INSERT INTO notifications(recipient_email, agency_id, title, body, link_href, category, is_read, created_at)
+                VALUES (?, ?, ?, ?, ?, 'van_ban_di', 0, ?)
+                """,
+                (
+                    rcpt,
+                    doc_agency,
+                    f"Lãnh đạo đã duyệt VB đi #{doc_id} — chờ cấp số phát hành",
+                    str(doc.get("title") or ""),
+                    f"/van-ban/di/{doc_id}",
+                    now,
+                ),
+            )
+        conn.commit()
+        updated = dict(conn.execute("SELECT * FROM outgoing_documents WHERE id = ?", (doc_id,)).fetchone())
+    log_audit(actor.email, actor.department_id, "VB_DI", "LEADER_APPROVE", f"Duyệt ký VB đi #{doc_id}", actor.db_path)
+    return {"document": updated}
+
+
+@router.post("/di/{doc_id}/return")
+def return_outgoing_dispatch(
+    doc_id: int,
+    req: OutgoingActionReasonRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    _require_task_approver(actor, "trả lại dự thảo văn bản đi")
+    now = utc_now_iso()
+    with get_conn(actor.db_path) as conn:
+        doc = _load_accessible_doc_for_kind(conn, actor, "di", doc_id)
+        conn.execute(
+            """
+            UPDATE outgoing_documents
+            SET status = 'tra_lai', return_reason = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (req.reason.strip(), now, doc_id),
+        )
+        _record_doc_history(
+            conn,
+            doc_kind="di",
+            doc_id=doc_id,
+            actor=actor,
+            action="RETURN_DRAFT",
+            detail=f"Trả lại dự thảo: {req.reason.strip()}",
+            now=now,
+        )
+        creator_em = str(doc.get("created_by") or "").strip().lower()
+        if "@" in creator_em:
+            conn.execute(
+                """
+                INSERT INTO notifications(recipient_email, agency_id, title, body, link_href, category, is_read, created_at)
+                VALUES (?, ?, ?, ?, ?, 'van_ban_di', 0, ?)
+                """,
+                (
+                    creator_em,
+                    str(doc.get("agency_id") or actor.agency_id or "UBND").upper(),
+                    f"Văn bản đi #{doc_id} bị trả lại chỉnh sửa",
+                    f"{doc.get('title') or ''} — Lý do: {req.reason.strip()}",
+                    f"/van-ban/di/{doc_id}",
+                    now,
+                ),
+            )
+        conn.commit()
+        updated = dict(conn.execute("SELECT * FROM outgoing_documents WHERE id = ?", (doc_id,)).fetchone())
+    log_audit(actor.email, actor.department_id, "VB_DI", "RETURN_OUTGOING", f"Trả lại VB đi #{doc_id}", actor.db_path)
+    return {"document": updated}
+
+
+@router.post("/di/{doc_id}/archive")
+def archive_outgoing_dispatch(
+    doc_id: int,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    _require_intake_actor(actor)
+    now = utc_now_iso()
+    with get_conn(actor.db_path) as conn:
+        _load_accessible_doc_for_kind(conn, actor, "di", doc_id)
+        conn.execute(
+            "UPDATE outgoing_documents SET status = 'luu_tru', updated_at = ? WHERE id = ?",
+            (now, doc_id),
+        )
+        _record_doc_history(
+            conn,
+            doc_kind="di",
+            doc_id=doc_id,
+            actor=actor,
+            action="ARCHIVE",
+            detail="Lưu kho hồ sơ văn bản đi",
+            now=now,
+        )
+        conn.commit()
+        updated = dict(conn.execute("SELECT * FROM outgoing_documents WHERE id = ?", (doc_id,)).fetchone())
+    log_audit(actor.email, actor.department_id, "VB_DI", "ARCHIVE_OUTGOING", f"Lưu kho VB đi #{doc_id}", actor.db_path)
+    return {"document": updated}
+
+
+@router.post("/di/{doc_id}/recall")
+def recall_outgoing_dispatch(
+    doc_id: int,
+    req: OutgoingActionReasonRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    _require_intake_actor(actor)
+    now = utc_now_iso()
+    with get_conn(actor.db_path) as conn:
+        doc = _load_accessible_doc_for_kind(conn, actor, "di", doc_id)
+        conn.execute(
+            """
+            UPDATE outgoing_documents
+            SET status = 'thu_hoi', recall_reason = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (req.reason.strip(), now, doc_id),
+        )
+        _record_doc_history(
+            conn,
+            doc_kind="di",
+            doc_id=doc_id,
+            actor=actor,
+            action="RECALL",
+            detail=f"Thu hồi văn bản đi: {req.reason.strip()}",
+            now=now,
+        )
+        creator_em = str(doc.get("created_by") or "").strip().lower()
+        if "@" in creator_em:
+            conn.execute(
+                """
+                INSERT INTO notifications(recipient_email, agency_id, title, body, link_href, category, is_read, created_at)
+                VALUES (?, ?, ?, ?, ?, 'van_ban_di', 0, ?)
+                """,
+                (
+                    creator_em,
+                    str(doc.get("agency_id") or actor.agency_id or "UBND").upper(),
+                    f"Thu hồi văn bản đi #{doc_id}",
+                    f"{doc.get('title') or ''} — Lý do: {req.reason.strip()}",
+                    f"/van-ban/di/{doc_id}",
+                    now,
+                ),
+            )
+        conn.commit()
+        updated = dict(conn.execute("SELECT * FROM outgoing_documents WHERE id = ?", (doc_id,)).fetchone())
+    log_audit(actor.email, actor.department_id, "VB_DI", "RECALL_OUTGOING", f"Thu hồi VB đi #{doc_id}", actor.db_path)
+    return {"document": updated}
+
+
+@router.get("/{doc_kind}/{doc_id}/comments")
+def list_document_comments(
+    doc_kind: str,
+    doc_id: int,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    kind = doc_kind.strip().lower()
+    with get_conn(actor.db_path) as conn:
+        _load_accessible_doc_for_kind(conn, actor, kind, doc_id)
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT * FROM document_comments
+                WHERE doc_kind = ? AND doc_id = ?
+                ORDER BY id ASC
+                """,
+                (kind, doc_id),
+            ).fetchall()
+        ]
+    return {"comments": rows}
+
+
+@router.post("/{doc_kind}/{doc_id}/comments", status_code=201)
+def create_document_comment(
+    doc_kind: str,
+    doc_id: int,
+    req: DocumentCommentCreateRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    kind = doc_kind.strip().lower()
+    now = utc_now_iso()
+    with get_conn(actor.db_path) as conn:
+        _load_accessible_doc_for_kind(conn, actor, kind, doc_id)
+        cur = conn.execute(
+            """
+            INSERT INTO document_comments(doc_kind, doc_id, author_email, author_name, body, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (kind, doc_id, actor.email.lower(), actor.full_name or actor.email, req.body.strip(), now, now),
+        )
+        cid = int(cur.lastrowid)
+        conn.commit()
+        saved = dict(conn.execute("SELECT * FROM document_comments WHERE id = ?", (cid,)).fetchone())
+    return {"comment": saved}
+
+
+@router.patch("/{doc_kind}/{doc_id}/comments/{comment_id}")
+def patch_document_comment(
+    doc_kind: str,
+    doc_id: int,
+    comment_id: int,
+    req: DocumentCommentPatchRequest,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    kind = doc_kind.strip().lower()
+    now = utc_now_iso()
+    with get_conn(actor.db_path) as conn:
+        _load_accessible_doc_for_kind(conn, actor, kind, doc_id)
+        c_row = conn.execute(
+            "SELECT * FROM document_comments WHERE id = ? AND doc_kind = ? AND doc_id = ?",
+            (comment_id, kind, doc_id),
+        ).fetchone()
+        if not c_row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bình luận.")
+        if str(c_row["author_email"]).lower() != actor.email.lower() and actor.role != "owner":
+            raise HTTPException(status_code=403, detail="Chỉ tác giả mới được sửa bình luận này.")
+        conn.execute(
+            "UPDATE document_comments SET body = ?, updated_at = ? WHERE id = ?",
+            (req.body.strip(), now, comment_id),
+        )
+        conn.commit()
+        updated = dict(conn.execute("SELECT * FROM document_comments WHERE id = ?", (comment_id,)).fetchone())
+    return {"comment": updated}
+
+
+@router.delete("/{doc_kind}/{doc_id}/comments/{comment_id}")
+def delete_document_comment(
+    doc_kind: str,
+    doc_id: int,
+    comment_id: int,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    kind = doc_kind.strip().lower()
+    with get_conn(actor.db_path) as conn:
+        _load_accessible_doc_for_kind(conn, actor, kind, doc_id)
+        c_row = conn.execute(
+            "SELECT * FROM document_comments WHERE id = ? AND doc_kind = ? AND doc_id = ?",
+            (comment_id, kind, doc_id),
+        ).fetchone()
+        if not c_row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bình luận.")
+        if str(c_row["author_email"]).lower() != actor.email.lower() and actor.role != "owner":
+            raise HTTPException(status_code=403, detail="Chỉ tác giả mới được xóa bình luận này.")
+        conn.execute("DELETE FROM document_comments WHERE id = ?", (comment_id,))
+        conn.commit()
+    return {"deleted": True, "id": comment_id}
+
+
+@router.get("/{doc_kind}/{doc_id}/history")
+def list_document_history(
+    doc_kind: str,
+    doc_id: int,
+    actor: ActorContext = Depends(get_actor),
+) -> dict[str, Any]:
+    kind = doc_kind.strip().lower()
+    with get_conn(actor.db_path) as conn:
+        _load_accessible_doc_for_kind(conn, actor, kind, doc_id)
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT * FROM document_history
+                WHERE doc_kind = ? AND doc_id = ?
+                ORDER BY id ASC
+                """,
+                (kind, doc_id),
+            ).fetchall()
+        ]
+    return {"history": rows}
 
 
 def _load_pending_extensions_map(conn: Any, task_ids: list[int]) -> dict[int, list[dict[str, Any]]]:

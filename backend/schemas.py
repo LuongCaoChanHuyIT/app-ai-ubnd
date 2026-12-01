@@ -529,8 +529,24 @@ class OutgoingDocPatchRequest(TrimmedModel):
     urgency: UrgencyLiteral | None = None
     security_level: SecurityLevelLiteral | None = None
     signer: str | None = Field(default=None, max_length=160)
-    status: Literal["du_thao", "cho_ky", "hoan_thanh"] | None = None
+    status: Literal["du_thao", "cho_ky", "cho_phat_hanh", "hoan_thanh", "tra_lai", "luu_tru", "thu_hoi"] | None = None
     content: str | None = Field(default=None, max_length=80000)
+
+
+class OutgoingActionNoteRequest(TrimmedModel):
+    note: str = Field(default="", max_length=2000)
+
+
+class OutgoingActionReasonRequest(TrimmedModel):
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+
+class DocumentCommentCreateRequest(TrimmedModel):
+    body: str = Field(..., min_length=1, max_length=4000)
+
+
+class DocumentCommentPatchRequest(TrimmedModel):
+    body: str = Field(..., min_length=1, max_length=4000)
 
 
 class TaskV2CreateRequest(TrimmedModel):
