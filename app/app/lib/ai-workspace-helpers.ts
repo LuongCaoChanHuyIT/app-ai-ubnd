@@ -276,6 +276,15 @@ export function filterConversationsByQuery<T extends { title: string }>(
   return items.filter((item) => foldVietnameseText(item.title).includes(folded));
 }
 
+export function formatConversationStartLabel(iso?: string): string {
+  const raw = (iso || "").trim();
+  if (!raw) return "";
+  const match = /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2})/.exec(raw);
+  if (!match) return "";
+  const [, , month, day, hour, minute] = match;
+  return `Bắt đầu ${day}-${month} ${hour}:${minute}`;
+}
+
 export function resolveRightPaneMode(
   _openArtifact: boolean,
   _openWork: boolean,

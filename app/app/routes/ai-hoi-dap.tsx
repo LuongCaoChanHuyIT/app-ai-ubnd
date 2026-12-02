@@ -44,6 +44,7 @@ import {
 import {
   exportConversationMarkdown,
   filterConversationsByQuery,
+  formatConversationStartLabel,
   groupConversationsByTime,
   resolveRightPaneMode,
   splitCalcNotes,
@@ -189,6 +190,7 @@ export default function AiHoiDapRoute() {
   const [renameDraft, setRenameDraft] = useState("");
 
   const [activeConv, setActiveConv] = useState<AiConversationMeta | null>(null);
+  const [loadingThread, setLoadingThread] = useState(false);
   const [files, setFiles] = useState<AiFileEntry[]>([]);
   const [filesExpanded, setFilesExpanded] = useState(false);
   const [messages, setMessages] = useState<AiMessageEntry[]>([]);
@@ -321,6 +323,7 @@ export default function AiHoiDapRoute() {
 
   useEffect(() => {
     if (!activeConvParam) {
+      setLoadingThread(false);
       setActiveConv(null);
       setMessages([]);
       setFiles([]);
@@ -333,9 +336,13 @@ export default function AiHoiDapRoute() {
     }
     if (skipNextFetchForIdRef.current === activeConvParam) {
       skipNextFetchForIdRef.current = null;
+      setLoadingThread(false);
       return;
     }
-    // Switching conversations: clear stale right-pane context before loading the selected thread
+    // Switching conversations: clear stale messages/context and show skeleton while loading
+    setLoadingThread(true);
+    setMessages([]);
+    setFiles([]);
     setActiveArtifact(null);
     setArtifactOpen(false);
     setArtifactExpanded(false);
@@ -363,6 +370,9 @@ export default function AiHoiDapRoute() {
           setFiles([]);
           setMessages([]);
         }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingThread(false);
       });
     return () => {
       cancelled = true;
@@ -961,9 +971,17 @@ export default function AiHoiDapRoute() {
                               }}
                               className="min-w-0 flex-1 text-left"
                             >
-                              <p className="truncate">{c.title}</p>
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {busy && activeConv?.public_id === c.public_id && (
+                                  <span
+                                    aria-label="Đang tạo phản hồi"
+                                    className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 animate-pulse"
+                                  />
+                                )}
+                                <p className="truncate">{c.title}</p>
+                              </div>
                               <p className="text-[11px] font-normal text-[#6B7280] tabular-nums">
-                                Bắt đầu {(c.created_at || c.updated_at).slice(5, 16).replace("T", " ")}
+                                {formatConversationStartLabel(c.created_at || c.updated_at)}
                               </p>
                             </button>
 
@@ -1048,9 +1066,16 @@ export default function AiHoiDapRoute() {
                 <PanelLeftOpen aria-hidden="true" className="h-4 w-4" />
               )}
             </Button>
-            <span className="text-sm font-semibold text-[#111827] truncate">
-              {activeConv ? activeConv.title : "Trợ lý AI"}
-            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-[#111827] truncate">
+                {activeConv ? activeConv.title : "Trợ lý AI"}
+              </p>
+              {activeConv && (
+                <p className="text-[11px] text-[#6B7280] tabular-nums truncate">
+                  {formatConversationStartLabel(activeConv.created_at || activeConv.updated_at)}
+                </p>
+              )}
+            </div>
             {sensitiveMode && (
               <Badge className="bg-amber-100 text-[#A16207] border border-amber-300 text-[10.5px]">
                 Phiên nhạy cảm · Không lưu DB
@@ -1170,7 +1195,21 @@ export default function AiHoiDapRoute() {
           }}
           className="flex-1 overflow-y-auto [scrollbar-gutter:stable] px-4 sm:px-6 py-6 flex flex-col"
         >
-          {messages.length === 0 && !pendingUserMessage ? (
+          {loadingThread ? (
+            <div
+              role="status"
+              aria-label="Đang tải cuộc trò chuyện…"
+              className="mx-auto w-full max-w-3xl space-y-4 py-4"
+            >
+              <div className="ml-auto h-12 w-2/3 rounded-2xl bg-[#E5E7EB]/70 animate-pulse" />
+              <div className="h-28 w-full rounded-2xl border border-[#E5E7EB] bg-white p-4 space-y-2.5">
+                <div className="h-3.5 w-1/3 rounded bg-[#E5E7EB] animate-pulse" />
+                <div className="h-3 w-full rounded bg-[#F3F4F6] animate-pulse" />
+                <div className="h-3 w-4/5 rounded bg-[#F3F4F6] animate-pulse" />
+              </div>
+              <p className="text-center text-xs text-[#6B7280]">Đang tải cuộc trò chuyện…</p>
+            </div>
+          ) : messages.length === 0 && !pendingUserMessage ? (
             <div className="my-auto mx-auto w-full max-w-3xl space-y-6">
               <div className="space-y-1.5">
                 <h1 className="text-[28px] sm:text-[32px] font-bold tracking-tight text-[#111827]">
@@ -1675,9 +1714,11 @@ export default function AiHoiDapRoute() {
               </div>
             </div>
 
-            <p className="text-center text-[11.5px] text-[#6B7280]">
-              {COMPOSER_DISCLAIMER}
-            </p>
+            {(messages.length > 0 || Boolean(pendingUserMessage)) && (
+              <p className="text-center text-[11.5px] text-[#6B7280]">
+                {COMPOSER_DISCLAIMER}
+              </p>
+            )}
           </div>
         </div>
       </div>
