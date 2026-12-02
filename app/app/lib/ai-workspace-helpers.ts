@@ -255,6 +255,27 @@ export function exportConversationMarkdown(
   return lines.join("\n");
 }
 
+export function foldVietnameseText(raw: string): string {
+  if (!raw) return "";
+  return raw
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+export function filterConversationsByQuery<T extends { title: string }>(
+  items: T[],
+  query: string,
+): T[] {
+  const folded = foldVietnameseText(query);
+  if (!folded) return items;
+  return items.filter((item) => foldVietnameseText(item.title).includes(folded));
+}
+
 export function resolveRightPaneMode(
   _openArtifact: boolean,
   _openWork: boolean,

@@ -43,6 +43,7 @@ import {
 } from "~/lib/api";
 import {
   exportConversationMarkdown,
+  filterConversationsByQuery,
   groupConversationsByTime,
   resolveRightPaneMode,
   splitCalcNotes,
@@ -180,6 +181,9 @@ export default function AiHoiDapRoute() {
 
   const [historyOpen, setHistoryOpen] = useState(true);
   const [conversations, setConversations] = useState<AiConversationMeta[]>([]);
+  const [hasMoreConversations, setHasMoreConversations] = useState(false);
+  const [loadingMoreConversations, setLoadingMoreConversations] = useState(false);
+  const [searchingHistory, setSearchingHistory] = useState(false);
   const [historyQuery, setHistoryQuery] = useState("");
   const [renamingConvId, setRenamingConvId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -226,6 +230,7 @@ export default function AiHoiDapRoute() {
   const abortRef = useRef<AbortController | null>(null);
   const activePromptRef = useRef<string>("");
   const skipNextFetchForIdRef = useRef<string | null>(null);
+  const historySearchMountedRef = useRef(false);
 
   const canApproveWork =
     outlet?.currentUser?.role === "owner" ||
@@ -241,18 +246,78 @@ export default function AiHoiDapRoute() {
     return null;
   }, [messages]);
 
-  async function refreshSidebarAndCards() {
+  async function refreshSidebarAndCards(queryText = historyQuery) {
+    const qs = new URLSearchParams({ limit: "50", offset: "0" });
+    if (queryText.trim()) qs.set("q", queryText.trim());
     const [convRes, cardRes] = await Promise.all([
-      apiRequest<{ conversations: AiConversationMeta[] }>("/api/ai/conversations"),
+      apiRequest<{ conversations: AiConversationMeta[]; has_more?: boolean }>(
+        `/api/ai/conversations?${qs.toString()}`,
+      ),
       apiRequest<{ cards: LiveTaskCard[] }>("/api/ai/live-task-cards"),
     ]);
     setConversations(convRes.conversations);
+    setHasMoreConversations(Boolean(convRes.has_more));
     setTaskCards(cardRes.cards);
   }
 
   useEffect(() => {
-    void refreshSidebarAndCards().catch(() => {});
+    void refreshSidebarAndCards("").catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!historySearchMountedRef.current) {
+      historySearchMountedRef.current = true;
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setSearchingHistory(true);
+      const qs = new URLSearchParams({ limit: "50", offset: "0" });
+      if (historyQuery.trim()) qs.set("q", historyQuery.trim());
+      void apiRequest<{ conversations: AiConversationMeta[]; has_more?: boolean }>(
+        `/api/ai/conversations?${qs.toString()}`,
+      )
+        .then((res) => {
+          if (!cancelled) {
+            setConversations(res.conversations);
+            setHasMoreConversations(Boolean(res.has_more));
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setSearchingHistory(false);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [historyQuery]);
+
+  async function handleLoadMoreConversations() {
+    if (loadingMoreConversations || !hasMoreConversations) return;
+    setLoadingMoreConversations(true);
+    try {
+      const qs = new URLSearchParams({
+        limit: "50",
+        offset: String(conversations.length),
+      });
+      if (historyQuery.trim()) qs.set("q", historyQuery.trim());
+      const res = await apiRequest<{ conversations: AiConversationMeta[]; has_more?: boolean }>(
+        `/api/ai/conversations?${qs.toString()}`,
+      );
+      setConversations((prev) => {
+        const seen = new Set(prev.map((p) => p.public_id));
+        const extra = res.conversations.filter((item) => !seen.has(item.public_id));
+        return [...prev, ...extra];
+      });
+      setHasMoreConversations(Boolean(res.has_more));
+    } catch {
+      // ignore pagination failure
+    } finally {
+      setLoadingMoreConversations(false);
+    }
+  }
 
   useEffect(() => {
     if (!activeConvParam) {
@@ -711,16 +776,15 @@ export default function AiHoiDapRoute() {
     setStatusNote(`Đã lưu bản thảo phiên bản v${updated.version_no}.`);
   }
 
-  const filteredConversations = conversations.filter((c) => {
-    const kw = historyQuery.trim().toLowerCase();
-    return !kw || c.title.toLowerCase().includes(kw);
-  });
+  const filteredConversations = filterConversationsByQuery(conversations, historyQuery);
   const groupedConversations = groupConversationsByTime(filteredConversations);
   const streamingParsed = splitCalcNotes(streamingDelta, true);
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-[#F9FAFB]">
       <input
+        id="hoi-dap-file-upload"
+        name="files"
         ref={fileInputRef}
         type="file"
         multiple
@@ -759,6 +823,8 @@ export default function AiHoiDapRoute() {
             <div className="relative">
               <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#6B7280]" />
               <Input
+                id="hoi-dap-history-search"
+                name="history_query"
                 aria-label="Tìm cuộc trò chuyện"
                 value={historyQuery}
                 onChange={(e) => setHistoryQuery(e.target.value)}
@@ -775,6 +841,8 @@ export default function AiHoiDapRoute() {
                   Phiên nhạy cảm (RAM)
                 </span>
                 <input
+                  id="hoi-dap-sensitive-mode"
+                  name="sensitive_mode"
                   type="checkbox"
                   checked={sensitiveMode}
                   onChange={(e) => handleStartNewConversation(e.target.checked)}
@@ -787,6 +855,8 @@ export default function AiHoiDapRoute() {
                     Chế độ Mật (Nội bộ)
                   </span>
                   <input
+                    id="hoi-dap-airgapped-mode"
+                    name="air_gapped_mode"
                     type="checkbox"
                     checked={airGappedMode}
                     onChange={(e) => setAirGappedMode(e.target.checked)}
@@ -797,9 +867,11 @@ export default function AiHoiDapRoute() {
           </div>
 
           <div className="flex-1 overflow-y-auto px-2 py-2.5 space-y-3">
-            {groupedConversations.length === 0 ? (
+            {searchingHistory ? (
+              <p className="px-3 py-4 text-center text-xs text-[#6B7280]">Đang tìm…</p>
+            ) : groupedConversations.length === 0 ? (
               <p className="px-3 py-6 text-center text-xs text-[#6B7280]">
-                Chưa có lịch sử hội thoại
+                {historyQuery.trim() ? "Không tìm thấy cuộc trò chuyện phù hợp." : "Chưa có lịch sử hội thoại"}
               </p>
             ) : (
               groupedConversations.map((grp) => (
@@ -823,6 +895,8 @@ export default function AiHoiDapRoute() {
                         {isRenaming ? (
                           <div className="flex flex-1 items-center gap-1">
                             <Input
+                              id={`rename-conv-${c.public_id}`}
+                              name="conversation_title"
                               aria-label="Nhập tên mới cho cuộc trò chuyện"
                               value={renameDraft}
                               onChange={(e) => setRenameDraft(e.target.value)}
@@ -897,6 +971,20 @@ export default function AiHoiDapRoute() {
                   })}
                 </div>
               ))
+            )}
+            {hasMoreConversations && (
+              <div className="pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={loadingMoreConversations}
+                  onClick={() => void handleLoadMoreConversations()}
+                  className="h-8 w-full rounded-lg border-[#E5E7EB] bg-white text-xs text-[#4B5563] hover:text-[#111827]"
+                >
+                  {loadingMoreConversations ? "Đang tải…" : "Xem thêm"}
+                </Button>
+              </div>
             )}
           </div>
         </aside>
@@ -1488,6 +1576,7 @@ export default function AiHoiDapRoute() {
             <div className="rounded-2xl border border-[#E5E7EB] bg-white p-3 shadow-sm focus-within:border-[#004B8F]/60 focus-within:ring-2 focus-within:ring-[#CFE3F7]">
               <Textarea
                 id="hoi-dap-composer"
+                name="prompt"
                 aria-label="Soạn câu hỏi"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}

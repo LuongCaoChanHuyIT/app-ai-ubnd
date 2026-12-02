@@ -36,6 +36,7 @@ from backend.services.doc_parser import (
     parse_document_full,
     read_upload_bounded,
 )
+from backend.services.legal_kb import fold_vietnamese
 from backend.services.nd30_engine import build_nd30_draft, export_nd30_docx_bytes
 from backend.services.tool_trace import (
     compute_actor_task_buckets,
@@ -765,25 +766,31 @@ def get_live_task_cards(actor: ActorContext = Depends(get_actor)) -> dict[str, A
 @router.get("/conversations")
 def list_conversations(
     q: str = Query(default=""),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
-    kw = q.strip().lower()
-    items: list[dict[str, Any]] = []
+    kw_folded = fold_vietnamese(q)
+    items: list[tuple[int, str, dict[str, Any]]] = []
 
     with _SENSITIVE_LOCK:
         prefix = f"{actor.tenant_slug}::{actor.email.lower()}::"
         for k, conv in _SENSITIVE_CONVS.items():
             if k.startswith(prefix):
-                if not kw or kw in str(conv["title"]).lower():
+                if not kw_folded or kw_folded in fold_vietnamese(str(conv["title"])):
                     items.append(
-                        {
-                            "public_id": conv["public_id"],
-                            "title": conv["title"],
-                            "mode": conv["mode"],
-                            "is_sensitive": True,
-                            "created_at": conv["created_at"],
-                            "updated_at": conv["updated_at"],
-                        }
+                        (
+                            0,
+                            str(conv["updated_at"]),
+                            {
+                                "public_id": conv["public_id"],
+                                "title": conv["title"],
+                                "mode": conv["mode"],
+                                "is_sensitive": True,
+                                "created_at": conv["created_at"],
+                                "updated_at": conv["updated_at"],
+                            },
+                        )
                     )
 
     with get_conn(actor.db_path) as conn:
@@ -793,24 +800,33 @@ def list_conversations(
             FROM conversations
             WHERE lower(actor_email) = ? AND upper(agency_id) = ?
             ORDER BY pinned DESC, updated_at DESC, id DESC
-            LIMIT 100
+            LIMIT 500
             """,
             (actor.email.lower(), actor.agency_id.upper()),
         ).fetchall()
         for r in rows:
-            if kw and kw not in str(r["title"]).lower():
+            if kw_folded and kw_folded not in fold_vietnamese(str(r["title"])):
                 continue
             items.append(
-                {
-                    "public_id": r["public_id"],
-                    "title": r["title"],
-                    "mode": r["mode"],
-                    "is_sensitive": False,
-                    "created_at": r["created_at"],
-                    "updated_at": r["updated_at"],
-                }
+                (
+                    1 if r["pinned"] else 0,
+                    str(r["updated_at"]),
+                    {
+                        "public_id": r["public_id"],
+                        "title": r["title"],
+                        "mode": r["mode"],
+                        "is_sensitive": False,
+                        "created_at": r["created_at"],
+                        "updated_at": r["updated_at"],
+                    },
+                )
             )
-    return {"conversations": items}
+    items.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
+    flat_items = [entry[2] for entry in items]
+    total = len(flat_items)
+    paged = flat_items[offset : offset + limit]
+    has_more = (offset + limit) < total
+    return {"conversations": paged, "total": total, "has_more": has_more}
 
 
 @router.post("/conversations", status_code=201)
