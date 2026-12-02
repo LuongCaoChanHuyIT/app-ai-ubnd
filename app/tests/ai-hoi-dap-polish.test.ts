@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  QUICK_AI_STARTERS,
   filterConversationsByQuery,
   foldVietnameseText,
   formatConversationStartLabel,
+  shouldAutoCollapseHistory,
 } from "../app/lib/ai-workspace-helpers.ts";
 
 test("foldVietnameseText strips diacritics and maps đ/Đ to d cleanly", () => {
@@ -49,4 +51,28 @@ test("ai-hoi-dap route implements thread-loading skeleton, sub-header label, and
   assert.match(src, /Đang tạo phản hồi/);
   assert.match(src, /EMPTY_STATE_DISCLAIMER/);
   assert.match(src, /COMPOSER_DISCLAIMER/);
+});
+
+test("shouldAutoCollapseHistory and QUICK_AI_STARTERS support responsive 3-pane layout and diverse tasks", () => {
+  assert.equal(shouldAutoCollapseHistory(900, false), true);
+  assert.equal(shouldAutoCollapseHistory(1280, false), false);
+  assert.equal(shouldAutoCollapseHistory(1280, true), true);
+  assert.equal(shouldAutoCollapseHistory(1440, true), false);
+
+  assert.deepEqual(
+    QUICK_AI_STARTERS.map((s) => s.key),
+    ["so_sanh", "tra_cuu_tthc", "soan_cong_van"],
+  );
+
+  const routePath = path.resolve(import.meta.dirname, "../app/routes/ai-hoi-dap.tsx");
+  const routeSrc = fs.readFileSync(routePath, "utf8");
+  const mdPath = path.resolve(import.meta.dirname, "../app/components/ui/formatted-markdown.tsx");
+  const mdSrc = fs.readFileSync(mdPath, "utf8");
+
+  assert.doesNotMatch(routeSrc, /transition-all/);
+  assert.doesNotMatch(mdSrc, /transition-all/);
+  assert.doesNotMatch(routeSrc, /"[^"\n]*\.\.\.[^"\n]*"/);
+  assert.match(routeSrc, /shouldAutoCollapseHistory/);
+  assert.match(routeSrc, /QUICK_AI_STARTERS/);
+  assert.match(mdSrc, /whitespace-nowrap/);
 });

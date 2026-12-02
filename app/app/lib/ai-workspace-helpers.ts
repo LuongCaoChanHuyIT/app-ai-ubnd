@@ -285,6 +285,36 @@ export function formatConversationStartLabel(iso?: string): string {
   return `Bắt đầu ${day}-${month} ${hour}:${minute}`;
 }
 
+export const QUICK_AI_STARTERS: ReadonlyArray<{
+  key: string;
+  label: string;
+  prompt: string;
+}> = [
+  {
+    key: "so_sanh",
+    label: "So sánh 2 văn bản",
+    prompt: "Hãy so sánh điểm khác biệt chính giữa các văn bản tôi đính kèm và đề xuất bản nên sử dụng.",
+  },
+  {
+    key: "tra_cuu_tthc",
+    label: "Tra cứu thủ tục hành chính",
+    prompt: "Tra cứu danh mục thủ tục hành chính thuộc thẩm quyền giải quyết của UBND cấp phường và thời hạn xử lý.",
+  },
+  {
+    key: "soan_cong_van",
+    label: "Soạn công văn hành chính",
+    prompt: "Soạn công văn báo cáo tình hình thực hiện nhiệm vụ tuần này theo đúng thể thức Nghị định 30/2020/NĐ-CP.",
+  },
+];
+
+export function shouldAutoCollapseHistory(
+  viewportWidth: number,
+  rightPaneOpen: boolean,
+): boolean {
+  if (viewportWidth < 1024) return true;
+  return rightPaneOpen && viewportWidth < 1440;
+}
+
 export function resolveRightPaneMode(
   _openArtifact: boolean,
   _openWork: boolean,

@@ -77,6 +77,10 @@ function renderSpans(
   });
 }
 
+function plainSpanLength(spans: InlineSpan[]): number {
+  return spans.reduce((sum, sp) => sum + (sp.text?.length || 0), 0);
+}
+
 export function FormattedMarkdown({
   content,
   className,
@@ -140,27 +144,41 @@ export function FormattedMarkdown({
               <table className="w-full border-collapse text-left text-xs">
                 <thead className="border-b border-slate-200 bg-slate-100/90 text-slate-800">
                   <tr>
-                    {block.headers.map((cellSpans, hIdx) => (
-                      <th
-                        key={hIdx}
-                        className="border-r border-slate-200 px-2.5 py-2 font-semibold whitespace-normal break-words last:border-r-0"
-                      >
-                        {renderSpans(cellSpans, onOpenDocCode)}
-                      </th>
-                    ))}
+                    {block.headers.map((cellSpans, hIdx) => {
+                      const isCompactHeader = plainSpanLength(cellSpans) <= 28;
+                      return (
+                        <th
+                          key={hIdx}
+                          className={cn(
+                            "border-r border-slate-200 px-2.5 py-2 font-semibold last:border-r-0",
+                            isCompactHeader ? "whitespace-nowrap" : "whitespace-normal break-words",
+                          )}
+                        >
+                          {renderSpans(cellSpans, onOpenDocCode)}
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {(block.rows ?? []).map((row, rIdx) => (
                     <tr key={rIdx} className="hover:bg-slate-50/80">
-                      {row.map((cellSpans, cIdx) => (
-                        <td
-                          key={cIdx}
-                          className="border-r border-slate-100 px-2.5 py-2 align-top text-slate-700 whitespace-normal break-words last:border-r-0"
-                        >
-                          {renderSpans(cellSpans, onOpenDocCode)}
-                        </td>
-                      ))}
+                      {row.map((cellSpans, cIdx) => {
+                        const isCompactCell = plainSpanLength(cellSpans) <= 18;
+                        return (
+                          <td
+                            key={cIdx}
+                            className={cn(
+                              "border-r border-slate-100 px-2.5 py-2 align-top text-slate-700 last:border-r-0",
+                              isCompactCell
+                                ? "whitespace-nowrap"
+                                : "min-w-[120px] whitespace-normal break-words",
+                            )}
+                          >
+                            {renderSpans(cellSpans, onOpenDocCode)}
+                          </td>
+                        );
+                      })}
                     </tr>
                   ))}
                 </tbody>

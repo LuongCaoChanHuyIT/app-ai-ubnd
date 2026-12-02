@@ -42,11 +42,13 @@ import {
   type WorkspaceOutletContext,
 } from "~/lib/api";
 import {
+  QUICK_AI_STARTERS,
   exportConversationMarkdown,
   filterConversationsByQuery,
   formatConversationStartLabel,
   groupConversationsByTime,
   resolveRightPaneMode,
+  shouldAutoCollapseHistory,
   splitCalcNotes,
   type AiConversationMeta,
   type AiFileEntry,
@@ -264,6 +266,9 @@ export default function AiHoiDapRoute() {
 
   useEffect(() => {
     void refreshSidebarAndCards("").catch(() => {});
+    if (typeof window !== "undefined" && shouldAutoCollapseHistory(window.innerWidth, false)) {
+      setHistoryOpen(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -391,6 +396,13 @@ export default function AiHoiDapRoute() {
     setArtifactOpen(next.artifactOpen);
     setWorkPanelOpen(next.workOpen);
     if (!next.artifactOpen) setArtifactExpanded(false);
+    if (
+      (next.artifactOpen || next.workOpen) &&
+      typeof window !== "undefined" &&
+      shouldAutoCollapseHistory(window.innerWidth, true)
+    ) {
+      setHistoryOpen(false);
+    }
   }
 
   function handleOpenArtifact(art: ChatArtifactMeta) {
@@ -849,7 +861,14 @@ export default function AiHoiDapRoute() {
 
       {/* Pane 1: Conversation History Sidebar */}
       {historyOpen && (
-        <aside className="flex w-72 shrink-0 flex-col border-r border-[#E5E7EB] bg-[#F3F4F6] h-full">
+        <>
+          <button
+            type="button"
+            aria-label="Đóng lịch sử hội thoại"
+            onClick={() => setHistoryOpen(false)}
+            className="fixed inset-0 z-20 bg-black/30 lg:hidden"
+          />
+          <aside className="fixed inset-y-0 left-0 z-30 flex w-72 shrink-0 flex-col border-r border-[#E5E7EB] bg-[#F3F4F6] h-full shadow-xl lg:static lg:z-auto lg:shadow-none">
           <div className="p-3 space-y-2.5 border-b border-[#E5E7EB]">
             <Button
               type="button"
@@ -968,6 +987,9 @@ export default function AiHoiDapRoute() {
                                 const next = new URLSearchParams(searchParams);
                                 next.set("id", c.public_id);
                                 setSearchParams(next);
+                                if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                                  setHistoryOpen(false);
+                                }
                               }}
                               className="min-w-0 flex-1 text-left"
                             >
@@ -1037,6 +1059,7 @@ export default function AiHoiDapRoute() {
             )}
           </div>
         </aside>
+        </>
       )}
 
       {/* Pane 2: Main Chat Pane */}
@@ -1246,6 +1269,21 @@ export default function AiHoiDapRoute() {
                     <p className="text-xs text-[#4B5563] leading-relaxed">
                       {card.description}
                     </p>
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-[#6B7280]">Tác vụ nhanh:</span>
+                {QUICK_AI_STARTERS.map((starter) => (
+                  <button
+                    key={starter.key}
+                    type="button"
+                    onClick={() => void handleSend(starter.prompt)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-white px-3 py-1 text-xs font-medium text-[#111827] transition-colors hover:border-[#004B8F]/50 hover:bg-[#EBF4FC]/50 hover:text-[#004B8F]"
+                  >
+                    <Sparkles aria-hidden="true" className="h-3 w-3 text-[#004B8F]" />
+                    {starter.label}
                   </button>
                 ))}
               </div>
