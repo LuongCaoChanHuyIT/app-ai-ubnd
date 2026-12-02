@@ -200,13 +200,33 @@ class TestConversationFileDownload(unittest.TestCase):
                     now,
                 ),
             )
+            conn.execute(
+                """
+                INSERT INTO users_rbac(
+                    email, full_name, position, role, rbac_role, agency_id, department_id,
+                    private_repo_access, can_manage_docs, can_approve_doc_requests,
+                    can_manage_tasks, password_hash, active, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 1, ?, 1, ?)
+                """,
+                (
+                    "du.dl@ubnd.vn",
+                    "Cán bộ Đảng ủy",
+                    "Chuyên viên ĐU",
+                    "officer",
+                    "specialist",
+                    "DU",
+                    "VP",
+                    pwd,
+                    now,
+                ),
+            )
             conn.commit()
 
     def tearDown(self) -> None:
         from backend.routers.ai_conversations import _SENSITIVE_CONVS, _SENSITIVE_LOCK
 
         with _SENSITIVE_LOCK:
-            for k in [k for k in _SENSITIVE_CONVS if "owner.dl@ubnd.vn" in k or "other.dl@ubnd.vn" in k]:
+            for k in [k for k in _SENSITIVE_CONVS if "owner.dl@ubnd.vn" in k or "other.dl@ubnd.vn" in k or "du.dl@ubnd.vn" in k]:
                 _SENSITIVE_CONVS.pop(k, None)
         if self._prev_db is None:
             os.environ.pop("UBND_DB_PATH", None)
@@ -280,6 +300,7 @@ class TestConversationFileDownload(unittest.TestCase):
     def test_cross_actor_download_returns_404(self) -> None:
         owner_headers = self._auth_headers("owner.dl@ubnd.vn")
         other_headers = self._auth_headers("other.dl@ubnd.vn")
+        du_headers = self._auth_headers("du.dl@ubnd.vn")
         cid = self.client.post(
             "/api/ai/conversations",
             headers=owner_headers,
@@ -293,10 +314,13 @@ class TestConversationFileDownload(unittest.TestCase):
 
         dl = self.client.get(f"/api/ai/conversations/{cid}/files/{fid}/download", headers=other_headers)
         self.assertEqual(dl.status_code, 404)
+        dl_du = self.client.get(f"/api/ai/conversations/{cid}/files/{fid}/download", headers=du_headers)
+        self.assertEqual(dl_du.status_code, 404)
 
     def test_ephem_sensitive_file_download_works_for_owner_and_404_for_other(self) -> None:
         owner_headers = self._auth_headers("owner.dl@ubnd.vn")
         other_headers = self._auth_headers("other.dl@ubnd.vn")
+        du_headers = self._auth_headers("du.dl@ubnd.vn")
         cid = self.client.post(
             "/api/ai/conversations",
             headers=owner_headers,
@@ -316,6 +340,12 @@ class TestConversationFileDownload(unittest.TestCase):
 
         dl_other = self.client.get(f"/api/ai/conversations/{cid}/files/{fid}/download", headers=other_headers)
         self.assertEqual(dl_other.status_code, 404)
+        dl_du = self.client.get(f"/api/ai/conversations/{cid}/files/{fid}/download", headers=du_headers)
+        self.assertEqual(dl_du.status_code, 404)
+
+    def test_metadata_and_chat_queries_do_not_select_star_file_blob(self) -> None:
+        src = Path("backend/routers/ai_conversations.py").read_text(encoding="utf-8")
+        self.assertNotIn("SELECT * FROM conversation_files", src)
 
 
 if __name__ == "__main__":

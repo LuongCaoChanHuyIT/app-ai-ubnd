@@ -7,6 +7,7 @@ import {
   filterConversationsByQuery,
   foldVietnameseText,
   formatConversationStartLabel,
+  resolveDownloadFilename,
   shouldAutoCollapseHistory,
 } from "../app/lib/ai-workspace-helpers.ts";
 
@@ -75,4 +76,37 @@ test("shouldAutoCollapseHistory and QUICK_AI_STARTERS support responsive 3-pane 
   assert.match(routeSrc, /shouldAutoCollapseHistory/);
   assert.match(routeSrc, /QUICK_AI_STARTERS/);
   assert.match(mdSrc, /whitespace-nowrap/);
+});
+
+test("resolveDownloadFilename honors Content-Disposition UTF-8 filename and text/plain legacy fallback", () => {
+  assert.equal(
+    resolveDownloadFilename(
+      "attachment; filename=\"bao-cao.txt\"; filename*=UTF-8''b%C3%A1o%20c%C3%A1o.txt",
+      "text/plain; charset=utf-8",
+      "báo cáo.pdf",
+    ),
+    "báo cáo.txt",
+  );
+  assert.equal(
+    resolveDownloadFilename(null, "text/plain; charset=utf-8", "tai_lieu_cu.docx"),
+    "tai_lieu_cu.txt",
+  );
+  assert.equal(
+    resolveDownloadFilename(
+      null,
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "cong_van.docx",
+    ),
+    "cong_van.docx",
+  );
+});
+
+test("ai-hoi-dap route isolates thread switching, initializes loadingThread from URL id, and guards mobile/resize drawer", () => {
+  const routePath = path.resolve(import.meta.dirname, "../app/routes/ai-hoi-dap.tsx");
+  const routeSrc = fs.readFileSync(routePath, "utf8");
+  assert.match(routeSrc, /useState\(\(\) => Boolean\(activeConvParam\)\)/);
+  assert.match(routeSrc, /resolveDownloadFilename/);
+  assert.match(routeSrc, /activeConvParamRef/);
+  assert.match(routeSrc, /e\.key === "Escape"/);
+  assert.match(routeSrc, /window\.addEventListener\("resize"/);
 });

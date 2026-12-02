@@ -48,6 +48,11 @@ from backend.services.tool_trace import (
 router = APIRouter(prefix="/api/ai", tags=["ai-conversations"])
 
 MAX_FILES_PER_CONVERSATION = 20
+_CONV_FILE_META_COLS = (
+    "id, conversation_id, filename, mime_type, size_bytes, security_level, "
+    "hold_status, char_count, extracted_text, doc_profile_json, "
+    "toc_segments_json, warnings_json, tables_json, created_at"
+)
 HELD_ATTACHMENT_NOTICE = "Tệp có dấu MẬT — đang cách ly, AI chưa dùng tệp này"
 INTERRUPTED_REPLY_MD = "*Phản hồi bị gián đoạn.*"
 _SENSITIVE_LOCK = threading.Lock()
@@ -929,7 +934,7 @@ def get_conversation_detail(
         f_rows = [
             _serialize_conv_file(dict(r))
             for r in conn.execute(
-                "SELECT * FROM conversation_files WHERE conversation_id = ? ORDER BY id ASC",
+                f"SELECT {_CONV_FILE_META_COLS} FROM conversation_files WHERE conversation_id = ? ORDER BY id ASC",
                 (conv["id"],),
             ).fetchall()
         ]
@@ -1067,7 +1072,7 @@ async def upload_conversation_file(
     if conv_id.startswith("ephem_"):
         with _SENSITIVE_LOCK:
             conv = _SENSITIVE_CONVS.get(_ephem_key(actor, conv_id))
-            if not conv:
+            if not conv or str(conv.get("agency_id") or "").upper() != actor.agency_id.upper():
                 raise HTTPException(status_code=404, detail="Phiên nhạy cảm không tồn tại.")
             if len(conv["files"]) >= MAX_FILES_PER_CONVERSATION:
                 raise HTTPException(status_code=400, detail="Tối đa 20 tệp mỗi cuộc trò chuyện.")
@@ -1135,7 +1140,7 @@ async def upload_conversation_file(
         f_rows = [
             _serialize_conv_file(dict(r))
             for r in conn.execute(
-                "SELECT * FROM conversation_files WHERE conversation_id = ? ORDER BY id ASC",
+                f"SELECT {_CONV_FILE_META_COLS} FROM conversation_files WHERE conversation_id = ? ORDER BY id ASC",
                 (conv["id"],),
             ).fetchall()
         ]
@@ -1154,7 +1159,7 @@ def approve_held_conversation_file(
     if conv_id.startswith("ephem_"):
         with _SENSITIVE_LOCK:
             conv = _SENSITIVE_CONVS.get(_ephem_key(actor, conv_id))
-            if not conv:
+            if not conv or str(conv.get("agency_id") or "").upper() != actor.agency_id.upper():
                 raise HTTPException(status_code=404, detail="Phiên nhạy cảm không tồn tại.")
             target = next((f for f in conv["files"] if int(f["id"]) == file_id), None)
             if not target:
@@ -1179,7 +1184,7 @@ def approve_held_conversation_file(
     with get_conn(actor.db_path) as conn:
         conv = _load_sql_conversation_or_404(conn, actor, conv_id)
         row = conn.execute(
-            "SELECT * FROM conversation_files WHERE id = ? AND conversation_id = ?",
+            "SELECT id FROM conversation_files WHERE id = ? AND conversation_id = ?",
             (file_id, conv["id"]),
         ).fetchone()
         if not row:
@@ -1192,7 +1197,7 @@ def approve_held_conversation_file(
         f_rows = [
             _serialize_conv_file(dict(r))
             for r in conn.execute(
-                "SELECT * FROM conversation_files WHERE conversation_id = ? ORDER BY id ASC",
+                f"SELECT {_CONV_FILE_META_COLS} FROM conversation_files WHERE conversation_id = ? ORDER BY id ASC",
                 (conv["id"],),
             ).fetchall()
         ]
@@ -1225,7 +1230,7 @@ def download_conversation_file(
     if conv_id.startswith("ephem_"):
         with _SENSITIVE_LOCK:
             conv = _SENSITIVE_CONVS.get(_ephem_key(actor, conv_id))
-            if not conv:
+            if not conv or str(conv.get("agency_id") or "").upper() != actor.agency_id.upper():
                 raise HTTPException(status_code=404, detail="Phiên nhạy cảm không tồn tại.")
             target = next((f for f in conv["files"] if int(f["id"]) == file_id), None)
             if not target:
@@ -1281,7 +1286,7 @@ def remove_conversation_file(
     if conv_id.startswith("ephem_"):
         with _SENSITIVE_LOCK:
             conv = _SENSITIVE_CONVS.get(_ephem_key(actor, conv_id))
-            if not conv:
+            if not conv or str(conv.get("agency_id") or "").upper() != actor.agency_id.upper():
                 raise HTTPException(status_code=404, detail="Phiên nhạy cảm không tồn tại.")
             conv["files"] = [f for f in conv["files"] if int(f["id"]) != file_id]
         return {"removed": True, "file_id": file_id}
@@ -1308,7 +1313,7 @@ def send_conversation_message(
     if conv_id.startswith("ephem_"):
         with _SENSITIVE_LOCK:
             conv = _SENSITIVE_CONVS.get(_ephem_key(actor, conv_id))
-            if not conv:
+            if not conv or str(conv.get("agency_id") or "").upper() != actor.agency_id.upper():
                 raise HTTPException(status_code=404, detail="Phiên nhạy cảm không tồn tại.")
             if req.edit_message_id is not None:
                 conv["messages"] = [
@@ -1464,7 +1469,7 @@ def send_conversation_message(
         files_full = [
             _serialize_conv_file(dict(r))
             for r in conn.execute(
-                "SELECT * FROM conversation_files WHERE conversation_id = ? ORDER BY id ASC",
+                f"SELECT {_CONV_FILE_META_COLS} FROM conversation_files WHERE conversation_id = ? ORDER BY id ASC",
                 (conv["id"],),
             ).fetchall()
         ]
@@ -1662,7 +1667,7 @@ def stream_conversation_message(
             files_full = [
                 _serialize_conv_file(dict(r))
                 for r in conn.execute(
-                    "SELECT * FROM conversation_files WHERE conversation_id = ? ORDER BY id ASC",
+                    f"SELECT {_CONV_FILE_META_COLS} FROM conversation_files WHERE conversation_id = ? ORDER BY id ASC",
                     (conv_sql["id"],),
                 ).fetchall()
             ]

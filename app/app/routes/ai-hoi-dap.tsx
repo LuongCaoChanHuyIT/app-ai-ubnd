@@ -47,6 +47,7 @@ import {
   filterConversationsByQuery,
   formatConversationStartLabel,
   groupConversationsByTime,
+  resolveDownloadFilename,
   resolveRightPaneMode,
   shouldAutoCollapseHistory,
   splitCalcNotes,
@@ -192,7 +193,7 @@ export default function AiHoiDapRoute() {
   const [renameDraft, setRenameDraft] = useState("");
 
   const [activeConv, setActiveConv] = useState<AiConversationMeta | null>(null);
-  const [loadingThread, setLoadingThread] = useState(false);
+  const [loadingThread, setLoadingThread] = useState(() => Boolean(activeConvParam));
   const [files, setFiles] = useState<AiFileEntry[]>([]);
   const [filesExpanded, setFilesExpanded] = useState(false);
   const [messages, setMessages] = useState<AiMessageEntry[]>([]);
@@ -235,6 +236,21 @@ export default function AiHoiDapRoute() {
   const activePromptRef = useRef<string>("");
   const skipNextFetchForIdRef = useRef<string | null>(null);
   const historySearchMountedRef = useRef(false);
+  const activeConvParamRef = useRef(activeConvParam);
+  activeConvParamRef.current = activeConvParam;
+  const streamRunSeqRef = useRef(0);
+  const historyToggleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const historyDrawerRef = useRef<HTMLElement | null>(null);
+
+  function resetStreamState() {
+    setBusy(false);
+    setPendingUserMessage(null);
+    setStreamingDelta("");
+    setStreamingReasoning("");
+    setStreamingReasoningMs(0);
+    setStreamingSteps([]);
+    setActiveRunId(null);
+  }
 
   const canApproveWork =
     outlet?.currentUser?.role === "owner" ||
@@ -270,6 +286,36 @@ export default function AiHoiDapRoute() {
       setHistoryOpen(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => {
+      if (shouldAutoCollapseHistory(window.innerWidth, artifactOpen || workPanelOpen)) {
+        setHistoryOpen(false);
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [artifactOpen, workPanelOpen]);
+
+  useEffect(() => {
+    if (!historyOpen || typeof window === "undefined" || window.innerWidth >= 1024) return;
+    const prevFocus = document.activeElement as HTMLElement | null;
+    historyDrawerRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setHistoryOpen(false);
+        historyToggleBtnRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (prevFocus && typeof prevFocus.focus === "function" && document.contains(prevFocus)) {
+        prevFocus.focus();
+      }
+    };
+  }, [historyOpen]);
 
   useEffect(() => {
     if (!historySearchMountedRef.current) {
@@ -328,6 +374,12 @@ export default function AiHoiDapRoute() {
 
   useEffect(() => {
     if (!activeConvParam) {
+      streamRunSeqRef.current += 1;
+      abortRef.current?.abort();
+      resetStreamState();
+      setEditingMsgId(null);
+      setAirGappedMode(false);
+      setSensitiveMode(false);
       setLoadingThread(false);
       setActiveConv(null);
       setMessages([]);
@@ -344,7 +396,12 @@ export default function AiHoiDapRoute() {
       setLoadingThread(false);
       return;
     }
-    // Switching conversations: clear stale messages/context and show skeleton while loading
+    // Switching conversations: abort active stream, reset draft/mode state, and show skeleton while loading
+    streamRunSeqRef.current += 1;
+    abortRef.current?.abort();
+    resetStreamState();
+    setEditingMsgId(null);
+    setAirGappedMode(false);
     setLoadingThread(true);
     setMessages([]);
     setFiles([]);
@@ -437,7 +494,9 @@ export default function AiHoiDapRoute() {
   }
 
   function handleStartNewConversation(nextSensitive = false) {
+    streamRunSeqRef.current += 1;
     abortRef.current?.abort();
+    resetStreamState();
     setActiveConv(null);
     setMessages([]);
     setFiles([]);
@@ -447,6 +506,9 @@ export default function AiHoiDapRoute() {
     openRightPane("close");
     setSensitiveMode(nextSensitive);
     if (!nextSensitive) setAirGappedMode(false);
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setHistoryOpen(false);
+    }
     const next = new URLSearchParams(searchParams);
     next.delete("id");
     setSearchParams(next);
@@ -544,6 +606,7 @@ export default function AiHoiDapRoute() {
     const text = (customPrompt ?? input).trim();
     if ((!text && !regenerateLast) || busy) return;
 
+    const mySeq = ++streamRunSeqRef.current;
     setBusy(true);
     setStatusNote(null);
     setStreamingReasoning("");
@@ -564,6 +627,7 @@ export default function AiHoiDapRoute() {
 
     try {
       const cid = await ensureConversationId();
+      if (streamRunSeqRef.current !== mySeq) return;
       const base = resolveClientApiBase();
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
@@ -611,12 +675,14 @@ export default function AiHoiDapRoute() {
       } | null = null;
 
       while (true) {
+        if (streamRunSeqRef.current !== mySeq) break;
         const { value, done } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const blocks = buffer.split("\n\n");
         buffer = blocks.pop() ?? "";
         for (const block of blocks) {
+          if (streamRunSeqRef.current !== mySeq) break;
           const lines = block.split("\n");
           let evName = "message";
           let dataRaw = "";
@@ -647,6 +713,10 @@ export default function AiHoiDapRoute() {
         }
       }
 
+      if (streamRunSeqRef.current !== mySeq || (activeConvParamRef.current && activeConvParamRef.current !== cid)) {
+        return;
+      }
+
       if (donePayload) {
         const finalData = donePayload;
         startTransition(() => {
@@ -664,6 +734,9 @@ export default function AiHoiDapRoute() {
           files: AiFileEntry[];
           messages: AiMessageEntry[];
         }>(`/api/ai/conversations/${encodeURIComponent(cid)}`);
+        if (streamRunSeqRef.current !== mySeq || (activeConvParamRef.current && activeConvParamRef.current !== cid)) {
+          return;
+        }
         setActiveConv(detail.conversation);
         setMessages(detail.messages);
         setFiles(detail.files);
@@ -671,16 +744,23 @@ export default function AiHoiDapRoute() {
       await refreshSidebarAndCards();
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
+        if (streamRunSeqRef.current === mySeq) {
+          resetStreamState();
+        }
         return;
       }
-      setPendingUserMessage(null);
-      setStreamingDelta("");
-      if (!customPrompt && text) setInput(text);
-      setStatusNote(err instanceof Error ? err.message : "Không thể gửi câu hỏi.");
+      if (streamRunSeqRef.current === mySeq) {
+        setPendingUserMessage(null);
+        setStreamingDelta("");
+        if (!customPrompt && text) setInput(text);
+        setStatusNote(err instanceof Error ? err.message : "Không thể gửi câu hỏi.");
+      }
     } finally {
-      abortRef.current = null;
-      setBusy(false);
-      setActiveRunId(null);
+      if (streamRunSeqRef.current === mySeq) {
+        abortRef.current = null;
+        setBusy(false);
+        setActiveRunId(null);
+      }
     }
   }
 
@@ -761,7 +841,11 @@ export default function AiHoiDapRoute() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = file.filename || `tep-${file.id}`;
+      a.download = resolveDownloadFilename(
+        res.headers.get("content-disposition"),
+        res.headers.get("content-type"),
+        file.filename || `tep-${file.id}`,
+      );
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -868,17 +952,32 @@ export default function AiHoiDapRoute() {
             onClick={() => setHistoryOpen(false)}
             className="fixed inset-0 z-20 bg-black/30 lg:hidden"
           />
-          <aside className="fixed inset-y-0 left-0 z-30 flex w-72 shrink-0 flex-col border-r border-[#E5E7EB] bg-[#F3F4F6] h-full shadow-xl lg:static lg:z-auto lg:shadow-none">
+          <aside
+            ref={historyDrawerRef}
+            tabIndex={-1}
+            aria-label="Lịch sử hội thoại"
+            className="fixed inset-y-0 left-0 z-30 flex w-72 shrink-0 flex-col border-r border-[#E5E7EB] bg-[#F3F4F6] h-full shadow-xl focus:outline-none lg:static lg:z-auto lg:shadow-none"
+          >
           <div className="p-3 space-y-2.5 border-b border-[#E5E7EB]">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => handleStartNewConversation(false)}
-              className="h-9 w-full justify-start gap-2 rounded-lg border-[#E5E7EB] bg-white text-[13px] font-medium text-[#111827] hover:border-[#004B8F]/40"
-            >
-              <MessageSquarePlus aria-hidden="true" className="h-4 w-4 text-[#004B8F]" />
-              Cuộc trò chuyện mới
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => handleStartNewConversation(false)}
+                className="h-9 flex-1 justify-start gap-2 rounded-lg border-[#E5E7EB] bg-white text-[13px] font-medium text-[#111827] hover:border-[#004B8F]/40"
+              >
+                <MessageSquarePlus aria-hidden="true" className="h-4 w-4 text-[#004B8F]" />
+                Cuộc trò chuyện mới
+              </Button>
+              <button
+                type="button"
+                aria-label="Đóng lịch sử hội thoại"
+                onClick={() => setHistoryOpen(false)}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#4B5563] hover:bg-[#F3F4F6] lg:hidden"
+              >
+                <X aria-hidden="true" className="h-4 w-4" />
+              </button>
+            </div>
 
             <div className="relative">
               <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#6B7280]" />
@@ -1076,11 +1175,23 @@ export default function AiHoiDapRoute() {
         <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[#E5E7EB] bg-white px-4">
           <div className="flex items-center gap-2 min-w-0">
             <Button
+              ref={historyToggleBtnRef}
               type="button"
               variant="ghost"
               size="icon"
               aria-label={historyOpen ? "Ẩn lịch sử" : "Hiện lịch sử"}
-              onClick={() => setHistoryOpen((v) => !v)}
+              onClick={() => {
+                const nextOpen = !historyOpen;
+                if (
+                  nextOpen &&
+                  (artifactOpen || workPanelOpen) &&
+                  typeof window !== "undefined" &&
+                  shouldAutoCollapseHistory(window.innerWidth, true)
+                ) {
+                  openRightPane("close");
+                }
+                setHistoryOpen(nextOpen);
+              }}
               className="h-8 w-8 text-[#4B5563]"
             >
               {historyOpen ? (
