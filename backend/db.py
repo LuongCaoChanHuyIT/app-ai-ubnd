@@ -1438,6 +1438,12 @@ def init_db(
         )
         _ensure_column(
             conn,
+            "conversation_files",
+            "file_blob",
+            "BLOB",
+        )
+        _ensure_column(
+            conn,
             "conversation_messages",
             "reasoning_text",
             "TEXT NOT NULL DEFAULT ''",

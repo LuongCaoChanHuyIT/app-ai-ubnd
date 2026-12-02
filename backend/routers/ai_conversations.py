@@ -1086,6 +1086,7 @@ async def upload_conversation_file(
                 "toc_segments": parsed["toc_segments"],
                 "warnings": parsed["warnings"],
                 "tables": parsed["tables"],
+                "file_blob": raw_bytes,
                 "created_at": now,
             }
             conv["files"].append(f_entry)
@@ -1109,8 +1110,8 @@ async def upload_conversation_file(
             INSERT INTO conversation_files(
                 conversation_id, filename, mime_type, size_bytes, security_level,
                 hold_status, char_count, extracted_text, doc_profile_json,
-                toc_segments_json, warnings_json, tables_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                toc_segments_json, warnings_json, tables_json, file_blob, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 conv["id"],
@@ -1125,6 +1126,7 @@ async def upload_conversation_file(
                 json.dumps(parsed["toc_segments"], ensure_ascii=False),
                 json.dumps(parsed["warnings"], ensure_ascii=False),
                 json.dumps(parsed["tables"], ensure_ascii=False),
+                raw_bytes,
                 now,
             ),
         )
@@ -1207,6 +1209,67 @@ def approve_held_conversation_file(
         actor.db_path,
     )
     return {"file": approved, "files": f_rows}
+
+
+@router.get("/conversations/{conv_id}/files/{file_id}/download")
+def download_conversation_file(
+    conv_id: str,
+    file_id: int,
+    actor: ActorContext = Depends(get_actor),
+) -> Response:
+    fname = f"tai_lieu_{file_id}.txt"
+    media_type = "application/octet-stream"
+    raw_blob: bytes | None = None
+    extracted_text = ""
+
+    if conv_id.startswith("ephem_"):
+        with _SENSITIVE_LOCK:
+            conv = _SENSITIVE_CONVS.get(_ephem_key(actor, conv_id))
+            if not conv:
+                raise HTTPException(status_code=404, detail="Phiên nhạy cảm không tồn tại.")
+            target = next((f for f in conv["files"] if int(f["id"]) == file_id), None)
+            if not target:
+                raise HTTPException(status_code=404, detail="Không tìm thấy tệp đính kèm.")
+            fname = str(target.get("filename") or fname)
+            media_type = str(target.get("mime_type") or "application/octet-stream")
+            raw_val = target.get("file_blob")
+            raw_blob = bytes(raw_val) if raw_val is not None else None
+            extracted_text = str(target.get("extracted_text") or "")
+    else:
+        with get_conn(actor.db_path) as conn:
+            conv = _load_sql_conversation_or_404(conn, actor, conv_id)
+            row = conn.execute(
+                """
+                SELECT id, filename, mime_type, file_blob, extracted_text
+                FROM conversation_files
+                WHERE id = ? AND conversation_id = ?
+                """,
+                (file_id, conv["id"]),
+            ).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="Không tìm thấy tệp đính kèm.")
+            fname = str(row["filename"] or fname)
+            media_type = str(row["mime_type"] or "application/octet-stream")
+            raw_blob = bytes(row["file_blob"]) if row["file_blob"] is not None else None
+            extracted_text = str(row["extracted_text"] or "")
+
+    if raw_blob is not None:
+        content_bytes = raw_blob
+        download_name = fname
+    else:
+        content_bytes = extracted_text.encode("utf-8")
+        media_type = "text/plain; charset=utf-8"
+        download_name = fname if fname.lower().endswith(".txt") else f"{fname.rsplit('.', 1)[0]}.txt"
+
+    ascii_fallback = re.sub(r"[^a-zA-Z0-9._-]+", "-", download_name).strip("-") or f"tep-{file_id}"
+    encoded = quote(download_name, safe="")
+    return Response(
+        content=content_bytes,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}",
+        },
+    )
 
 
 @router.delete("/conversations/{conv_id}/files/{file_id}")

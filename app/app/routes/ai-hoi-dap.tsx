@@ -718,6 +718,37 @@ export default function AiHoiDapRoute() {
     setFiles((prev) => prev.filter((f) => f.id !== fileId));
   }
 
+  async function handleDownloadFile(file: AiFileEntry) {
+    if (!activeConv) return;
+    try {
+      const base = resolveClientApiBase().replace(/\/+$/, "");
+      const headers: Record<string, string> = {
+        "X-Actor-Email": getActiveActorEmail(),
+        "X-Tenant-Slug": getActiveTenantSlug(),
+      };
+      const tok = getActiveAuthToken();
+      if (tok) headers.Authorization = `Bearer ${tok}`;
+      const res = await fetch(
+        `${base}/api/ai/conversations/${encodeURIComponent(activeConv.public_id)}/files/${file.id}/download`,
+        { method: "GET", headers },
+      );
+      if (!res.ok) {
+        throw new Error("Không tải được tệp đính kèm.");
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.filename || `tep-${file.id}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setStatusNote(err instanceof Error ? err.message : "Không tải được tệp đính kèm.");
+    }
+  }
+
   async function handleSubmitFeedback(
     msgId: number,
     rating: "helpful" | "unhelpful",
@@ -1540,6 +1571,15 @@ export default function AiHoiDapRoute() {
                               className="rounded-md border border-[#E5E7EB] px-2 py-0.5 text-[11px] font-medium text-[#004B8F] hover:bg-[#EBF4FC]"
                             >
                               Xem mục lục
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Tải tệp ${f.filename}`}
+                              onClick={() => void handleDownloadFile(f)}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] px-2 py-0.5 text-[11px] font-medium text-[#374151] hover:bg-[#F3F4F6]"
+                            >
+                              <Download aria-hidden="true" className="h-3 w-3" />
+                              Tải tệp
                             </button>
                             <button
                               type="button"
