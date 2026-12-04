@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, Up
 
 from backend.auth import (
     ActorContext,
+    assert_agency_and_security_access,
     enforce_dept_scope,
     get_actor,
     require_doc_approver_actor,
@@ -35,11 +36,11 @@ from backend.services.ai_engine import (
     search_official_documents,
 )
 from backend.services.doc_parser import (
-    MAX_UPLOAD_BYTES,
     FileTooLargeError,
     UnsupportedFileError,
     has_unsafe_filename_chars,
-    parse_uploaded_bytes,
+    parse_document_full,
+    read_upload_bounded,
 )
 
 router = APIRouter(prefix="/api", tags=["docs-and-files-m04-m05"])
@@ -100,6 +101,10 @@ def _content_disposition_inline(filename: str) -> str:
 
 
 def _assert_can_read_doc(actor: ActorContext, doc_row: Mapping[str, Any]) -> None:
+    if str(doc_row["tier"]) == "kho_rieng" or doc_row["security_level"] != "thuong":
+        assert_agency_and_security_access(
+            actor, resource_agency_id=doc_row["agency_id"], security_level=doc_row["security_level"]
+        )
     if str(doc_row["tier"]) == "kho_rieng":
         dept = str(doc_row["department_id"])
         if dept != "ALL":
@@ -112,6 +117,7 @@ def _assert_can_read_doc(actor: ActorContext, doc_row: Mapping[str, Any]) -> Non
 
 
 def _assert_can_write_doc(actor: ActorContext, doc_row: Mapping[str, Any]) -> None:
+    _assert_can_read_doc(actor, doc_row)
     tier = str(doc_row["tier"])
     dept = str(doc_row["department_id"])
     if tier in {"trung_uong", "dia_phuong"} or dept == "ALL":
@@ -149,6 +155,7 @@ def list_official_documents(
         include_private=can_view_private,
         fallback_on_empty=False,
         db_path=actor.db_path,
+        agency_id=None if actor.rbac_role in {"super_admin", "ward_admin"} else actor.agency_id,
     )
     return {
         "documents": docs,
@@ -168,7 +175,7 @@ def get_official_document_detail(
             SELECT id, doc_number, title, doc_type, tier, department_id,
                    issuer, issued_date, status, summary, content,
                    source_url, attachment_filename, attachment_mime,
-                   attachment_size, created_at
+                   attachment_size, created_at, agency_id, security_level
             FROM official_documents
             WHERE id = ?
             """,
@@ -213,8 +220,8 @@ def create_official_document(
             """
             INSERT INTO official_documents(
                 doc_number, title, doc_type, tier, department_id,
-                issuer, issued_date, status, summary, content, source_url, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                issuer, issued_date, status, summary, content, source_url, created_at, agency_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 req.doc_number.strip(),
@@ -229,6 +236,7 @@ def create_official_document(
                 req.content.strip(),
                 source_url,
                 now,
+                actor.agency_id,
             ),
         )
         new_id = cur.lastrowid
@@ -336,7 +344,7 @@ def delete_official_document(
 ) -> dict[str, Any]:
     with get_conn(actor.db_path) as conn:
         existing = conn.execute(
-            "SELECT id, doc_number, tier, department_id FROM official_documents WHERE id = ?",
+            "SELECT id, doc_number, tier, department_id, agency_id, security_level FROM official_documents WHERE id = ?",
             (doc_id,),
         ).fetchone()
         if not existing:
@@ -364,7 +372,7 @@ async def upload_official_document_attachment(
 ) -> dict[str, Any]:
     with get_conn(actor.db_path) as conn:
         existing = conn.execute(
-            "SELECT id, doc_number, tier, department_id FROM official_documents WHERE id = ?",
+            "SELECT id, doc_number, tier, department_id, agency_id, security_level FROM official_documents WHERE id = ?",
             (doc_id,),
         ).fetchone()
         if not existing:
@@ -378,9 +386,9 @@ async def upload_official_document_attachment(
             detail="Tên tệp chứa ký tự điều khiển hoặc ký tự rỗng không hợp lệ.",
         )
     filename = Path(raw_filename).name
-    raw_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
     try:
-        parse_uploaded_bytes(filename, raw_bytes)
+        raw_bytes = await read_upload_bounded(file)
+        parse_document_full(filename, raw_bytes)
     except FileTooLargeError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     except (UnsupportedFileError, ValueError) as exc:
@@ -426,7 +434,7 @@ def stream_official_document_attachment(
     with get_conn(actor.db_path) as conn:
         row = conn.execute(
             """
-            SELECT id, tier, department_id, attachment_filename, attachment_mime, attachment_blob
+            SELECT id, tier, department_id, agency_id, security_level, attachment_filename, attachment_mime, attachment_blob
             FROM official_documents
             WHERE id = ?
             """,
@@ -758,10 +766,10 @@ async def upload_session_document(
             detail="Tên tệp chứa ký tự điều khiển hoặc ký tự rỗng không hợp lệ.",
         )
     filename = Path(raw_filename).name
-    raw_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
-
     try:
-        extracted_text, parse_note = parse_uploaded_bytes(filename, raw_bytes)
+        raw_bytes = await read_upload_bounded(file)
+        parsed = parse_document_full(filename, raw_bytes)
+        extracted_text, parse_note = parsed["extracted_text"], parsed["parse_note"]
     except FileTooLargeError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     except UnsupportedFileError as exc:

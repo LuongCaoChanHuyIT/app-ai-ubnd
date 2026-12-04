@@ -22,9 +22,9 @@ class DeployArtifactsTests(unittest.TestCase):
         self.assertIn("PORT=3000", fe_svc)
         self.assertIn("API_BASE_URL=http://127.0.0.1:8000", fe_svc)
 
-    def test_nginx_conf_sets_15mb_upload_limit_and_same_origin_proxy_routes(self) -> None:
+    def test_nginx_conf_allows_multipart_overhead_for_50_mib_uploads_and_same_origin_proxy_routes(self) -> None:
         nginx_conf = (REPO_ROOT / "deploy" / "nginx" / "ubnd-ai.conf").read_text(encoding="utf-8")
-        self.assertIn("client_max_body_size 15M;", nginx_conf)
+        self.assertIn("client_max_body_size 51M;", nginx_conf)
         self.assertIn("location /api/", nginx_conf)
         self.assertIn("proxy_pass http://127.0.0.1:8000;", nginx_conf)
         self.assertIn("proxy_pass http://127.0.0.1:3000;", nginx_conf)

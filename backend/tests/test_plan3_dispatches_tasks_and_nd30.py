@@ -185,6 +185,13 @@ class Plan3DispatchesTasksAndNd30Tests(unittest.TestCase):
         self.assertEqual(out_sec.status_code, 201, out_sec.text)
         out_id = out_sec.json()["document"]["id"]
 
+        approval = self.client.post(
+            f"/api/van-ban/di/{out_id}/leader-approve",
+            headers=self.admin_headers,
+            json={},
+        )
+        self.assertEqual(approval.status_code, 200, approval.text)
+
         issue_res = self.client.patch(
             f"/api/van-ban/di/{out_id}",
             headers=self.clerk_headers,

@@ -21,7 +21,6 @@ export default function ProfileSettingsRoute() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [twoFa, setTwoFa] = useState(false);
   const [telegramLinked, setTelegramLinked] = useState(false);
   const [telegramHandle, setTelegramHandle] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -32,7 +31,6 @@ export default function ProfileSettingsRoute() {
     setFullName(res.user.full_name);
     setPhone(res.user.phone || "");
     setPosition(res.user.position);
-    setTwoFa(Boolean(res.user.two_fa_enabled));
     setTelegramLinked(Boolean(res.user.telegram_linked));
     setTelegramHandle(res.user.telegram_handle || "");
   }
@@ -88,7 +86,6 @@ export default function ProfileSettingsRoute() {
       await apiRequest("/api/me/security", {
         method: "PATCH",
         body: {
-          two_fa_enabled: twoFa,
           telegram_linked: telegramLinked,
           telegram_handle: telegramHandle,
         },
@@ -238,13 +235,9 @@ export default function ProfileSettingsRoute() {
               Bảo mật tài khoản & Làm việc từ xa (Telegram / Zalo)
             </h2>
             <form onSubmit={handleSaveSecurity} className="space-y-3 text-xs">
-              <label className="flex items-center justify-between rounded-lg border border-[#E5E7EB] p-3 cursor-pointer">
-                <span>
-                  <span className="block font-semibold text-[#111827]">Bật xác thực 2 lớp</span>
-                  <span className="text-[#6B7280]">Yêu cầu mã OTP 6 chữ số qua email công vụ khi đăng nhập trên thiết bị lạ.</span>
-                </span>
-                <input type="checkbox" checked={twoFa} onChange={(e) => setTwoFa(e.target.checked)} />
-              </label>
+              <p className="rounded-lg border border-[#E5E7EB] p-3 text-[#6B7280]">
+                Xác thực hai lớp chưa được hỗ trợ.
+              </p>
 
               <div className="rounded-lg border border-[#E5E7EB] p-3 space-y-2.5">
                 <label className="flex items-center justify-between cursor-pointer">

@@ -744,6 +744,8 @@ def update_my_security(
     req: SecuritySettingsPatch,
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
+    if req.two_fa_enabled:
+        raise HTTPException(status_code=409, detail="Chưa có phương thức xác thực hai lớp để kích hoạt.")
     with get_conn(actor.db_path) as conn:
         row = conn.execute(
             "SELECT * FROM users_rbac WHERE lower(email) = ?",

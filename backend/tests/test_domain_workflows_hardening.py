@@ -265,6 +265,13 @@ class DomainWorkflowsHardeningTests(unittest.TestCase):
         suggested_num = nxt.json()["suggested_issue_number"]
         self.assertTrue(suggested_num.endswith("/UBND-VP"), msg=suggested_num)
 
+        approval = self.client.post(
+            f"/api/van-ban/di/{out_id}/leader-approve",
+            headers=self._auth_headers("tsh.co@tshorg.vn"),
+            json={},
+        )
+        self.assertEqual(approval.status_code, 200, approval.text)
+
         # Clerk issues official number -> replaces 'Số: .../UBND-VP' in content & closes incoming doc
         issued = self.client.patch(
             f"/api/van-ban/di/{out_id}",

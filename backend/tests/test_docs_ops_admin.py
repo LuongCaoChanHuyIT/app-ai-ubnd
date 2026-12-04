@@ -67,7 +67,7 @@ class DocsOpsAdminTests(unittest.TestCase):
 
         oversized = self.client.post(
             "/api/m05/sessions/s-up/upload",
-            files={"file": ("big.txt", b"x" * (10 * 1024 * 1024 + 10), "text/plain")},
+            files={"file": ("big.txt", b"x" * (25 * 1024 * 1024 + 10), "text/plain")},
         )
         self.assertEqual(oversized.status_code, 413)
 

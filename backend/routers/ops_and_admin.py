@@ -23,7 +23,9 @@ from backend.db import (
     serialize_rbac_user,
     utc_now_iso,
 )
+from backend.routers.dispatches_and_tasks import _extract_task_participants, _require_task_approver, patch_task_v2
 from backend.schemas import (
+    TaskV2PatchRequest,
     CloneTenantRequest,
     ConnectorProbeRequest,
     ConnectorUpdateRequest,
@@ -189,36 +191,45 @@ def patch_task(
             raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ.")
 
         enforce_dept_scope(actor, existing["department_id"])
+        task = dict(existing)
+        if actor.role != "owner" and actor.rbac_role not in {"super_admin", "ward_admin"} and task["agency_id"] != actor.agency_id:
+            raise HTTPException(status_code=403, detail="Nhiệm vụ thuộc cơ quan khác.")
+        participants = _extract_task_participants(task)
+        if participants and actor.email.lower() not in participants and actor.role != "owner" and actor.rbac_role not in {
+            "super_admin", "ward_admin", "agency_leader", "dept_head"
+        }:
+            raise HTTPException(status_code=403, detail="Chỉ người tham gia hoặc quản lý mới được sửa nhiệm vụ.")
+        completing = req.status == "hoan_thanh" or req.progress == 100
+        if completing:
+            _require_task_approver(actor, "phê duyệt hoàn thành nhiệm vụ")
         if req.remind and not actor.can_manage_tasks:
             raise HTTPException(
                 status_code=403,
                 detail="Tài khoản không được phân quyền phát lệnh đôn đốc/nhắc việc.",
             )
 
-        progress = req.progress if req.progress is not None else existing["progress"]
-        status = req.status if req.status is not None else existing["status"]
-        if req.status == "hoan_thanh" and req.progress is None:
-            progress = 100
-        elif progress == 100 and req.status is None:
-            status = "hoan_thanh"
-        elif (
-            req.progress is not None
+        if completing:
+            patch_task_v2(task_id, TaskV2PatchRequest(workflow_stage="da_xong"), actor)
+        progress = 100 if completing else req.progress if req.progress is not None else existing["progress"]
+        status = "hoan_thanh" if completing else req.status or existing["status"]
+        if (
+            not completing
+            and req.progress is not None
             and req.progress < 100
             and req.status is None
             and existing["status"] == "hoan_thanh"
         ):
             status = "dang_thuc_hien"
-        reminder_count = existing["reminder_count"] + (1 if req.remind else 0)
-
-        conn.execute(
-            """
-            UPDATE tasks
-            SET progress = ?, status = ?, reminder_count = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (progress, status, reminder_count, utc_now_iso(), task_id),
-        )
-        conn.commit()
+        if not completing or req.remind:
+            conn.execute(
+                """
+                UPDATE tasks SET progress = ?, status = ?,
+                    reminder_count = reminder_count + ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (progress, status, int(req.remind), utc_now_iso(), task_id),
+            )
+            conn.commit()
         updated = dict(
             conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         )

@@ -162,7 +162,7 @@ class CrossModuleStatefulChainsTests(unittest.TestCase):
         ):
             p = self.client.patch(
                 f"/api/m06/tasks/{tid}",
-                headers=self.nnmt_headers,
+                headers=self.owner_headers if status_val == "hoan_thanh" else self.nnmt_headers,
                 json={"status": status_val, "progress": prog_val},
             )
             self.assertEqual(p.status_code, 200)

@@ -61,7 +61,7 @@ class CommuneDomainAndNd30Tests(unittest.TestCase):
             rows = conn.execute("SELECT doc_number, title, content FROM official_documents").fetchall()
         all_numbers_and_text = " ".join(f"{r['doc_number']} {r['title']} {r['content']}" for r in rows)
         expected_codes = [
-            "65/2025/QH15",
+            "72/2025/QH15",
             "30/2020/NĐ-CP",
             "60/2014/QH13",
             "42/2013/QH13",
@@ -757,7 +757,7 @@ class CommuneDomainAndNd30Tests(unittest.TestCase):
             f"/api/m05/sessions/{sid}/upload",
             params={"department_id": "NNMT"},
             headers=self.owner,
-            files={"file": ("oversized.txt", b"A" * (10 * 1024 * 1024 + 2048), "text/plain")},
+            files={"file": ("oversized.txt", b"A" * (25 * 1024 * 1024 + 2048), "text/plain")},
         )
         self.assertEqual(r_big.status_code, 413)
 

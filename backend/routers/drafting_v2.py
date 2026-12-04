@@ -7,6 +7,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 
 from backend.auth import ActorContext, assert_agency_and_security_access, get_actor
+from backend.routers.dispatches_and_tasks import _validate_dispatch_links
 from backend.db import get_conn, log_audit, utc_now_iso
 from backend.schemas import (
     DraftCopilotRequest,
@@ -57,6 +58,9 @@ def _load_accessible_draft(conn: Any, actor: ActorContext, draft_id: int) -> dic
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy bản nháp văn bản.")
     draft = dict(row)
+    if (str(draft["owner_email"]).lower() != actor.email.lower()
+            and actor.role != "owner" and actor.rbac_role not in {"super_admin", "ward_admin"}):
+        raise HTTPException(status_code=403, detail="Bản nháp thuộc cán bộ khác.")
     assert_agency_and_security_access(
         actor,
         resource_agency_id=str(draft["agency_id"]),
@@ -106,6 +110,7 @@ def create_nd30_draft(
 
     now = utc_now_iso()
     with get_conn(actor.db_path) as conn:
+        _validate_dispatch_links(conn, actor, req.incoming_doc_id, req.task_id)
         dept = _resolve_dept_row(conn, actor)
         inc_context = ""
         use_title = req.title.strip()
@@ -426,9 +431,14 @@ def publish_draft_to_outgoing(
 ) -> dict[str, Any]:
     now = utc_now_iso()
     with get_conn(actor.db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
         draft = _load_accessible_draft(conn, actor, draft_id)
+        _validate_dispatch_links(conn, actor, draft["incoming_doc_id"], draft["task_id"])
         existing_out_id = draft.get("outgoing_doc_id")
         if existing_out_id:
+            outgoing = conn.execute("SELECT status, issue_number FROM outgoing_documents WHERE id = ?", (existing_out_id,)).fetchone()
+            if outgoing is None or outgoing["status"] not in {"du_thao", "tra_lai"} or outgoing["issue_number"]:
+                raise HTTPException(status_code=409, detail="Văn bản đi đã được trình duyệt hoặc cấp số.")
             conn.execute(
                 """
                 UPDATE outgoing_documents

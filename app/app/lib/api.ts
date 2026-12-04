@@ -1147,7 +1147,7 @@ export interface CommandCenterSnapshot {
     key: string;
     label: string;
     display_value: string;
-    numeric_value: number;
+    numeric_value: number | null;
     trend_text: string;
   }[];
   hotspots: CitizenFeedbackItem[];

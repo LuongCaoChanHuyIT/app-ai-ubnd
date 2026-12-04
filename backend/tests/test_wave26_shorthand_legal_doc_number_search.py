@@ -42,8 +42,8 @@ class Wave26ShorthandLegalDocNumberSearchTests(unittest.TestCase):
         cases = [
             ("NNMT", "Nghị định 101", "101/2024/NĐ-CP"),
             ("NNMT", "nghi dinh so 101", "101/2024/NĐ-CP"),
-            ("VP", "Luật 65", "65/2025/QH15"),
-            ("VP", "luat 65", "65/2025/QH15"),
+            ("VP", "Luật 72", "72/2025/QH15"),
+            ("VP", "luat 72", "72/2025/QH15"),
             ("KT", "Thông tư 85", "85/2019/TT-BTC"),
             ("KT", "thong tu 85", "85/2019/TT-BTC"),
             ("NNMT", "Quyết định 24", "24/2026/QĐ-UBND"),

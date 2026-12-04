@@ -77,7 +77,7 @@ test("Plan 1 Task 5: all 8 Organization, RBAC, Integrations, Profile/Settings, a
     ["admin-departments.tsx", [/Quản lý phòng ban/, /Lãnh đạo phụ trách/]],
     ["admin-fields.tsx", [/Quản lý lĩnh vực/, /PHÒNG BAN PHỤ TRÁCH/]],
     ["admin-integrations.tsx", [/Tích hợp & Hệ thống/, /Telegram/]],
-    ["profile-settings.tsx", [/Bật xác thực 2 lớp/, /Đổi mật khẩu/, /Trang cá nhân/]],
+    ["profile-settings.tsx", [/Xác thực hai lớp chưa được hỗ trợ/, /Đổi mật khẩu/, /Trang cá nhân/]],
     ["notifications-page.tsx", [/Thông báo/, /Đánh dấu đã đọc tất cả/]],
   ];
 

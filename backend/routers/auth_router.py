@@ -52,7 +52,9 @@ def list_login_accounts(
                 {"slug": row["slug"], "commune_name": row["commune_name"]}
             )
 
-    show_demo = os.environ.get("UBND_SHOW_DEMO_ACCOUNTS", "1").strip().lower() not in {
+    show_demo = os.environ.get(
+        "UBND_SHOW_DEMO_ACCOUNTS", "0" if os.environ.get("UBND_ENV", "").strip().lower() == "production" else "1"
+    ).strip().lower() not in {
         "0",
         "false",
         "no",

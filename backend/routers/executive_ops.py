@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -461,11 +461,10 @@ def get_command_center_snapshot(
         if f.get("satisfaction_score") is not None
     ]
     satisfaction_pct = (
-        round(sum(scored_fb) / len(scored_fb), 1) if scored_fb else 98.0
+        round(sum(scored_fb) / len(scored_fb), 1) if scored_fb else None
     )
     open_fb_list = [f for f in feedbacks if f.get("status") != "da_xu_ly"]
     open_fb_count = len(open_fb_list)
-    avg_days = 2.4 if total_intake > 0 else 0.0
 
     north_star_kpis = [
         {
@@ -492,15 +491,15 @@ def get_command_center_snapshot(
         {
             "key": "thoi_gian_tb",
             "label": "Thời gian xử lý TB",
-            "display_value": f"{avg_days:.1f} ngày",
-            "numeric_value": float(avg_days),
-            "trend_text": "Rút ngắn 0,4 ngày",
+            "display_value": "Chưa có dữ liệu",
+            "numeric_value": None,
+            "trend_text": "Cần thời điểm hoàn thành hồ sơ",
         },
         {
             "key": "hai_long_dan",
             "label": "Hài lòng dân",
-            "display_value": f"{satisfaction_pct:.1f}%",
-            "numeric_value": float(satisfaction_pct),
+            "display_value": f"{satisfaction_pct:.1f}%" if satisfaction_pct is not None else "Chưa có dữ liệu",
+            "numeric_value": satisfaction_pct,
             "trend_text": "Khảo sát Một cửa & Khu phố",
         },
         {
@@ -513,11 +512,7 @@ def get_command_center_snapshot(
     ]
 
     # 30d SLA trend series (7 checkpoints)
-    sla_trend_30d = []
-    for i in range(6, -1, -1):
-        d_label = (date.today() - timedelta(days=i * 5)).strftime("%d/%m")
-        val = max(85.0, min(100.0, round(sla_rate - (i % 3) * 0.4 + 0.3, 1)))
-        sla_trend_30d.append({"date": d_label, "sla_pct": val})
+    sla_trend_30d: list[dict[str, Any]] = []
 
     moi_c = sum(1 for t in tasks if t.get("workflow_stage") == "moi_giao" or t.get("status") == "cho_xu_ly")
     cho_c = sum(1 for t in tasks if t.get("workflow_stage") == "cho_duyet")
@@ -784,6 +779,7 @@ def assign_citizen_feedback_task(
     now = utc_now_iso()
     assignee_email = req.assignee_email.strip().lower()
     with get_conn(actor.db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM citizen_feedbacks WHERE id = ?", (fb_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy phản ánh hiện trường.")
@@ -795,6 +791,8 @@ def assign_citizen_feedback_task(
                 detail="Không được giao việc đối với phản ánh thuộc cơ quan khác.",
             )
 
+        if fb.get("task_id") is not None:
+            raise HTTPException(status_code=409, detail="Phản ánh đã được giao xử lý.")
         u_row = conn.execute(
             "SELECT full_name, department_id, agency_id FROM users_rbac WHERE lower(email) = ? AND active = 1",
             (assignee_email,),
@@ -894,6 +892,10 @@ def create_ward_meeting(
     req: WardMeetingCreateRequest,
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
+    try:
+        datetime.fromisoformat(req.starts_at)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Thời gian họp không hợp lệ.") from exc
     now = utc_now_iso()
     with get_conn(actor.db_path) as conn:
         cur = conn.execute(

@@ -93,7 +93,7 @@ def serialize_rbac_user(row: Mapping[str, Any]) -> dict[str, Any]:
             True if is_admin else bool(d.get("can_approve_doc_requests"))
         ),
         "can_manage_tasks": True if is_admin else bool(d.get("can_manage_tasks", 1)),
-        "two_fa_enabled": bool(d.get("two_fa_enabled", 0)),
+        "two_fa_enabled": False,
         "telegram_linked": bool(d.get("telegram_linked", 0)),
         "telegram_handle": str(d.get("telegram_handle") or ""),
         "home_launcher_mode": bool(d.get("home_launcher_mode", 0)),
@@ -607,13 +607,13 @@ def _build_seed_documents(commune_name: str, now: str) -> list[tuple[Any, ...]]:
         # PHÒNG VP — VĂN PHÒNG HĐND & UBND (10 văn bản: 8 chính thức + 2 kho_rieng)
         # =====================================================================
         (
-            "65/2025/QH15",
+            "72/2025/QH15",
             "Luật Tổ chức chính quyền địa phương",
             "Luật",
             "trung_uong",
             "VP",
             "Quốc hội",
-            "2025-06-19",
+            "2025-06-16",
             "con_hieu_luc",
             "Phân định rõ nhiệm vụ, quyền hạn giữa tập thể HĐND cấp xã, tập thể UBND cấp xã và cá nhân Chủ tịch UBND cấp xã.",
             (
@@ -1489,7 +1489,7 @@ def init_db(
                     "VP",
                     "Văn phòng HĐND & UBND",
                     "Tổng hợp, văn thư, tư pháp - hộ tịch, chứng thực, tiếp công dân, giải quyết khiếu nại - tố cáo và kiểm soát TTHC",
-                    f"Tham mưu cho {commune_name} chuẩn thể thức Nghị định 30/2020/NĐ-CP, Luật Tổ chức chính quyền địa phương 65/2025/QH15, Luật Hộ tịch, Nghị định 23/2015/NĐ-CP và Luật Tiếp công dân, Khiếu nại, Tố cáo. Luôn phân định rạch ròi thẩm quyền tập thể UBND và thẩm quyền cá nhân Chủ tịch UBND cấp xã.",
+                    f"Tham mưu cho {commune_name} chuẩn thể thức Nghị định 30/2020/NĐ-CP, Luật Tổ chức chính quyền địa phương 72/2025/QH15, Luật Hộ tịch, Nghị định 23/2015/NĐ-CP và Luật Tiếp công dân, Khiếu nại, Tố cáo. Luôn phân định rạch ròi thẩm quyền tập thể UBND và thẩm quyền cá nhân Chủ tịch UBND cấp xã.",
                     now,
                 ),
                 (
@@ -1533,6 +1533,26 @@ def init_db(
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 docs,
+            )
+
+        _ensure_column(conn, "outgoing_documents", "issue_year", "TEXT NOT NULL DEFAULT ''")
+        conn.execute(
+            """UPDATE official_documents SET validity_status = 'het_hieu_luc', status = 'het_hieu_luc',
+               expiry_date = '2025-06-16', superseded_by = '72/2025/QH15'
+               WHERE doc_number = '65/2025/QH15' AND tier = 'trung_uong'"""
+        )
+        if doc_count and not conn.execute(
+            "SELECT 1 FROM official_documents WHERE doc_number = '72/2025/QH15' AND tier = 'trung_uong'"
+        ).fetchone():
+            conn.execute(
+                """INSERT INTO official_documents(doc_number, title, doc_type, tier, department_id,
+                       issuer, issued_date, status, summary, content, created_at, source_url, effective_date)
+                   VALUES ('72/2025/QH15', 'Luật Tổ chức chính quyền địa phương', 'Luật', 'trung_uong',
+                       'VP', 'Quốc hội', '2025-06-16', 'con_hieu_luc',
+                       'Luật Tổ chức chính quyền địa phương có hiệu lực từ 16/06/2025.',
+                       'Xem toàn văn chính thức trước khi áp dụng vào hồ sơ cụ thể.', ?,
+                       'https://vanban.chinhphu.vn/?docid=214553&pageid=27160', '2025-06-16')""",
+                (now,),
             )
 
         src_seeded = conn.execute(
@@ -2199,17 +2219,22 @@ def log_audit(
     action: str,
     detail: str,
     db_path: Path | str | None = None,
+    *,
+    connection: sqlite3.Connection | None = None,
 ) -> None:
+    if connection is None:
+        with get_conn(db_path) as conn:
+            log_audit(actor_email, department_id, module_code, action, detail, connection=conn)
+            conn.commit()
+        return
     safe_detail = _redact_audit_detail(detail)
-    with get_conn(db_path) as conn:
-        conn.execute(
-            """
-            INSERT INTO audit_logs(actor_email, department_id, module_code, action, detail, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (actor_email, department_id, module_code, action, safe_detail, utc_now_iso()),
-        )
-        conn.commit()
+    connection.execute(
+        """
+        INSERT INTO audit_logs(actor_email, department_id, module_code, action, detail, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (actor_email, department_id, module_code, action, safe_detail, utc_now_iso()),
+    )
 
 
 class EphemeralSessionStore:

@@ -42,7 +42,7 @@ FOLDED_APPENDIX_I_SYMBOLS: dict[str, tuple[str, str]] = {
 }
 
 CANONICAL_LEGAL_CITATIONS: dict[str, str] = {
-    "65/2025/QH15": "Căn cứ Luật Tổ chức chính quyền địa phương số 65/2025/QH15 ngày 19 tháng 6 năm 2025;",
+    "72/2025/QH15": "Căn cứ Luật Tổ chức chính quyền địa phương số 72/2025/QH15 ngày 16 tháng 6 năm 2025;",
     "30/2020/NĐ-CP": "Căn cứ Nghị định số 30/2020/NĐ-CP ngày 05 tháng 3 năm 2020 của Chính phủ về công tác văn thư;",
     "60/2014/QH13": "Căn cứ Luật Hộ tịch số 60/2014/QH13 ngày 20 tháng 11 năm 2014;",
     "42/2013/QH13": "Căn cứ Luật Tiếp công dân số 42/2013/QH13 ngày 25 tháng 11 năm 2013;",
@@ -81,7 +81,7 @@ EXPIRED_LAWS_REGISTRY: list[tuple[str, str, str]] = [
     ("136/2013/NĐ-CP", "Nghị định 136/2013/NĐ-CP về bảo trợ xã hội", "Nghị định số 20/2021/NĐ-CP và Nghị định số 76/2024/NĐ-CP"),
     ("110/2004/NĐ-CP", "Nghị định 110/2004/NĐ-CP về công tác văn thư", "Nghị định số 30/2020/NĐ-CP"),
     ("01/2011/TT-BNV", "Thông tư 01/2011/TT-BNV về thể thức văn bản", "Nghị định số 30/2020/NĐ-CP"),
-    ("77/2015/QH13", "Luật Tổ chức chính quyền địa phương 2015 (77/2015/QH13)", "Luật Tổ chức chính quyền địa phương số 65/2025/QH15"),
+    ("77/2015/QH13", "Luật Tổ chức chính quyền địa phương 2015 (77/2015/QH13)", "Luật Tổ chức chính quyền địa phương số 72/2025/QH15"),
 ]
 
 CHU_TICH_PERSONAL_TRIGGERS: tuple[str, ...] = (
@@ -146,7 +146,7 @@ def parse_commune_identity(commune_name: str) -> tuple[str, str, str]:
 
     unit_upper = stripped.upper()
 
-    # Extract dateline place_name per Phụ lục I NĐ 30/2020/NĐ-CP & Luật 65/2025/QH15:
+    # Extract dateline place_name per Phụ lục I NĐ 30/2020/NĐ-CP & Luật 72/2025/QH15:
     # "Phường Bến Nghé" -> "Bến Nghé"; "Đặc khu Phú Quốc" -> "Phú Quốc";
     # "Phường 1" or Roman-numeral "Phường IV" keeps "Phường 1" / "Phường IV"
     place_candidate = stripped
@@ -339,7 +339,7 @@ def resolve_issuing_authority(
     if mode in {"ubnd", "chu_tich"}:
         return mode
 
-    # Auto classification based on Law on Organization of Local Government 65/2025/QH15:
+    # Auto classification based on Law on Organization of Local Government 72/2025/QH15:
     # Công văn, Kế hoạch, Báo cáo, Tờ trình, Chương trình, Quy chế are issued in the name of collective UBND ("TM. ỦY BAN NHÂN DÂN")
     if canonical_doc_type in {"Công văn", "Kế hoạch", "Báo cáo", "Tờ trình", "Chương trình", "Quy chế"}:
         return "ubnd"
@@ -526,10 +526,10 @@ def build_nd30_draft(
     public_matched = [d for d in matched_docs if d["tier"] in {"trung_uong", "dia_phuong"}][:2]
 
     legal_bases = [
-        CANONICAL_LEGAL_CITATIONS["65/2025/QH15"],
+        CANONICAL_LEGAL_CITATIONS["72/2025/QH15"],
     ]
     for d in public_matched:
-        if d["doc_number"] != "65/2025/QH15":
+        if d["doc_number"] != "72/2025/QH15":
             clause = format_legal_basis_line(d)
             if clause not in legal_bases:
                 legal_bases.append(clause)
@@ -1560,7 +1560,7 @@ def build_nd124_complaint_draft(
             f"THÔNG BÁO\n"
             f"Về việc thụ lý giải quyết khiếu nại lần đầu (Mẫu số 03)\n\n"
             f"Kính gửi: {recipient}.\n\n"
-            f"Căn cứ Luật Tổ chức chính quyền địa phương số 65/2025/QH15;\n"
+            f"Căn cứ Luật Tổ chức chính quyền địa phương số 72/2025/QH15;\n"
             f"Căn cứ Luật Khiếu nại số 02/2011/QH13;\n"
             f"Căn cứ Nghị định số 124/2020/NĐ-CP ngày 19/10/2020 của Chính phủ quy định chi tiết một số điều và biện pháp thi hành Luật Khiếu nại;\n\n"
             f"1. Chủ tịch Ủy ban nhân dân {unit_display} đã tiếp nhận đơn khiếu nại đề ngày .../.../2026 của công dân liên quan đến nội dung: {clean_title}.\n"
@@ -1580,7 +1580,7 @@ def build_nd124_complaint_draft(
             f"THÔNG BÁO\n"
             f"Về việc không thụ lý giải quyết khiếu nại (Mẫu số 04)\n\n"
             f"Kính gửi: {recipient}.\n\n"
-            f"Căn cứ Luật Tổ chức chính quyền địa phương số 65/2025/QH15;\n"
+            f"Căn cứ Luật Tổ chức chính quyền địa phương số 72/2025/QH15;\n"
             f"Căn cứ Điều 11 Luật Khiếu nại số 02/2011/QH13;\n"
             f"Căn cứ Nghị định số 124/2020/NĐ-CP ngày 19/10/2020 của Chính phủ quy định chi tiết một số điều và biện pháp thi hành Luật Khiếu nại;\n\n"
             f"1. Chủ tịch Ủy ban nhân dân {unit_display} đã nhận được đơn khiếu nại liên quan đến nội dung: {clean_title}.\n"
@@ -1599,7 +1599,7 @@ def build_nd124_complaint_draft(
             f"QUYẾT ĐỊNH\n"
             f"Về việc xác minh nội dung khiếu nại (Mẫu số 05)\n\n"
             f"CHỦ TỊCH ỦY BAN NHÂN DÂN {unit_upper}\n\n"
-            f"Căn cứ Luật Tổ chức chính quyền địa phương số 65/2025/QH15;\n"
+            f"Căn cứ Luật Tổ chức chính quyền địa phương số 72/2025/QH15;\n"
             f"Căn cứ Luật Khiếu nại số 02/2011/QH13;\n"
             f"Căn cứ Nghị định số 124/2020/NĐ-CP ngày 19/10/2020 của Chính phủ quy định chi tiết một số điều và biện pháp thi hành Luật Khiếu nại;\n"
             f"Xét đề nghị của bộ phận {department['name']};\n\n"
@@ -1684,7 +1684,7 @@ def build_nd124_complaint_draft(
             f"QUYẾT ĐỊNH\n"
             f"Về việc giải quyết khiếu nại lần đầu (Mẫu số 15)\n\n"
             f"CHỦ TỊCH ỦY BAN NHÂN DÂN {unit_upper}\n\n"
-            f"Căn cứ Luật Tổ chức chính quyền địa phương số 65/2025/QH15;\n"
+            f"Căn cứ Luật Tổ chức chính quyền địa phương số 72/2025/QH15;\n"
             f"Căn cứ Luật Khiếu nại số 02/2011/QH13;\n"
             f"Căn cứ Nghị định số 124/2020/NĐ-CP ngày 19/10/2020 của Chính phủ quy định chi tiết một số điều và biện pháp thi hành Luật Khiếu nại;\n"
             f"Xét Báo cáo kết quả xác minh và Biên bản đối thoại của Tổ xác minh ({department['name']});\n\n"

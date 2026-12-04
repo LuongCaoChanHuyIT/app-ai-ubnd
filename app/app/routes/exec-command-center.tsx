@@ -226,7 +226,7 @@ export default function ExecCommandCenterPage() {
                 Xu hướng tỷ lệ đúng hạn
               </h3>
               <div className="h-44">
-                {mounted && snap ? (
+                {mounted && Boolean(snap?.sla_trend_30d.length) && snap ? (
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={snap.sla_trend_30d}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
@@ -243,7 +243,7 @@ export default function ExecCommandCenterPage() {
                   </ResponsiveContainer>
                 ) : (
                   <div className="h-full flex items-center justify-center text-xs text-[#6B7280]">
-                    Biểu đồ xu hướng SLA 30 ngày
+                    Chưa có dữ liệu lịch sử SLA
                   </div>
                 )}
               </div>

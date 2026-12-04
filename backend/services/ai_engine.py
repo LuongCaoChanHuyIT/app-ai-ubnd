@@ -74,6 +74,7 @@ def search_official_documents(
     include_private: bool = True,
     fallback_on_empty: bool = False,
     db_path: Path | str | None = None,
+    agency_id: str | None = None,
 ) -> list[dict[str, Any]]:
     return search_official_docs_smart(
         query=query,
@@ -82,6 +83,7 @@ def search_official_documents(
         include_private=include_private,
         fallback_on_empty=fallback_on_empty,
         db_path=db_path,
+        agency_id=agency_id,
     )
 
 
@@ -156,7 +158,7 @@ def _build_authority_guidance(
 
     if not bullets:
         bullets.append(
-            f"- **Phân định theo Luật Tổ chức chính quyền địa phương 65/2025/QH15:** Tập thể **UBND cấp xã** thảo luận, quyết định các kế hoạch, đề án, báo cáo chung (ký `TM. ỦY BAN NHÂN DÂN`); "
+            f"- **Phân định theo Luật Tổ chức chính quyền địa phương 72/2025/QH15:** Tập thể **UBND cấp xã** thảo luận, quyết định các kế hoạch, đề án, báo cáo chung (ký `TM. ỦY BAN NHÂN DÂN`); "
             f"cá nhân **Chủ tịch UBND cấp xã** quyết định các việc điều hành cá biệt, xử lý hành chính, giải quyết đơn thư, thành lập tổ công tác (ký `CHỦ TỊCH`). Bộ phận **{dept['name']}** chịu trách nhiệm thẩm tra chuyên môn và trình ký đúng thể thức."
         )
     return bullets
@@ -202,6 +204,7 @@ def run_assistant_turn(
     actor_email: str,
     tenant_slug: str = "default",
     db_path: Path | str | None = None,
+    agency_id: str | None = None,
 ) -> dict[str, Any]:
     dept = get_department_info(department_id, db_path)
     commune_name = get_commune_name(db_path)
@@ -219,6 +222,7 @@ def run_assistant_turn(
         message,
         department_id,
         include_private=allow_private,
+        agency_id=agency_id,
         fallback_on_empty=False,
         db_path=db_path,
     )[:4]
@@ -275,6 +279,7 @@ def run_assistant_turn(
                     f"{prior_user_text} {message}",
                     department_id,
                     include_private=allow_private,
+                    agency_id=agency_id,
                     fallback_on_empty=False,
                     db_path=db_path,
                 )[:4]
@@ -285,6 +290,7 @@ def run_assistant_turn(
             files_text_q,
             department_id,
             include_private=allow_private,
+            agency_id=agency_id,
             fallback_on_empty=False,
             db_path=db_path,
         )[:3]
@@ -352,7 +358,7 @@ def run_assistant_turn(
                 f"Chế độ tác nghiệp hiện tại: {mode}. "
                 "Yêu cầu bắt buộc:\n"
                 "1. Trình bày bằng tiếng Việt hành chính công vụ chuẩn mực, rõ ràng theo từng mục Markdown.\n"
-                "2. Phân định chính xác thẩm quyền tập thể UBND cấp xã (ký TM. ỦY BAN NHÂN DÂN) và thẩm quyền riêng Chủ tịch UBND cấp xã (ký CHỦ TỊCH) theo Luật 65/2025/QH15 và Nghị định 30/2020/NĐ-CP.\n"
+                "2. Phân định chính xác thẩm quyền tập thể UBND cấp xã (ký TM. ỦY BAN NHÂN DÂN) và thẩm quyền riêng Chủ tịch UBND cấp xã (ký CHỦ TỊCH) theo Luật 72/2025/QH15 và Nghị định 30/2020/NĐ-CP.\n"
                 "3. Chỉ viện dẫn đúng các văn bản pháp quy có hiệu lực được cung cấp; tuyệt đối không bịa số hiệu điều khoản hay hướng dẫn vượt thẩm quyền cấp xã."
             ),
             user_input=(
@@ -428,7 +434,7 @@ def run_assistant_turn(
             if matched_docs
             else "- *(Chưa có văn bản chuyên ngành khớp trực tiếp trong kho hiện tại; đề nghị bổ sung tại **Mô-đun 04** nếu có văn bản mới)*"
         )
-        cited_codes = ", ".join(d["doc_number"] for d in matched_docs) if matched_docs else "65/2025/QH15, 30/2020/NĐ-CP"
+        cited_codes = ", ".join(d["doc_number"] for d in matched_docs) if matched_docs else "72/2025/QH15, 30/2020/NĐ-CP"
 
         reply_content = (
             f"### Báo cáo Thẩm định Chuyên sâu · {dept['name']} ({commune_name})\n"
@@ -439,7 +445,7 @@ def run_assistant_turn(
             f"| Tiêu chí thẩm định | Căn cứ đối chiếu | Kết quả rà soát & Lưu ý kiểm soát |\n"
             f"| --- | --- | --- |\n"
             f"| **1. Tính hợp pháp & Căn cứ** | {cited_codes} | Rà soát hiệu lực văn bản, đối tượng áp dụng và định mức/thời hạn pháp định tại cấp xã. |\n"
-            f"| **2. Thẩm quyền ký ban hành** | Luật TCCQĐP `65/2025/QH15` | Phân định rõ việc thuộc tập thể UBND (`TM. ỦY BAN NHÂN DÂN`) hay thẩm quyền riêng Chủ tịch UBND (`CHỦ TỊCH`); không ký vượt thẩm quyền cấp trên. |\n"
+            f"| **2. Thẩm quyền ký ban hành** | Luật TCCQĐP `72/2025/QH15` | Phân định rõ việc thuộc tập thể UBND (`TM. ỦY BAN NHÂN DÂN`) hay thẩm quyền riêng Chủ tịch UBND (`CHỦ TỊCH`); không ký vượt thẩm quyền cấp trên. |\n"
             f"| **3. Thể thức & Kỹ thuật trình bày** | Nghị định `30/2020/NĐ-CP` | Kiểm tra ký hiệu Phụ lục I, không lặp `Về việc`, đúng quy tắc `Nơi nhận` và dòng `Lưu: VT, {dept['code']}.`. |\n"
             f"| **4. Đối chiếu số liệu & Hồ sơ** | {len(session_files)} tệp trong phiên | Kiểm tra chéo họ tên, CCCD, diện tích, kinh phí dự toán - nghiệm thu và mốc ngày tháng giữa các biên bản. |\n\n"
             f"#### 2. Chi tiết điều khoản pháp lý đối chiếu\n{basis_text}\n\n"
@@ -854,7 +860,7 @@ def analyze_extended_options(
             f"Bạn là Chuyên gia tư vấn quản trị công và cải cách hành chính cấp cơ sở hỗ trợ bộ phận {dept['name']} "
             f"thuộc {commune_name}. Hãy đề xuất đúng 03 phương án tham mưu khả thi (Phương án A, Phương án B, Phương án C) "
             "phù hợp thực tiễn thôn, tổ dân phố, gắn phối hợp Ủy ban MTTQ Việt Nam và các đoàn thể chính trị - xã hội cấp xã, "
-            "nêu rõ lộ trình triển khai, ưu điểm, hạn chế và tuân thủ nghiêm giới hạn thẩm quyền UBND/Chủ tịch UBND cấp xã theo Luật 65/2025/QH15."
+            "nêu rõ lộ trình triển khai, ưu điểm, hạn chế và tuân thủ nghiêm giới hạn thẩm quyền UBND/Chủ tịch UBND cấp xã theo Luật 72/2025/QH15."
         ),
         user_input=(
             f"Chủ đề cần phân tích đa phương án: {topic}\n"
@@ -969,7 +975,7 @@ def audit_administrative_draft(
     llm_audit = generate_llm_text(
         system_instruction=(
             "Bạn là chuyên gia kiểm tra thể thức và thẩm quyền văn bản hành chính theo Nghị định 30/2020/NĐ-CP "
-            "và Luật Tổ chức chính quyền địa phương 65/2025/QH15. "
+            "và Luật Tổ chức chính quyền địa phương 72/2025/QH15. "
             "Hãy đưa ra nhận xét tham mưu biên tập ngắn gọn (2–3 câu súc tích) để hoàn thiện chất lượng dự thảo."
         ),
         user_input=(

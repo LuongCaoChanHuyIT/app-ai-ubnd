@@ -438,7 +438,8 @@ export default function VbDiDetailPage() {
                   </div>
                   <Button
                     type="submit"
-                    disabled={saving || !canManageLifecycle || doc.status === "thu_hoi" || doc.status === "luu_tru"}
+                    disabled={saving || !canManageLifecycle || doc.status === "thu_hoi" || doc.status === "luu_tru" ||
+                      (Boolean(issueNum.trim()) && !canLeaderApprove && !doc.approved_by)}
                     className="w-full bg-[#15803D] hover:bg-[#166534] text-white font-semibold"
                   >
                     <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 mr-1.5" />

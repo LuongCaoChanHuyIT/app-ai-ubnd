@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -223,9 +224,12 @@ def _extract_task_participants(task: dict[str, Any]) -> list[str]:
 
 
 def _parse_iso_date_or_400(raw: str, label: str) -> date:
-    cleaned = (raw or "").strip()[:10]
+    cleaned = (raw or "").strip()
     try:
-        return date.fromisoformat(cleaned)
+        parsed = date.fromisoformat(cleaned)
+        if parsed.isoformat() != cleaned:
+            raise ValueError("Expected YYYY-MM-DD")
+        return parsed
     except ValueError as exc:
         raise HTTPException(
             status_code=400,
@@ -482,11 +486,12 @@ def create_incoming_dispatch(
             detail=f"Tiếp nhận văn bản đến {req.doc_number} ({req.issuer})",
             now=now,
         )
+        log_audit(actor.email, actor.department_id, "VB_DEN", "CREATE_INCOMING",
+                  f"Tiếp nhận VB đến {req.doc_number}", connection=conn)
         conn.commit()
         saved = _serialize_incoming(
             conn.execute("SELECT * FROM incoming_documents WHERE id = ?", (doc_id,)).fetchone()
         )
-    log_audit(actor.email, actor.department_id, "VB_DEN", "CREATE_INCOMING", f"Tiếp nhận VB đến {req.doc_number}", actor.db_path)
     return {"document": saved}
 
 
@@ -710,17 +715,17 @@ def assign_incoming_dispatch(
                 detail="Văn bản đến đã có lệnh thu hồi, không thể phân công xử lý mới.",
             )
         u_row = conn.execute(
-            "SELECT full_name, department_id FROM users_rbac WHERE lower(email) = ?",
+            "SELECT full_name, department_id FROM users_rbac WHERE lower(email) = ? AND active = 1",
             (assignee_email,),
         ).fetchone()
-        assignee_display = (
-            f"{u_row['full_name']} ({assignee_email})" if u_row else assignee_email
-        )
-        target_dept = (
-            req.department_id.strip().upper()
-            or (str(u_row["department_id"]).upper() if u_row else "VP")
-        )
+        if u_row is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy cán bộ đang hoạt động.")
+        assignee_display = f"{u_row['full_name']} ({assignee_email})"
+        target_dept = req.department_id.strip().upper() or str(u_row["department_id"]).upper()
+        if target_dept != str(u_row["department_id"]).upper():
+            raise HTTPException(status_code=400, detail="Cán bộ không thuộc phòng được chọn.")
         use_due = req.due_date.strip() or str(doc.get("due_date") or "") or (date.today() + timedelta(days=5)).isoformat()
+        _parse_iso_date_or_400(use_due, "Hạn xử lý")
 
         t_cur = conn.execute(
             """
@@ -825,6 +830,10 @@ def list_outgoing_dispatches(
     return {"total": len(out), "documents": out}
 
 
+def _registry_year(timestamp: str) -> int:
+    return datetime.fromisoformat(timestamp).astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).year
+
+
 def _normalize_issue_number_key(issue_number: str) -> str:
     cleaned = re.sub(r"\s+", "", (issue_number or "").strip()).lower()
     return re.sub(r"^0+(\d+)(?=[/-])", r"\1", cleaned)
@@ -838,6 +847,12 @@ def _assert_unique_outgoing_issue_number(
     year_str: str,
     exclude_id: int = 0,
 ) -> None:
+    _check_issue_number(conn, agency_id=agency_id, issue_number=issue_number,
+                        year_str=year_str, exclude_id=exclude_id)
+
+
+def _check_issue_number(conn: Any, *, agency_id: str, issue_number: str,
+                        year_str: str, exclude_id: int) -> None:
     norm_key = _normalize_issue_number_key(issue_number)
     if not norm_key:
         return
@@ -846,7 +861,7 @@ def _assert_unique_outgoing_issue_number(
         SELECT id, issue_number FROM outgoing_documents
         WHERE id != ?
           AND upper(agency_id) = ?
-          AND substr(created_at, 1, 4) = ?
+          AND COALESCE(NULLIF(issue_year, ''), substr(created_at, 1, 4)) = ?
           AND trim(issue_number) != ''
         """,
         (exclude_id, agency_id.upper(), year_str),
@@ -891,7 +906,7 @@ def get_next_outgoing_issue_number(
     agency_id: str = Query(default=""),
     actor: ActorContext = Depends(get_actor),
 ) -> dict[str, Any]:
-    year = date.today().year
+    year = _registry_year(utc_now_iso())
     year_str = f"{year:04d}"
     is_ward_wide = actor.role == "owner" or actor.rbac_role in {"super_admin", "ward_admin"}
     req_ag = agency_id.strip().upper()
@@ -917,7 +932,7 @@ def get_next_outgoing_issue_number(
             """
             SELECT issue_number FROM outgoing_documents
             WHERE upper(agency_id) = ?
-              AND substr(created_at, 1, 4) = ?
+              AND COALESCE(NULLIF(issue_year, ''), substr(created_at, 1, 4)) = ?
               AND trim(issue_number) != ''
             """,
             (agency_code, year_str),
@@ -937,6 +952,23 @@ def get_next_outgoing_issue_number(
         "next_seq": next_seq,
         "year": year,
     }
+
+
+def _validate_dispatch_links(conn: Any, actor: ActorContext, incoming_id: int | None, task_id: int | None) -> None:
+    if incoming_id is not None:
+        _load_accessible_doc_for_kind(conn, actor, "den", incoming_id)
+    if task_id is not None:
+        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhiệm vụ liên kết.")
+        task = dict(row)
+        assert_agency_and_security_access(
+            actor, resource_agency_id=task["agency_id"],
+            assigned_emails=_extract_task_participants(task),
+            assigned_department_id=task["department_id"],
+        )
+        if incoming_id is not None and task["incoming_doc_id"] not in (None, incoming_id):
+            raise HTTPException(status_code=409, detail="Nhiệm vụ thuộc văn bản đến khác.")
 
 
 @router.post("/di", status_code=201)
@@ -960,12 +992,15 @@ def create_outgoing_dispatch(
     clean_issue = req.issue_number.strip()
     next_content = _inject_issue_number_into_content(req.content, clean_issue) if clean_issue else req.content
     with get_conn(actor.db_path) as conn:
+        _validate_dispatch_links(conn, actor, req.incoming_doc_id, req.task_id)
+        if req.status == "hoan_thanh":
+            raise HTTPException(status_code=409, detail="Phải duyệt và phát hành văn bản sau khi tạo.")
         if clean_issue:
             _assert_unique_outgoing_issue_number(
                 conn,
                 agency_id=actor.agency_id.upper(),
                 issue_number=clean_issue,
-                year_str=now[:4],
+                year_str=str(_registry_year(now)),
                 exclude_id=0,
             )
         cur = conn.execute(
@@ -973,8 +1008,8 @@ def create_outgoing_dispatch(
             INSERT INTO outgoing_documents(
                 issue_number, doc_type, title, recipient, urgency, security_level,
                 signer, status, content, agency_id, department_id, incoming_doc_id, task_id,
-                created_by, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                created_by, created_at, updated_at, issue_year
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 clean_issue,
@@ -993,9 +1028,13 @@ def create_outgoing_dispatch(
                 actor.email.lower(),
                 now,
                 now,
+                str(_registry_year(now)) if clean_issue else "",
             ),
         )
         doc_id = int(cur.lastrowid)
+        if clean_issue:
+            _check_issue_number(conn, agency_id=actor.agency_id, issue_number=clean_issue,
+                                year_str=str(_registry_year(now)), exclude_id=doc_id)
         _record_doc_history(
             conn,
             doc_kind="di",
@@ -1005,15 +1044,6 @@ def create_outgoing_dispatch(
             detail=f"Khởi tạo văn bản đi ({req.doc_type}): {req.title.strip()[:120]}",
             now=now,
         )
-        if req.status == "hoan_thanh" and req.incoming_doc_id:
-            conn.execute(
-                """
-                UPDATE incoming_documents
-                SET status = 'da_xu_ly', updated_at = ?
-                WHERE id = ? AND status != 'thu_hoi'
-                """,
-                (now, int(req.incoming_doc_id)),
-            )
         conn.commit()
         doc = dict(conn.execute("SELECT * FROM outgoing_documents WHERE id = ?", (doc_id,)).fetchone())
     log_audit(actor.email, actor.department_id, "VB_DI", "CREATE_OUTGOING", f"Tạo VB đi #{doc_id}: {req.title[:80]}", actor.db_path)
@@ -1052,6 +1082,7 @@ def patch_outgoing_dispatch(
 ) -> dict[str, Any]:
     now = utc_now_iso()
     with get_conn(actor.db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM outgoing_documents WHERE id = ?", (doc_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy văn bản đi.")
@@ -1076,7 +1107,7 @@ def patch_outgoing_dispatch(
             _require_intake_actor(actor)
 
         next_issue = req.issue_number.strip() if req.issue_number is not None else str(doc["issue_number"] or "")
-        year_str = str(doc.get("created_at") or now)[:4] or str(date.today().year)
+        year_str = str(doc.get("issue_year") or (str(doc["created_at"])[:4] if doc["issue_number"] else _registry_year(now)))
         if next_issue:
             _assert_unique_outgoing_issue_number(
                 conn,
@@ -1097,12 +1128,40 @@ def patch_outgoing_dispatch(
             else base_content
         )
         next_status = req.status if req.status is not None else str(doc["status"])
+        if doc["status"] in {"luu_tru", "thu_hoi"} and req.issue_number is not None:
+            raise HTTPException(status_code=409, detail="Số văn bản đã lưu trữ hoặc thu hồi không được sửa.")
+        if doc["status"] == "hoan_thanh" and next_issue != doc["issue_number"]:
+            if not next_issue or (actor.role != "owner" and actor.rbac_role not in {"super_admin", "ward_admin", "agency_leader"}):
+                raise HTTPException(status_code=403, detail="Chỉ lãnh đạo được đính chính số đã phát hành.")
+        if req.status in {"cho_phat_hanh", "tra_lai", "luu_tru", "thu_hoi"}:
+            raise HTTPException(status_code=409, detail="Hãy dùng thao tác nghiệp vụ tương ứng.")
+        if doc["status"] in {"hoan_thanh", "luu_tru", "thu_hoi"} and (
+            req.status not in {None, doc["status"]} or any(
+                getattr(req, field) is not None and getattr(req, field) != doc[field] for field in
+                ("title", "recipient", "urgency", "security_level", "signer", "content")
+            )
+        ):
+            raise HTTPException(status_code=409, detail="Không được sửa nội dung văn bản đã phát hành.")
+        approved_by, approved_at = doc["approved_by"], doc["approved_at"]
+        if doc["status"] == "cho_phat_hanh" and any(
+            getattr(req, field) is not None and getattr(req, field) != doc[field]
+            for field in ("title", "recipient", "urgency", "security_level", "signer", "content")
+        ):
+            raise HTTPException(status_code=409, detail="Trả lại dự thảo để sửa văn bản đã được duyệt.")
+        if next_status == "hoan_thanh":
+            if not next_issue or not (req.signer if req.signer is not None else doc["signer"]).strip():
+                raise HTTPException(status_code=409, detail="Văn bản phát hành cần số và người ký.")
+            if not approved_by:
+                if actor.role != "owner" and actor.rbac_role not in {"super_admin", "ward_admin", "agency_leader"}:
+                    raise HTTPException(status_code=409, detail="Văn bản chưa được lãnh đạo phê duyệt.")
+                approved_by, approved_at = actor.email, now
+            _validate_dispatch_links(conn, actor, doc["incoming_doc_id"], doc["task_id"])
 
         conn.execute(
             """
             UPDATE outgoing_documents
             SET issue_number = ?, title = ?, recipient = ?, urgency = ?, security_level = ?,
-                signer = ?, status = ?, content = ?, updated_at = ?
+                signer = ?, status = ?, content = ?, issue_year = ?, approved_by = ?, approved_at = ?, updated_at = ?
             WHERE id = ?
             """,
             (
@@ -1114,6 +1173,9 @@ def patch_outgoing_dispatch(
                 req.signer.strip() if req.signer is not None else doc["signer"],
                 next_status,
                 next_content,
+                year_str if next_issue else "",
+                approved_by,
+                approved_at,
                 now,
                 doc_id,
             ),
@@ -1713,8 +1775,10 @@ def create_task_v2(
             status_code=403,
             detail="Không được giao việc sang phòng ban khác ngoài phạm vi phụ trách.",
         )
+    _parse_iso_date_or_400(req.due_date, "Hạn xử lý")
     now = utc_now_iso()
     with get_conn(actor.db_path) as conn:
+        _validate_dispatch_links(conn, actor, req.incoming_doc_id, None)
         cur = conn.execute(
             """
             INSERT INTO tasks(
@@ -1784,6 +1848,15 @@ def patch_task_v2(
             assigned_department_id=str(t.get("department_id") or "ALL"),
         )
 
+        is_manager = actor.role == "owner" or actor.rbac_role in {
+            "super_admin", "ward_admin", "agency_leader", "dept_head"
+        }
+        if not is_manager and actor.email.lower() not in _extract_task_participants(t):
+            raise HTTPException(status_code=403, detail="Chỉ người tham gia hoặc quản lý mới được sửa nhiệm vụ.")
+        if req.due_date is not None:
+            _require_task_approver(actor, "sửa hạn nhiệm vụ")
+            _parse_iso_date_or_400(req.due_date, "Hạn xử lý")
+
         next_stage = req.workflow_stage if req.workflow_stage is not None else str(t.get("workflow_stage") or "dang_xu_ly")
         next_prog = req.progress if req.progress is not None else int(t.get("progress") or 0)
         next_status = req.status if req.status is not None else str(t.get("status") or "dang_thuc_hien")
@@ -1813,16 +1886,11 @@ def patch_task_v2(
                 )
             next_status = "hoan_thanh"
             next_prog = 100
-        elif req.status == "hoan_thanh" and actor.role != "owner" and actor.rbac_role not in {
-            "super_admin",
-            "ward_admin",
-            "agency_leader",
-            "dept_head",
-        }:
-            raise HTTPException(
-                status_code=403,
-                detail="Chỉ Lãnh đạo cơ quan, Trưởng phòng hoặc Quản trị viên mới được phê duyệt hoàn thành nhiệm vụ.",
-            )
+        elif req.status == "hoan_thanh":
+            _require_task_approver(actor, "phê duyệt hoàn thành nhiệm vụ")
+            if req.workflow_stage is not None:
+                raise HTTPException(status_code=409, detail="Trạng thái và giai đoạn nhiệm vụ không nhất quán.")
+            next_stage, next_status, next_prog = "da_xong", "hoan_thanh", 100
 
         conn.execute(
             """
@@ -2235,14 +2303,18 @@ def decide_task_extension_request(
                 detail="Đề nghị gia hạn này đã được xử lý trước đó.",
             )
         next_status = "da_duyet" if req.approved else "tu_choi"
-        conn.execute(
+        changed = conn.execute(
             """
             UPDATE task_extension_requests
             SET status = ?, reviewer_email = ?, review_note = ?, decided_at = ?
-            WHERE id = ?
+            WHERE id = ? AND status = 'cho_duyet'
+              AND EXISTS (SELECT 1 FROM tasks WHERE id = ?
+                  AND workflow_stage != 'da_xong' AND status != 'hoan_thanh')
             """,
-            (next_status, actor.email.lower(), req.review_note.strip(), now, ext_id),
-        )
+            (next_status, actor.email.lower(), req.review_note.strip(), now, ext_id, task_id),
+        ).rowcount
+        if changed != 1:
+            raise HTTPException(status_code=409, detail="Đề nghị hoặc nhiệm vụ đã được xử lý.")
         if req.approved:
             conn.execute(
                 "UPDATE tasks SET due_date = ?, updated_at = ? WHERE id = ?",
@@ -2398,7 +2470,15 @@ def redo_task_v2(
             """,
             (next_prog, next_reopen, req.points_to_fix.strip(), now, task_id),
         )
+        conn.execute(
+            "UPDATE citizen_feedbacks SET status = 'dang_xu_ly', updated_at = ? WHERE task_id = ? AND status = 'da_xu_ly'",
+            (now, task_id),
+        )
         if t.get("incoming_doc_id") is not None:
+            conn.execute(
+                "UPDATE incoming_documents SET status = 'dang_xu_ly', updated_at = ? WHERE id = ? AND status = 'da_xu_ly'",
+                (now, t["incoming_doc_id"]),
+            )
             _record_doc_history(
                 conn,
                 doc_kind="den",

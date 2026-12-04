@@ -157,13 +157,13 @@ class Plan1OrgAndProfileApiTests(unittest.TestCase):
             "/api/me/security",
             headers=self.officer_headers,
             json={
-                "two_fa_enabled": True,
+                "two_fa_enabled": False,
                 "telegram_linked": True,
                 "telegram_handle": "@tranthimai_ubnd",
             },
         )
         self.assertEqual(sec_patch.status_code, 200)
-        self.assertTrue(sec_patch.json()["user"]["two_fa_enabled"])
+        self.assertFalse(sec_patch.json()["user"]["two_fa_enabled"])
 
         # Change password and verify login works with new password
         pwd_res = self.client.post(

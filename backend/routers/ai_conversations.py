@@ -61,7 +61,15 @@ _SENSITIVE_ARTIFACTS: dict[str, dict[str, Any]] = {}
 _SENSITIVE_NEXT_ID = 100_000
 _ACTIVE_RUNS_LOCK = threading.Lock()
 _ACTIVE_RUNS: dict[str, dict[str, Any]] = {}
-_COMPLETED_RUNS: dict[str, float] = {}
+_COMPLETED_RUNS: dict[tuple[str, str], float] = {}
+
+
+def _remember_completed_run(run_key: str, run_id: str) -> None:
+    _COMPLETED_RUNS[(run_key, run_id)] = time.monotonic()
+    if len(_COMPLETED_RUNS) > 512:
+        oldest = sorted(_COMPLETED_RUNS, key=_COMPLETED_RUNS.__getitem__)[:128]
+        for key in oldest:
+            del _COMPLETED_RUNS[key]
 
 
 def _extract_email_tokens(raw: str) -> list[str]:
@@ -1376,7 +1384,9 @@ def send_conversation_message(
             )
 
         with _SENSITIVE_LOCK:
-            conv = _SENSITIVE_CONVS[_ephem_key(actor, conv_id)]
+            conv = _SENSITIVE_CONVS.get(_ephem_key(actor, conv_id))
+            if conv is None:
+                raise HTTPException(status_code=404, detail="Phiên nhạy cảm đã bị xóa.")
             _SENSITIVE_NEXT_ID += 1
             u_id = _SENSITIVE_NEXT_ID
             _SENSITIVE_NEXT_ID += 1
@@ -1897,11 +1907,7 @@ def stream_conversation_message(
         finally:
             with _ACTIVE_RUNS_LOCK:
                 if run_state.get("saved"):
-                    _COMPLETED_RUNS[run_id] = time.monotonic()
-                    if len(_COMPLETED_RUNS) > 512:
-                        oldest = sorted(_COMPLETED_RUNS.items(), key=lambda kv: kv[1])[:128]
-                        for old_k, _ in oldest:
-                            _COMPLETED_RUNS.pop(old_k, None)
+                    _remember_completed_run(run_key, run_id)
                 if _ACTIVE_RUNS.get(run_key) is run_state:
                     _ACTIVE_RUNS.pop(run_key, None)
 
@@ -1939,13 +1945,17 @@ def cancel_conversation_run(
 
     with _ACTIVE_RUNS_LOCK:
         active = _ACTIVE_RUNS.get(run_key)
-        already_completed = bool(req.run_id and req.run_id in _COMPLETED_RUNS)
+        already_completed = bool(req.run_id and (run_key, req.run_id) in _COMPLETED_RUNS)
         if active is not None:
+            if req.run_id and req.run_id != active["run_id"]:
+                raise HTTPException(status_code=409, detail="Lượt xử lý đã thay đổi.")
             active["cancelled"] = True
             if not active.get("saved") and prompt_fallback:
                 active["saved"] = True
                 need_persist_fallback = True
         elif prompt_fallback and not already_completed:
+            if req.run_id:
+                _remember_completed_run(run_key, req.run_id)
             need_persist_fallback = True
 
     if need_persist_fallback and prompt_fallback:

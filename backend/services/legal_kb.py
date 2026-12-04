@@ -5,6 +5,9 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from backend.db import get_conn, serialize_official_doc
 
 
@@ -98,7 +101,7 @@ CONCEPT_TRIGGERS: list[tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]]
     ),
     (
         ("thẩm quyền tập thể", "chính quyền địa phương", "thẩm quyền chủ tịch", "tập thể ubnd"),
-        ("65/2025/QH15", "QC-01/2026/UBND-VP"),
+        ("72/2025/QH15", "QC-01/2026/UBND-VP"),
         ("tổ chức chính quyền địa phương",),
     ),
     (
@@ -622,7 +625,12 @@ def search_official_docs_smart(
             sql += " AND (tier != 'kho_rieng' OR upper(agency_id) = ?)"
             params.append(ag_clean)
         if not include_expired:
-            sql += " AND validity_status != 'het_hieu_luc'"
+            today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date().isoformat()
+            sql += (" AND validity_status != 'het_hieu_luc'"
+                    " AND (COALESCE(effective_date, '') = '' OR effective_date <= ?)"
+                    " AND (COALESCE(expiry_date, '') = '' OR expiry_date >= ?)"
+                    " AND doc_number != '65/2025/QH15'")
+            params.extend((today, today))
         if tier and tier in {"trung_uong", "dia_phuong", "kho_rieng"}:
             sql += " AND tier = ?"
             params.append(tier)

@@ -72,7 +72,9 @@ def get_workspace_bootstrap(
                 """
             ).fetchall()
         ]
-        show_demo = os.environ.get("UBND_SHOW_DEMO_ACCOUNTS", "1").strip().lower() not in {
+        show_demo = os.environ.get(
+        "UBND_SHOW_DEMO_ACCOUNTS", "0" if os.environ.get("UBND_ENV", "").strip().lower() == "production" else "1"
+    ).strip().lower() not in {
             "0",
             "false",
             "no",
@@ -201,6 +203,7 @@ def m01_chat(
         actor_email=actor.email,
         tenant_slug=actor.tenant_slug,
         db_path=actor.db_path,
+        agency_id=actor.agency_id,
     )
     log_audit(
         actor_email=actor.email,

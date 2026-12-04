@@ -143,7 +143,10 @@ class Plan4ExecutiveDashboardsTests(unittest.TestCase):
         cc_data = cc_empty.json()
         self.assertEqual(len(cc_data["north_star_kpis"]), 6)
         for kpi in cc_data["north_star_kpis"]:
-            self.assertTrue(math.isfinite(float(kpi["numeric_value"])))
+            if kpi["key"] == "thoi_gian_tb":
+                self.assertIsNone(kpi["numeric_value"])
+            else:
+                self.assertTrue(math.isfinite(float(kpi["numeric_value"])))
         self.assertTrue(len(cc_data["ai_briefing"]) > 20)
 
         wl_empty = self.client.get("/api/dieu-hanh/can-bo", headers=cloned_headers)
