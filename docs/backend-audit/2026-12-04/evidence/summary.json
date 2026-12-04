@@ -1,0 +1,9 @@
+{
+  "tests": 279,
+  "failures": 33,
+  "errors": 0,
+  "skipped": 0,
+  "seconds": 56.47,
+  "endpoint_count": 150,
+  "behavior_observed_endpoints": 150
+}

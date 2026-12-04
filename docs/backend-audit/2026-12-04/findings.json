@@ -1,0 +1,905 @@
+[
+  {
+    "id": "A01",
+    "severity": "P0",
+    "status": "confirmed",
+    "title": "API M04 bỏ qua độ mật của văn bản",
+    "source": "backend/routers/docs_and_files.py:102",
+    "tests": [
+      "test_legacy_m04_detail_denies_confidential_doc_to_unassigned_specialist"
+    ],
+    "actual": "Chuyên viên không được giao đích danh đọc được nội dung security_level=mat bằng GET M04, HTTP 200.",
+    "expected": "Áp dụng chính sách độ mật trước khi trả nội dung, metadata và blob; chỉ private_repo_access không đủ quyền đọc văn bản mật.",
+    "remediation": "Dùng cùng guard tenant/cơ quan/phòng/độ mật cho mọi đường đọc, ghi, tải file và truy xuất AI.",
+    "endpoints": [
+      [
+        "GET",
+        "/api/m04/documents/{doc_id}"
+      ],
+      [
+        "GET",
+        "/api/m04/documents/{doc_id}/file"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_knowledge.py",
+        "class": "KnowledgeAuditTests",
+        "name": "test_legacy_m04_detail_denies_confidential_doc_to_unassigned_specialist",
+        "line": 54
+      }
+    ]
+  },
+  {
+    "id": "A02",
+    "severity": "P1",
+    "status": "confirmed",
+    "title": "M04 lộ và cho sửa kho riêng của cơ quan khác cùng mã phòng",
+    "source": "backend/routers/docs_and_files.py:102",
+    "tests": [
+      "test_legacy_m04_detail_does_not_leak_other_agency_private_content",
+      "test_legacy_m04_list_does_not_leak_other_agency_private_content",
+      "test_legacy_m04_cannot_edit_private_document_of_other_agency"
+    ],
+    "actual": "UBND/VP đọc list, detail và PATCH tài liệu kho_rieng thuộc UBMTTQ/VP: HTTP 200, nội dung/sửa đổi lọt qua kiểm tra phòng.",
+    "expected": "Kiểm tra agency_id cùng department_id cho kho riêng trên cả truy vấn lẫn guard object.",
+    "remediation": "Truyền actor.agency_id tới search; áp dụng guard dùng chung cho detail/write/file và kiểm tra các API M01/M03 cũ.",
+    "endpoints": [
+      [
+        "GET",
+        "/api/m04/documents"
+      ],
+      [
+        "GET",
+        "/api/m04/documents/{doc_id}"
+      ],
+      [
+        "PATCH",
+        "/api/m04/documents/{doc_id}"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_knowledge.py",
+        "class": "KnowledgeAuditTests",
+        "name": "test_legacy_m04_detail_does_not_leak_other_agency_private_content",
+        "line": 41
+      },
+      {
+        "path": "backend/tests/test_backend_audit_knowledge.py",
+        "class": "KnowledgeAuditTests",
+        "name": "test_legacy_m04_list_does_not_leak_other_agency_private_content",
+        "line": 47
+      },
+      {
+        "path": "backend/tests/test_backend_audit_knowledge.py",
+        "class": "KnowledgeAuditTests",
+        "name": "test_legacy_m04_cannot_edit_private_document_of_other_agency",
+        "line": 60
+      }
+    ]
+  },
+  {
+    "id": "A03",
+    "severity": "P1",
+    "status": "confirmed",
+    "title": "Chuyên viên cùng cơ quan ghi đè dự thảo của người khác",
+    "source": "backend/routers/drafting_v2.py:55",
+    "tests": [
+      "test_department_peer_cannot_read_or_edit_another_persons_draft"
+    ],
+    "actual": "peer PATCH draft của spec thành công, HTTP 200; loader chỉ kiểm tra agency, thiếu ownership/phòng.",
+    "expected": "Danh sách chỉ liệt kê draft của chủ sở hữu; đường object phải bảo vệ cùng chính sách và ngoại lệ lãnh đạo rõ ràng.",
+    "remediation": "Guard ownership cho read/edit/copilot/export/publish; chỉ cho chia sẻ khi có quyền chia sẻ được mô hình hóa.",
+    "endpoints": [
+      [
+        "GET",
+        "/api/soan-thao/drafts/{draft_id}"
+      ],
+      [
+        "PATCH",
+        "/api/soan-thao/drafts/{draft_id}"
+      ],
+      [
+        "POST",
+        "/api/soan-thao/drafts/{draft_id}/publish-outgoing"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_access_matrix.py",
+        "class": "AccessMatrixAuditTests",
+        "name": "test_department_peer_cannot_read_or_edit_another_persons_draft",
+        "line": 28
+      }
+    ]
+  },
+  {
+    "id": "A04",
+    "severity": "P1",
+    "status": "confirmed",
+    "title": "Người không tham gia vẫn sửa tiến độ task cùng phòng",
+    "source": "backend/routers/dispatches_and_tasks.py:1768",
+    "tests": [
+      "test_nonparticipant_cannot_mutate_task_in_same_department"
+    ],
+    "actual": "peer không nằm trong assignee/coordinators PATCH progress=75, HTTP 200.",
+    "expected": "Quyền đọc theo phòng không tự tạo quyền chỉnh sửa task; cần người thực hiện hoặc người quản lý có thẩm quyền.",
+    "remediation": "Kiểm tra quyền theo action và membership, không chỉ kiểm tra quyền nhìn thấy object.",
+    "endpoints": [
+      [
+        "PATCH",
+        "/api/van-ban/cong-viec/{task_id}"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_access_matrix.py",
+        "class": "AccessMatrixAuditTests",
+        "name": "test_nonparticipant_cannot_mutate_task_in_same_department",
+        "line": 35
+      }
+    ]
+  },
+  {
+    "id": "A05",
+    "severity": "P1",
+    "status": "confirmed",
+    "title": "API M06 cho chuyên viên hoàn thành task để đi vòng duyệt V2",
+    "source": "backend/routers/ops_and_admin.py:179",
+    "tests": [
+      "test_legacy_api_cannot_approve_completion_as_specialist"
+    ],
+    "actual": "PATCH M06 progress=100 trả 200 và status=hoan_thanh, workflow_stage vẫn moi_giao; V2 chặn cùng actor với 403.",
+    "expected": "Mọi cổng cập nhật chung task phải tuân thủ quyền duyệt và đồng bộ trạng thái.",
+    "remediation": "Chuyển cả M06 và V2 qua một service chuyển trạng thái; giữ adapter response cũ.",
+    "endpoints": [
+      [
+        "PATCH",
+        "/api/m06/tasks/{task_id}"
+      ],
+      [
+        "PATCH",
+        "/api/van-ban/cong-viec/{task_id}"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_task_lifecycle.py",
+        "class": "TaskLifecycleAuditTests",
+        "name": "test_legacy_api_cannot_approve_completion_as_specialist",
+        "line": 5
+      }
+    ]
+  },
+  {
+    "id": "A06",
+    "severity": "P1",
+    "status": "confirmed",
+    "title": "Chuyên viên tự dời hạn bằng PATCH để bỏ qua xin gia hạn",
+    "source": "backend/routers/dispatches_and_tasks.py:1837",
+    "tests": [
+      "test_specialist_cannot_bypass_extension_review_by_patching_due_date"
+    ],
+    "actual": "Chuyên viên đổi due_date từ 2026-12-20 sang 2027-12-20 với HTTP 200, không có quyết định gia hạn.",
+    "expected": "Người xử lý phải dùng đề nghị gia hạn; sửa hạn quản trị cần quyền và lý do.",
+    "remediation": "Chặn sửa hạn ở PATCH của người thực hiện, tập trung cập nhật hạn trong service quyết định gia hạn.",
+    "endpoints": [
+      [
+        "PATCH",
+        "/api/van-ban/cong-viec/{task_id}"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_task_lifecycle.py",
+        "class": "TaskLifecycleAuditTests",
+        "name": "test_specialist_cannot_bypass_extension_review_by_patching_due_date",
+        "line": 47
+      }
+    ]
+  },
+  {
+    "id": "A07",
+    "severity": "P1",
+    "status": "confirmed",
+    "title": "Publish lại draft ghi đè nội dung văn bản đã phát hành",
+    "source": "backend/routers/drafting_v2.py:423",
+    "tests": [
+      "test_publish_again_cannot_overwrite_an_issued_outgoing_document"
+    ],
+    "actual": "Sau khi PATCH gán số và trạng thái hoan_thanh, chuyên viên sửa draft và publish lại. API trả HTTP 200 với nội dung outgoing đã đổi. Fixture chưa đi qua thao tác duyệt ký riêng.",
+    "expected": "Bản đã phát hành phải bất biến; sửa nội dung tạo phiên bản/thay thế đúng quy trình.",
+    "remediation": "Kiểm tra trạng thái outgoing trong cùng transaction trước publish/edit; chặn mọi đường sửa ngầm.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/soan-thao/drafts/{draft_id}/publish-outgoing"
+      ],
+      [
+        "PATCH",
+        "/api/van-ban/di/{doc_id}"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_outgoing.py",
+        "class": "OutgoingAuditTests",
+        "name": "test_publish_again_cannot_overwrite_an_issued_outgoing_document",
+        "line": 11
+      }
+    ]
+  },
+  {
+    "id": "A08",
+    "severity": "P1",
+    "status": "confirmed",
+    "title": "Liên kết ID văn bản đến cơ quan khác cho phép đóng hồ sơ trái quyền",
+    "source": "backend/routers/dispatches_and_tasks.py:942",
+    "tests": [
+      "test_cross_agency_incoming_link_cannot_be_used_to_close_foreign_document"
+    ],
+    "actual": "Văn thư UBND tạo outgoing hoan_thanh với incoming_doc_id thuộc DU: HTTP 201, nhánh ghi chuyển parent DU sang da_xu_ly.",
+    "expected": "Không được ghi tài nguyên liên kết mà actor không có quyền; mọi ID ngoại phải được xác thực phạm vi trước khi ghi.",
+    "remediation": "Load và authorize incoming/task liên kết ở create/patch/publish trong cùng transaction.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/van-ban/di"
+      ],
+      [
+        "PATCH",
+        "/api/van-ban/di/{doc_id}"
+      ],
+      [
+        "POST",
+        "/api/van-ban/cong-viec"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_outgoing.py",
+        "class": "OutgoingAuditTests",
+        "name": "test_cross_agency_incoming_link_cannot_be_used_to_close_foreign_document",
+        "line": 28
+      }
+    ]
+  },
+  {
+    "id": "A09",
+    "severity": "P1",
+    "status": "confirmed",
+    "title": "Cấp trùng số văn bản khi hai request cùng vượt bước SELECT",
+    "source": "backend/routers/dispatches_and_tasks.py:833",
+    "tests": [
+      "test_duplicate_issue_number_is_atomic_under_concurrent_requests"
+    ],
+    "actual": "Barrier sau kiểm tra trùng cho hai request thật: [201,201], SQLite có 2 dòng issue_number=993/UBND-VP.",
+    "expected": "Chỉ một lần cấp số thành công, lần còn lại 409; uniqueness không phụ thuộc tốc độ request.",
+    "remediation": "Tạo normalized_issue_key và năm cấp số, unique index phù hợp sổ; migration phát hiện trùng trước khi áp dụng; map IntegrityError thành 409.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/van-ban/di"
+      ],
+      [
+        "PATCH",
+        "/api/van-ban/di/{doc_id}"
+      ],
+      [
+        "GET",
+        "/api/van-ban/di/next-number"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_outgoing.py",
+        "class": "OutgoingAuditTests",
+        "name": "test_duplicate_issue_number_is_atomic_under_concurrent_requests",
+        "line": 43
+      }
+    ]
+  },
+  {
+    "id": "A10",
+    "severity": "P1",
+    "status": "confirmed",
+    "title": "Văn thư tạo thẳng văn bản hoàn thành dù thiếu số và phê duyệt",
+    "source": "backend/routers/dispatches_and_tasks.py:942",
+    "tests": [
+      "test_outgoing_cannot_skip_approval_and_issue_without_number"
+    ],
+    "actual": "POST outgoing status=hoan_thanh không số, người ký hay approved_by trả 201.",
+    "expected": "Quy trình duyệt ký đã có endpoint riêng; phát hành phải kiểm tra approval và dữ liệu phát hành tối thiểu.",
+    "remediation": "Định nghĩa transition/action service và khóa PATCH/create trạng thái tùy ý; giữ quyền văn thư phát hành sau duyệt.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/van-ban/di"
+      ],
+      [
+        "PATCH",
+        "/api/van-ban/di/{doc_id}"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_outgoing.py",
+        "class": "OutgoingAuditTests",
+        "name": "test_outgoing_cannot_skip_approval_and_issue_without_number",
+        "line": 38
+      }
+    ]
+  },
+  {
+    "id": "A11",
+    "severity": "P1",
+    "status": "confirmed",
+    "title": "Hai quyết định gia hạn cạnh tranh đều được ghi nhận thành công",
+    "source": "backend/routers/dispatches_and_tasks.py:2205",
+    "tests": [
+      "test_concurrent_extension_decisions_are_atomic"
+    ],
+    "actual": "Hai yêu cầu cạnh tranh cùng đọc một đề nghị cho_duyet và cùng trả HTTP 200 dù quyết định trái nhau. Test xác nhận cả hai được chấp nhận. Chưa kiểm tra độc lập trạng thái cuối và số thông báo.",
+    "expected": "Chỉ một quyết định cuối cùng; không thể ghi đè quyết định hoặc phát thông báo mâu thuẫn.",
+    "remediation": "UPDATE có điều kiện status=cho_duyet và kiểm tra rowcount; quyết định, hạn task và notification cùng transaction.",
+    "endpoints": [
+      [
+        "PATCH",
+        "/api/van-ban/cong-viec/{task_id}/extensions/{ext_id}"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_task_lifecycle.py",
+        "class": "TaskLifecycleAuditTests",
+        "name": "test_concurrent_extension_decisions_are_atomic",
+        "line": 75
+      }
+    ]
+  },
+  {
+    "id": "A12",
+    "severity": "P1",
+    "status": "confirmed",
+    "title": "Engine tự sinh căn cứ Luật 65/2025 đã hết hiệu lực và sai ngày",
+    "source": "backend/services/nd30_engine.py:45",
+    "tests": [
+      "test_generated_draft_uses_current_local_government_law"
+    ],
+    "actual": "Tạo Quyết định trả căn cứ 65/2025/QH15 ngày 19/6/2025. CSDL quốc gia ghi luật này hết hiệu lực 16/6/2025; Luật 72/2025/QH15 có hiệu lực ngày đó.",
+    "expected": "Căn cứ phải đúng số, ngày, hiệu lực và thời điểm văn bản; không bắt buộc mọi Công văn có cùng căn cứ.",
+    "remediation": "Cập nhật registry, seed và prompt theo nguồn chính thức; migration đánh dấu nguồn cũ hết hiệu lực, kiểm tra lại các luật nền khác. Xem legal-sources.md.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/soan-thao/drafts"
+      ],
+      [
+        "POST",
+        "/api/m03/draft"
+      ],
+      [
+        "POST",
+        "/api/m01/chat"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_ai_lifecycle.py",
+        "class": "AiLifecycleAuditTests",
+        "name": "test_generated_draft_uses_current_local_government_law",
+        "line": 84
+      }
+    ]
+  },
+  {
+    "id": "A13",
+    "severity": "P1",
+    "status": "confirmed",
+    "title": "Bật 2FA nhưng login bằng mật khẩu vẫn cấp token đầy đủ",
+    "source": "backend/routers/auth_router.py:82",
+    "tests": [
+      "test_enabled_two_factor_requires_more_than_password_for_new_token"
+    ],
+    "actual": "PATCH /me/security two_fa_enabled=true thành công; login mới với email/password vẫn trả token mà không có challenge.",
+    "expected": "Không trình bày bảo mật 2FA đang hoạt động khi không có bước xác minh thứ hai được server thi hành.",
+    "remediation": "Chốt cơ chế 2FA thật rồi thiết kế challenge/verify; trước đó trạng thái chức năng phải phản ánh chưa hỗ trợ.",
+    "endpoints": [
+      [
+        "PATCH",
+        "/api/me/security"
+      ],
+      [
+        "POST",
+        "/api/auth/login"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_access_matrix.py",
+        "class": "AccessMatrixAuditTests",
+        "name": "test_enabled_two_factor_requires_more_than_password_for_new_token",
+        "line": 67
+      }
+    ]
+  },
+  {
+    "id": "A14",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "Production mặc định vẫn công bố danh sách tài khoản qua bootstrap/accounts",
+    "source": "backend/routers/workspace.py:72",
+    "tests": [
+      "test_production_bootstrap_does_not_publish_accounts_by_default"
+    ],
+    "actual": "UBND_ENV=production, bỏ UBND_SHOW_DEMO_ACCOUNTS: GET bootstrap không token trả demo_accounts gồm email, tên, vai trò, cờ quyền.",
+    "expected": "Production mặc định ẩn tài khoản; dữ liệu công khai phục vụ login chỉ chứa thông tin cần thiết.",
+    "remediation": "Mặc định show_demo=false ở production cho cả bootstrap và accounts; giữ opt-in demo rõ ràng, kiểm tra config VPS/Render.",
+    "endpoints": [
+      [
+        "GET",
+        "/api/bootstrap"
+      ],
+      [
+        "GET",
+        "/api/auth/accounts"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_access_matrix.py",
+        "class": "AccessMatrixAuditTests",
+        "name": "test_production_bootstrap_does_not_publish_accounts_by_default",
+        "line": 58
+      }
+    ]
+  },
+  {
+    "id": "A15",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "RAG chỉ lọc cờ hết hiệu lực, không kiểm tra khoảng ngày hiệu lực",
+    "source": "backend/services/legal_kb.py:624",
+    "tests": [
+      "test_search_excludes_expired_by_date_even_if_status_is_stale",
+      "test_search_excludes_not_yet_effective_documents"
+    ],
+    "actual": "Search trả cả tài liệu hết hạn 2020 và tài liệu hiệu lực từ 2099 khi validity_status còn con_hieu_luc.",
+    "expected": "Khoảng hiệu lực theo ngày nghiệp vụ phải được kiểm tra tại truy xuất, không chờ ai đổi cờ thủ công.",
+    "remediation": "Một predicate hiệu lực dùng chung cho RAG/list/copilot, hỗ trợ truy vấn lịch sử có as_of rõ ràng.",
+    "endpoints": [
+      [
+        "GET",
+        "/api/m04/documents"
+      ],
+      [
+        "GET",
+        "/api/kb/documents"
+      ],
+      [
+        "POST",
+        "/api/ai/conversations/{conv_id}/messages"
+      ],
+      [
+        "POST",
+        "/api/ai/conversations/{conv_id}/messages/stream"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_knowledge.py",
+        "class": "KnowledgeAuditTests",
+        "name": "test_search_excludes_expired_by_date_even_if_status_is_stale",
+        "line": 23
+      },
+      {
+        "path": "backend/tests/test_backend_audit_knowledge.py",
+        "class": "KnowledgeAuditTests",
+        "name": "test_search_excludes_not_yet_effective_documents",
+        "line": 28
+      }
+    ]
+  },
+  {
+    "id": "A16",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "Làm lại task không mở lại trạng thái văn bản đến và phản ánh",
+    "source": "backend/routers/dispatches_and_tasks.py:2366",
+    "tests": [
+      "test_redo_reopens_incoming_and_feedback"
+    ],
+    "actual": "Task da_xong được redo sang dang_xu_ly; incoming và feedback vẫn da_xu_ly.",
+    "expected": "Trạng thái liên thông phải phản ánh công việc đang được làm lại; chốt riêng chính sách hồ sơ đã phát hành nếu có.",
+    "remediation": "Dùng phép tổng hợp trạng thái cha theo tập task; áp dụng đối xứng ở hoàn thành, trả lại, làm lại và thu hồi.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/van-ban/cong-viec/{task_id}/redo"
+      ],
+      [
+        "GET",
+        "/api/dieu-hanh/trung-tam"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_task_lifecycle.py",
+        "class": "TaskLifecycleAuditTests",
+        "name": "test_redo_reopens_incoming_and_feedback",
+        "line": 25
+      }
+    ]
+  },
+  {
+    "id": "A17",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "Chấp nhận ngày không tồn tại vào task và lịch họp",
+    "source": "backend/schemas.py:552",
+    "tests": [
+      "test_task_creation_rejects_impossible_due_date",
+      "test_meeting_rejects_impossible_timestamp"
+    ],
+    "actual": "Task due_date=2026-02-30 và meeting starts_at=2026-99-99T25:99:00 đều trả 201 và lưu chuỗi.",
+    "expected": "Ngày và timestamp hợp lệ, chuẩn hóa timezone và định dạng trước ghi.",
+    "remediation": "Dùng date/datetime hoặc validator dùng chung; quy định date-only theo Asia/Ho_Chi_Minh, UTC cho thời điểm lưu.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/van-ban/cong-viec"
+      ],
+      [
+        "PATCH",
+        "/api/van-ban/cong-viec/{task_id}"
+      ],
+      [
+        "POST",
+        "/api/dieu-hanh/lich-hop"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_data_integrity.py",
+        "class": "DataIntegrityAuditTests",
+        "name": "test_task_creation_rejects_impossible_due_date",
+        "line": 9
+      },
+      {
+        "path": "backend/tests/test_backend_audit_executive_metrics.py",
+        "class": "ExecutiveMetricsAuditTests",
+        "name": "test_meeting_rejects_impossible_timestamp",
+        "line": 41
+      }
+    ]
+  },
+  {
+    "id": "A18",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "Tạo task với incoming_doc_id không tồn tại",
+    "source": "backend/routers/dispatches_and_tasks.py:1696",
+    "tests": [
+      "test_task_creation_rejects_nonexistent_incoming_reference"
+    ],
+    "actual": "incoming_doc_id=999999 trả 201, tạo quan hệ logic mồ côi; FK check không bắt được cột không khai báo FK.",
+    "expected": "ID liên kết phải tồn tại và đúng phạm vi; kiểm tra trước ghi và có ràng buộc DB phù hợp.",
+    "remediation": "Validate liên kết tại service; khảo sát dữ liệu cũ và migration FK/ràng buộc mà không xóa dữ liệu âm thầm.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/van-ban/cong-viec"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_data_integrity.py",
+        "class": "DataIntegrityAuditTests",
+        "name": "test_task_creation_rejects_nonexistent_incoming_reference",
+        "line": 15
+      }
+    ]
+  },
+  {
+    "id": "A19",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "Lỗi ghi audit xảy ra sau commit làm API trả 500 dù nghiệp vụ đã lưu",
+    "source": "backend/routers/dispatches_and_tasks.py:479",
+    "tests": [
+      "test_incoming_create_does_not_commit_business_data_then_return_500_when_audit_fails"
+    ],
+    "actual": "Fault injection OSError tại log_audit: HTTP 500 nhưng số incoming tăng một. Retry có thể tạo tiếp hồ sơ.",
+    "expected": "Response phải phản ánh commit; audit bắt buộc cùng transaction hoặc được chuyển sang outbox bền vững.",
+    "remediation": "Chốt atomic audit/outbox; kiểm tra tất cả vị trí log_audit ngoài commit và xử lý retry/idempotency.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/van-ban/den"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_data_integrity.py",
+        "class": "DataIntegrityAuditTests",
+        "name": "test_incoming_create_does_not_commit_business_data_then_return_500_when_audit_fails",
+        "line": 21
+      }
+    ]
+  },
+  {
+    "id": "A20",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "Phân công văn bản đến cho email không có tài khoản",
+    "source": "backend/routers/dispatches_and_tasks.py:708",
+    "tests": [
+      "test_unknown_assignee_is_rejected_without_creating_task"
+    ],
+    "actual": "Email missing@audit.invalid vẫn tạo task, chuyển văn bản da_phan_cong và tạo notification, HTTP 201.",
+    "expected": "Người xử lý phải tồn tại, active và tương thích phòng/cơ quan theo chính sách phân công.",
+    "remediation": "Một resolver assignee dùng chung intake/tasks/feedback/delegation; kiểm tra active, phạm vi và phối hợp.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/van-ban/den/{doc_id}/assign"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_incoming.py",
+        "class": "IncomingAuditTests",
+        "name": "test_unknown_assignee_is_rejected_without_creating_task",
+        "line": 5
+      }
+    ]
+  },
+  {
+    "id": "A21",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "Giao lại phản ánh bằng request trùng tạo thêm task và thay task_id",
+    "source": "backend/routers/executive_ops.py:773",
+    "tests": [
+      "test_assignment_retry_does_not_orphan_first_feedback_task"
+    ],
+    "actual": "Gửi lại payload assign giống nhau trả HTTP 201 với ID task mới trong phản hồi. Test thất bại ở bước kiểm tra mã HTTP, trước bước đọc lại liên kết đã lưu.",
+    "expected": "Retry cùng hành động không sinh nhiệm vụ mồ côi; phân công lại thật phải có action/lịch sử rõ.",
+    "remediation": "Khóa/kiểm tra liên kết task hiện hành trong transaction; thêm idempotency key hoặc trả 409/cùng kết quả.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/dieu-hanh/phan-anh/{fb_id}/assign"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_executive_metrics.py",
+        "class": "ExecutiveMetricsAuditTests",
+        "name": "test_assignment_retry_does_not_orphan_first_feedback_task",
+        "line": 32
+      }
+    ]
+  },
+  {
+    "id": "A22",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "Retry hủy run chưa tồn tại tạo trùng cặp message",
+    "source": "backend/routers/ai_conversations.py:1920",
+    "tests": [
+      "test_cancel_retried_with_same_run_id_does_not_duplicate_messages"
+    ],
+    "actual": "Hai cancel cùng run_id/prompt trước khi run active tạo 4 message thay vì 2; fallback không đánh dấu completed.",
+    "expected": "Một run chỉ lưu tối đa một kết quả hủy; run_id phải thuộc conversation và quyết định hủy là idempotent.",
+    "remediation": "Ghi nhận cancellation theo khóa tenant/user/conversation/run, kiểm tra saved/completed nguyên tử.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/ai/conversations/{conv_id}/run/cancel"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_ai_lifecycle.py",
+        "class": "AiLifecycleAuditTests",
+        "name": "test_cancel_retried_with_same_run_id_does_not_duplicate_messages",
+        "line": 43
+      }
+    ]
+  },
+  {
+    "id": "A23",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "Xóa phiên RAM trong lúc send gây HTTP 500",
+    "source": "backend/routers/ai_conversations.py:1378",
+    "tests": [
+      "test_deleting_sensitive_conversation_during_send_does_not_crash_or_resurrect"
+    ],
+    "actual": "Barrier tại synthesis, DELETE phiên, cho send tiếp: HTTP 500 do tra dict bằng key đã xóa.",
+    "expected": "Xóa/hủy là kết thúc hợp lệ; send phải trả trạng thái kết thúc an toàn, không phục hồi dữ liệu.",
+    "remediation": "Kiểm tra tồn tại/generation sau synthesis dưới lock; phối hợp cancel và delete, áp dụng cho cả sync/stream.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/ai/conversations/{conv_id}/messages"
+      ],
+      [
+        "DELETE",
+        "/api/ai/conversations/{conv_id}"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_ai_lifecycle.py",
+        "class": "AiLifecycleAuditTests",
+        "name": "test_deleting_sensitive_conversation_during_send_does_not_crash_or_resurrect",
+        "line": 51
+      }
+    ]
+  },
+  {
+    "id": "A24",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "Dashboard điền số hài lòng và lịch sử SLA không có dữ liệu nguồn",
+    "source": "backend/routers/executive_ops.py:467",
+    "tests": [
+      "test_satisfaction_without_surveys_is_unknown_instead_of_98_percent",
+      "test_sla_history_does_not_fabricate_85_percent_floor"
+    ],
+    "actual": "Không khảo sát vẫn trả 98%; fixture toàn task quá hạn KPI=0% nhưng bảy điểm SLA lịch sử đều 85%. avg_days còn cố định 2.4 nếu có dữ liệu.",
+    "expected": "Phân biệt chưa có số liệu với số đo thật; lịch sử, thời gian trung bình và xu hướng phải có dữ liệu thời điểm.",
+    "remediation": "Bổ sung timestamps/history hoặc snapshot, định nghĩa mẫu số/kỳ lọc; trả null/empty với trạng thái thiếu dữ liệu, đồng bộ frontend type.",
+    "endpoints": [
+      [
+        "GET",
+        "/api/dieu-hanh/trung-tam"
+      ],
+      [
+        "GET",
+        "/api/dieu-hanh/kinh-te-xa-hoi"
+      ],
+      [
+        "GET",
+        "/api/dieu-hanh/can-bo"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_executive_metrics.py",
+        "class": "ExecutiveMetricsAuditTests",
+        "name": "test_satisfaction_without_surveys_is_unknown_instead_of_98_percent",
+        "line": 12
+      },
+      {
+        "path": "backend/tests/test_backend_audit_executive_metrics.py",
+        "class": "ExecutiveMetricsAuditTests",
+        "name": "test_sla_history_does_not_fabricate_85_percent_floor",
+        "line": 19
+      }
+    ]
+  },
+  {
+    "id": "A25",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "Giới hạn upload không đồng nhất giữa API cũ, API mới và Nginx",
+    "source": "backend/routers/docs_and_files.py:761",
+    "tests": [
+      "test_legacy_upload_between_10_and_25_mb_has_same_default_limit_as_new_api"
+    ],
+    "actual": "Cùng TXT 11 MiB: extract-reference mới 200, M05 cũ 413 do đọc/trích xuất cứng 10 MiB. Nginx cấu hình 15M so với spec mặc định 25 MB.",
+    "expected": "Một giới hạn cấu hình rõ cho toàn chuỗi; proxy phải cho request hợp lệ tới backend.",
+    "remediation": "Thống nhất bounded reader/parser và proxy kèm multipart overhead, giữ trần giải nén độc lập.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/m05/sessions/{session_id}/upload"
+      ],
+      [
+        "POST",
+        "/api/soan-thao/extract-reference"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_ai_lifecycle.py",
+        "class": "AiLifecycleAuditTests",
+        "name": "test_legacy_upload_between_10_and_25_mb_has_same_default_limit_as_new_api",
+        "line": 90
+      }
+    ]
+  },
+  {
+    "id": "A26",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "Sổ cấp số lấy năm tạo draft thay vì năm phát hành",
+    "source": "backend/routers/dispatches_and_tasks.py:1079",
+    "tests": [
+      "test_numbering_uses_issuance_year_for_drafts_created_in_previous_year"
+    ],
+    "actual": "Nháp created_at năm 2026 được cấp số 50 vào 01/01/2027, next-number năm 2027 vẫn gợi ý 01 thay vì 51.",
+    "expected": "Năm sổ phải theo thời điểm cấp/phát hành đã chốt, không theo ngày soạn draft.",
+    "remediation": "Thêm issuance_year/issued_at rõ ràng, migration hồ sơ đã cấp số và dùng chung khóa uniqueness A09.",
+    "endpoints": [
+      [
+        "PATCH",
+        "/api/van-ban/di/{doc_id}"
+      ],
+      [
+        "GET",
+        "/api/van-ban/di/next-number"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_outgoing.py",
+        "class": "OutgoingAuditTests",
+        "name": "test_numbering_uses_issuance_year_for_drafts_created_in_previous_year",
+        "line": 66
+      }
+    ]
+  },
+  {
+    "id": "A27",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "Duyệt gia hạn vẫn được sau khi task đã hoàn thành",
+    "source": "backend/routers/dispatches_and_tasks.py:2205",
+    "tests": [
+      "test_extension_cannot_be_approved_after_task_completion"
+    ],
+    "actual": "Tạo đề nghị, duyệt xong task, sau đó duyệt đề nghị cũ: HTTP 200 và hạn task hoàn thành bị đổi.",
+    "expected": "Đề nghị đang chờ phải được vô hiệu hoặc từ chối quyết định khi task đã kết thúc.",
+    "remediation": "Kiểm tra lifecycle task trong cùng transaction quyết định; xử lý các đề nghị chờ khi đóng task.",
+    "endpoints": [
+      [
+        "PATCH",
+        "/api/van-ban/cong-viec/{task_id}/extensions/{ext_id}"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_task_lifecycle.py",
+        "class": "TaskLifecycleAuditTests",
+        "name": "test_extension_cannot_be_approved_after_task_completion",
+        "line": 64
+      }
+    ]
+  },
+  {
+    "id": "A28",
+    "severity": "P2",
+    "status": "confirmed",
+    "title": "Cancel với run_id cũ vẫn hủy run mới đang hoạt động",
+    "source": "backend/routers/ai_conversations.py:1942",
+    "tests": [
+      "test_stale_run_id_cannot_cancel_a_new_active_stream"
+    ],
+    "actual": "Khi stream mới đang xử lý, yêu cầu hủy mang run_id cũ vẫn trả HTTP 200 và cancelled=true. Đọc code cho thấy handler gán cờ trên run hiện hành. Test chưa kiểm tra sự kiện kết thúc của stream.",
+    "expected": "Run ID phải khớp run của conversation trước khi hủy; yêu cầu cũ không can thiệp run mới.",
+    "remediation": "So khớp run_id dưới cùng lock với trạng thái active; trả 404/409 cho mismatch và chặn stale fallback.",
+    "endpoints": [
+      [
+        "POST",
+        "/api/ai/conversations/{conv_id}/run/cancel"
+      ],
+      [
+        "POST",
+        "/api/ai/conversations/{conv_id}/messages/stream"
+      ]
+    ],
+    "test_references": [
+      {
+        "path": "backend/tests/test_backend_audit_ai_lifecycle.py",
+        "class": "AiLifecycleAuditTests",
+        "name": "test_stale_run_id_cannot_cancel_a_new_active_stream",
+        "line": 96
+      }
+    ]
+  }
+]

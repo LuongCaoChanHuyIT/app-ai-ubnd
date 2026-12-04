@@ -1,0 +1,2874 @@
+[
+  {
+    "method": "GET",
+    "path": "/api/ai/work-context",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "get_ai_work_context",
+    "line": 642,
+    "guards": [
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "incoming_documents",
+      "outgoing_documents",
+      "tasks"
+    ],
+    "input_schema": [
+      "int | None",
+      "int | None"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/live-task-cards",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "get_live_task_cards",
+    "line": 763,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/conversations",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "list_conversations",
+    "line": 772,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "conversations"
+    ],
+    "input_schema": [
+      "str",
+      "int",
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/conversations",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "create_conversation",
+    "line": 838,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "conversations"
+    ],
+    "input_schema": [
+      "ConversationCreateRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/conversations/{conv_id}",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "get_conversation_detail",
+    "line": 904,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "chat_artifacts",
+      "conversation_files",
+      "conversation_messages",
+      "message_feedback"
+    ],
+    "input_schema": [
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/ai/conversations/{conv_id}",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "rename_conversation",
+    "line": 988,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "conversations"
+    ],
+    "input_schema": [
+      "str",
+      "ConversationRenameRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/ai/conversations/{conv_id}",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "delete_conversation",
+    "line": 1015,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "conversations"
+    ],
+    "input_schema": [
+      "str"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/conversations/{conv_id}/files",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "upload_conversation_file",
+    "line": 1047,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "conversation_files",
+      "conversations"
+    ],
+    "input_schema": [
+      "str",
+      "UploadFile",
+      "str"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/conversations/{conv_id}/files/{file_id}/approve-held",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "approve_held_conversation_file",
+    "line": 1154,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "conversation_files"
+    ],
+    "input_schema": [
+      "str",
+      "int"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/conversations/{conv_id}/files/{file_id}/download",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "download_conversation_file",
+    "line": 1220,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "conversation_files"
+    ],
+    "input_schema": [
+      "str",
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/ai/conversations/{conv_id}/files/{file_id}",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "remove_conversation_file",
+    "line": 1281,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "conversation_files"
+    ],
+    "input_schema": [
+      "str",
+      "int"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/conversations/{conv_id}/messages",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "send_conversation_message",
+    "line": 1305,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "chat_artifacts",
+      "conversation_files",
+      "conversation_messages",
+      "conversations"
+    ],
+    "input_schema": [
+      "str",
+      "ConversationMessageSendRequest"
+    ],
+    "commits": 3,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/conversations/{conv_id}/messages/stream",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "stream_conversation_message",
+    "line": 1599,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "chat_artifacts",
+      "conversation_files",
+      "conversation_messages",
+      "conversations"
+    ],
+    "input_schema": [
+      "str",
+      "ConversationMessageSendRequest"
+    ],
+    "commits": 3,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/conversations/{conv_id}/run/cancel",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "cancel_conversation_run",
+    "line": 1919,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "conversation_messages",
+      "conversations"
+    ],
+    "input_schema": [
+      "str",
+      "ConversationRunCancelRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/messages/{message_id}/feedback",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "submit_message_feedback",
+    "line": 2027,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "conversation_messages",
+      "conversations",
+      "message_feedback"
+    ],
+    "input_schema": [
+      "int",
+      "MessageFeedbackRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/artifacts/{artifact_id}",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "get_chat_artifact",
+    "line": 2105,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/ai/artifacts/{artifact_id}",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "patch_chat_artifact",
+    "line": 2120,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "chat_artifacts"
+    ],
+    "input_schema": [
+      "str",
+      "ChatArtifactPatchRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/artifacts/{artifact_id}/docx",
+    "router": "backend/routers/ai_conversations.py",
+    "function": "export_chat_artifact_docx",
+    "line": 2161,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/accounts",
+    "router": "backend/routers/auth_router.py",
+    "function": "list_login_accounts",
+    "line": 34,
+    "guards": [],
+    "tables": [
+      "cloned_tenants",
+      "users_rbac"
+    ],
+    "input_schema": [
+      "str",
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/login",
+    "router": "backend/routers/auth_router.py",
+    "function": "login_user",
+    "line": 82,
+    "guards": [],
+    "tables": [
+      "users_rbac"
+    ],
+    "input_schema": [
+      "LoginRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/logout",
+    "router": "backend/routers/auth_router.py",
+    "function": "logout_user",
+    "line": 178,
+    "guards": [],
+    "tables": [
+      "users_rbac"
+    ],
+    "input_schema": [
+      "str",
+      "str",
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/me",
+    "router": "backend/routers/auth_router.py",
+    "function": "get_current_user_profile",
+    "line": 225,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "users_rbac"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/van-ban/den/extract",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "extract_incoming_dispatch",
+    "line": 351,
+    "guards": [
+      "_require_intake_actor",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "UploadFile"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/van-ban/den",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "list_incoming_dispatches",
+    "line": 374,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "incoming_documents"
+    ],
+    "input_schema": [
+      "str",
+      "str",
+      "str",
+      "str",
+      "str",
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/van-ban/den",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "create_incoming_dispatch",
+    "line": 421,
+    "guards": [
+      "_require_intake_actor",
+      "get_actor"
+    ],
+    "tables": [
+      "incoming_documents"
+    ],
+    "input_schema": [
+      "IncomingDocCreateRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/van-ban/den/{doc_id}",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "get_incoming_dispatch_detail",
+    "line": 494,
+    "guards": [
+      "_load_pending_extensions_map",
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "incoming_documents",
+      "tasks"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/van-ban/den/{doc_id}/delegate-suggestions",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "get_incoming_delegate_suggestions",
+    "line": 523,
+    "guards": [
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "departments",
+      "incoming_documents",
+      "tasks",
+      "users_rbac"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/van-ban/den/{doc_id}",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "patch_incoming_dispatch",
+    "line": 632,
+    "guards": [
+      "_require_intake_actor",
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "incoming_documents"
+    ],
+    "input_schema": [
+      "int",
+      "IncomingDocPatchRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/van-ban/den/{doc_id}/assign",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "assign_incoming_dispatch",
+    "line": 687,
+    "guards": [
+      "_require_intake_actor",
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "incoming_documents",
+      "notifications",
+      "tasks",
+      "users_rbac"
+    ],
+    "input_schema": [
+      "int",
+      "IncomingDocAssignRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/van-ban/di",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "list_outgoing_dispatches",
+    "line": 794,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "outgoing_documents"
+    ],
+    "input_schema": [
+      "str",
+      "str",
+      "str",
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/van-ban/di/next-number",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "get_next_outgoing_issue_number",
+    "line": 888,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "departments",
+      "outgoing_documents"
+    ],
+    "input_schema": [
+      "str",
+      "str",
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/van-ban/di",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "create_outgoing_dispatch",
+    "line": 943,
+    "guards": [
+      "_assert_unique_outgoing_issue_number",
+      "_require_intake_actor",
+      "get_actor"
+    ],
+    "tables": [
+      "incoming_documents",
+      "outgoing_documents"
+    ],
+    "input_schema": [
+      "OutgoingDocCreateRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/van-ban/di/{doc_id}",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "get_outgoing_dispatch_detail",
+    "line": 1024,
+    "guards": [
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "outgoing_documents"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/van-ban/di/{doc_id}",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "patch_outgoing_dispatch",
+    "line": 1048,
+    "guards": [
+      "_assert_unique_outgoing_issue_number",
+      "_require_intake_actor",
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "citizen_feedbacks",
+      "draft_documents",
+      "incoming_documents",
+      "outgoing_documents",
+      "tasks"
+    ],
+    "input_schema": [
+      "int",
+      "OutgoingDocPatchRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/van-ban/di/{doc_id}/ai-summary",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "get_outgoing_ai_summary",
+    "line": 1181,
+    "guards": [
+      "_load_accessible_doc_for_kind",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/van-ban/di/{doc_id}/leader-approve",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "leader_approve_outgoing_dispatch",
+    "line": 1231,
+    "guards": [
+      "_load_accessible_doc_for_kind",
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [
+      "notifications",
+      "outgoing_documents",
+      "users_rbac"
+    ],
+    "input_schema": [
+      "int",
+      "OutgoingActionNoteRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/van-ban/di/{doc_id}/return",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "return_outgoing_dispatch",
+    "line": 1298,
+    "guards": [
+      "_load_accessible_doc_for_kind",
+      "_require_task_approver",
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [
+      "notifications",
+      "outgoing_documents"
+    ],
+    "input_schema": [
+      "int",
+      "OutgoingActionReasonRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/van-ban/di/{doc_id}/archive",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "archive_outgoing_dispatch",
+    "line": 1352,
+    "guards": [
+      "_load_accessible_doc_for_kind",
+      "_require_intake_actor",
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [
+      "outgoing_documents"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/van-ban/di/{doc_id}/recall",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "recall_outgoing_dispatch",
+    "line": 1380,
+    "guards": [
+      "_load_accessible_doc_for_kind",
+      "_require_intake_actor",
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [
+      "notifications",
+      "outgoing_documents"
+    ],
+    "input_schema": [
+      "int",
+      "OutgoingActionReasonRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/van-ban/{doc_kind}/{doc_id}/comments",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "list_document_comments",
+    "line": 1429,
+    "guards": [
+      "_load_accessible_doc_for_kind",
+      "get_actor"
+    ],
+    "tables": [
+      "document_comments"
+    ],
+    "input_schema": [
+      "str",
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/van-ban/{doc_kind}/{doc_id}/comments",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "create_document_comment",
+    "line": 1452,
+    "guards": [
+      "_load_accessible_doc_for_kind",
+      "get_actor"
+    ],
+    "tables": [
+      "document_comments"
+    ],
+    "input_schema": [
+      "str",
+      "int",
+      "DocumentCommentCreateRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/van-ban/{doc_kind}/{doc_id}/comments/{comment_id}",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "patch_document_comment",
+    "line": 1476,
+    "guards": [
+      "_load_accessible_doc_for_kind",
+      "get_actor"
+    ],
+    "tables": [
+      "document_comments"
+    ],
+    "input_schema": [
+      "str",
+      "int",
+      "int",
+      "DocumentCommentPatchRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/van-ban/{doc_kind}/{doc_id}/comments/{comment_id}",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "delete_document_comment",
+    "line": 1505,
+    "guards": [
+      "_load_accessible_doc_for_kind",
+      "get_actor"
+    ],
+    "tables": [
+      "document_comments"
+    ],
+    "input_schema": [
+      "str",
+      "int",
+      "int"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/van-ban/{doc_kind}/{doc_id}/history",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "list_document_history",
+    "line": 1528,
+    "guards": [
+      "_load_accessible_doc_for_kind",
+      "get_actor"
+    ],
+    "tables": [
+      "document_history"
+    ],
+    "input_schema": [
+      "str",
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/van-ban/cong-viec",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "list_tasks_v2",
+    "line": 1591,
+    "guards": [
+      "_load_pending_extensions_map",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "str",
+      "str",
+      "str",
+      "str",
+      "str",
+      "str",
+      "str",
+      "str",
+      "str",
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/van-ban/cong-viec",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "create_task_v2",
+    "line": 1696,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "notifications",
+      "tasks"
+    ],
+    "input_schema": [
+      "TaskV2CreateRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/van-ban/cong-viec/{task_id}",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "patch_task_v2",
+    "line": 1768,
+    "guards": [
+      "_load_pending_extensions_map",
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "citizen_feedbacks",
+      "incoming_documents",
+      "notifications",
+      "tasks",
+      "users_rbac"
+    ],
+    "input_schema": [
+      "int",
+      "TaskV2PatchRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/van-ban/cong-viec/{task_id}/delegate",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "delegate_task_v2",
+    "line": 2010,
+    "guards": [
+      "_load_pending_extensions_map",
+      "_require_task_approver",
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "notifications",
+      "tasks"
+    ],
+    "input_schema": [
+      "int",
+      "TaskDelegateRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/van-ban/cong-viec/{task_id}/extensions",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "create_task_extension_request",
+    "line": 2118,
+    "guards": [
+      "_load_pending_extensions_map",
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "task_extension_requests",
+      "tasks"
+    ],
+    "input_schema": [
+      "int",
+      "TaskExtensionCreateRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/van-ban/cong-viec/{task_id}/extensions/{ext_id}",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "decide_task_extension_request",
+    "line": 2205,
+    "guards": [
+      "_load_pending_extensions_map",
+      "_require_task_approver",
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "notifications",
+      "task_extension_requests",
+      "tasks"
+    ],
+    "input_schema": [
+      "int",
+      "int",
+      "TaskExtensionDecisionRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/van-ban/cong-viec/{task_id}/return",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "return_task_v2",
+    "line": 2286,
+    "guards": [
+      "_load_pending_extensions_map",
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "tasks"
+    ],
+    "input_schema": [
+      "int",
+      "TaskReturnRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/van-ban/cong-viec/{task_id}/redo",
+    "router": "backend/routers/dispatches_and_tasks.py",
+    "function": "redo_task_v2",
+    "line": 2366,
+    "guards": [
+      "_load_pending_extensions_map",
+      "_require_task_approver",
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "notifications",
+      "tasks"
+    ],
+    "input_schema": [
+      "int",
+      "TaskRedoRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/m04/documents",
+    "router": "backend/routers/docs_and_files.py",
+    "function": "list_official_documents",
+    "line": 133,
+    "guards": [
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "str",
+      "str | None",
+      "str | None"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/m04/documents/{doc_id}",
+    "router": "backend/routers/docs_and_files.py",
+    "function": "get_official_document_detail",
+    "line": 161,
+    "guards": [
+      "_assert_can_read_doc",
+      "get_actor"
+    ],
+    "tables": [
+      "official_documents"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/m04/documents",
+    "router": "backend/routers/docs_and_files.py",
+    "function": "create_official_document",
+    "line": 184,
+    "guards": [
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [
+      "official_documents"
+    ],
+    "input_schema": [
+      "CreateDocRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/m04/documents/{doc_id}",
+    "router": "backend/routers/docs_and_files.py",
+    "function": "patch_official_document",
+    "line": 255,
+    "guards": [
+      "_assert_can_write_doc",
+      "get_actor"
+    ],
+    "tables": [
+      "official_documents"
+    ],
+    "input_schema": [
+      "int",
+      "PatchDocRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/m04/documents/{doc_id}",
+    "router": "backend/routers/docs_and_files.py",
+    "function": "delete_official_document",
+    "line": 333,
+    "guards": [
+      "_assert_can_write_doc",
+      "get_actor"
+    ],
+    "tables": [
+      "official_documents"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/m04/documents/{doc_id}/attachment",
+    "router": "backend/routers/docs_and_files.py",
+    "function": "upload_official_document_attachment",
+    "line": 360,
+    "guards": [
+      "_assert_can_write_doc",
+      "get_actor"
+    ],
+    "tables": [
+      "official_documents"
+    ],
+    "input_schema": [
+      "int",
+      "UploadFile"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/m04/documents/{doc_id}/file",
+    "router": "backend/routers/docs_and_files.py",
+    "function": "stream_official_document_attachment",
+    "line": 422,
+    "guards": [
+      "_assert_can_read_doc",
+      "get_actor"
+    ],
+    "tables": [
+      "official_documents"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/m04/update-requests",
+    "router": "backend/routers/docs_and_files.py",
+    "function": "list_doc_update_requests",
+    "line": 456,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "doc_update_requests"
+    ],
+    "input_schema": [
+      "str | None"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/m04/update-requests",
+    "router": "backend/routers/docs_and_files.py",
+    "function": "create_doc_update_request",
+    "line": 520,
+    "guards": [
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [
+      "departments",
+      "doc_update_requests"
+    ],
+    "input_schema": [
+      "DocUpdateRequestCreate"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/m04/update-requests/{request_id}/review",
+    "router": "backend/routers/docs_and_files.py",
+    "function": "review_doc_update_request",
+    "line": 584,
+    "guards": [
+      "assert_agency_and_security_access",
+      "enforce_dept_scope",
+      "require_doc_approver_actor"
+    ],
+    "tables": [
+      "doc_update_requests",
+      "official_documents"
+    ],
+    "input_schema": [
+      "int",
+      "DocUpdateReviewRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/m05/sessions/{session_id}/upload",
+    "router": "backend/routers/docs_and_files.py",
+    "function": "upload_session_document",
+    "line": 745,
+    "guards": [
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "str",
+      "UploadFile",
+      "str | None"
+    ],
+    "commits": 0,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/m05/sessions/{session_id}/files/{file_id}/raw",
+    "router": "backend/routers/docs_and_files.py",
+    "function": "stream_session_uploaded_file",
+    "line": 803,
+    "guards": [
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "str",
+      "str",
+      "str | None"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/m05/sessions/{session_id}/process",
+    "router": "backend/routers/docs_and_files.py",
+    "function": "process_session_documents",
+    "line": 835,
+    "guards": [
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "str",
+      "ProcessSessionRequest"
+    ],
+    "commits": 0,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/soan-thao/catalog",
+    "router": "backend/routers/drafting_v2.py",
+    "function": "get_soan_thao_catalog",
+    "line": 70,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "draft_documents"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/soan-thao/drafts",
+    "router": "backend/routers/drafting_v2.py",
+    "function": "create_nd30_draft",
+    "line": 95,
+    "guards": [
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "draft_documents",
+      "incoming_documents"
+    ],
+    "input_schema": [
+      "DraftV2CreateRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/soan-thao/drafts/{draft_id}",
+    "router": "backend/routers/drafting_v2.py",
+    "function": "get_nd30_draft",
+    "line": 202,
+    "guards": [
+      "_load_accessible_draft",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/soan-thao/drafts/{draft_id}",
+    "router": "backend/routers/drafting_v2.py",
+    "function": "patch_nd30_draft",
+    "line": 220,
+    "guards": [
+      "_load_accessible_draft",
+      "get_actor"
+    ],
+    "tables": [
+      "draft_documents"
+    ],
+    "input_schema": [
+      "int",
+      "DraftV2PatchRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/soan-thao/drafts/{draft_id}",
+    "router": "backend/routers/drafting_v2.py",
+    "function": "delete_nd30_draft",
+    "line": 254,
+    "guards": [
+      "_load_accessible_draft",
+      "get_actor"
+    ],
+    "tables": [
+      "draft_documents"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/soan-thao/drafts/{draft_id}/copilot",
+    "router": "backend/routers/drafting_v2.py",
+    "function": "run_nd30_draft_copilot",
+    "line": 282,
+    "guards": [
+      "_load_accessible_draft",
+      "get_actor"
+    ],
+    "tables": [
+      "departments",
+      "draft_documents"
+    ],
+    "input_schema": [
+      "int",
+      "DraftCopilotRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/soan-thao/drafts/{draft_id}/export-docx",
+    "router": "backend/routers/drafting_v2.py",
+    "function": "export_nd30_draft_docx",
+    "line": 382,
+    "guards": [
+      "_load_accessible_draft",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/soan-thao/extract-reference",
+    "router": "backend/routers/drafting_v2.py",
+    "function": "extract_copilot_reference_file",
+    "line": 402,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "UploadFile"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/soan-thao/drafts/{draft_id}/publish-outgoing",
+    "router": "backend/routers/drafting_v2.py",
+    "function": "publish_draft_to_outgoing",
+    "line": 423,
+    "guards": [
+      "_load_accessible_draft",
+      "get_actor"
+    ],
+    "tables": [
+      "draft_documents",
+      "outgoing_documents"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/dieu-hanh/kinh-te-xa-hoi",
+    "router": "backend/routers/executive_ops.py",
+    "function": "get_socio_economic_dashboard",
+    "line": 70,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "socio_economic_indicators",
+      "tasks"
+    ],
+    "input_schema": [
+      "str",
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/dieu-hanh/kinh-te-xa-hoi/{indicator_id}",
+    "router": "backend/routers/executive_ops.py",
+    "function": "patch_socio_economic_indicator",
+    "line": 157,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "socio_economic_indicators"
+    ],
+    "input_schema": [
+      "int",
+      "KtXhIndicatorPatchRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/dieu-hanh/can-bo",
+    "router": "backend/routers/executive_ops.py",
+    "function": "list_officer_workload",
+    "line": 302,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "str",
+      "str",
+      "str",
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/dieu-hanh/trung-tam",
+    "router": "backend/routers/executive_ops.py",
+    "function": "get_command_center_snapshot",
+    "line": 352,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "agencies",
+      "citizen_feedbacks",
+      "departments",
+      "incoming_documents",
+      "tasks",
+      "ward_meetings"
+    ],
+    "input_schema": [
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/dieu-hanh/trung-tam/ai-briefing",
+    "router": "backend/routers/executive_ops.py",
+    "function": "refresh_ai_executive_briefing",
+    "line": 657,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/dieu-hanh/phan-anh",
+    "router": "backend/routers/executive_ops.py",
+    "function": "list_citizen_feedbacks",
+    "line": 677,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "citizen_feedbacks"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/dieu-hanh/phan-anh",
+    "router": "backend/routers/executive_ops.py",
+    "function": "create_citizen_feedback",
+    "line": 690,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "citizen_feedbacks"
+    ],
+    "input_schema": [
+      "CitizenFeedbackCreateRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/dieu-hanh/phan-anh/{fb_id}",
+    "router": "backend/routers/executive_ops.py",
+    "function": "patch_citizen_feedback",
+    "line": 728,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "citizen_feedbacks"
+    ],
+    "input_schema": [
+      "int",
+      "CitizenFeedbackPatchRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/dieu-hanh/phan-anh/{fb_id}/assign",
+    "router": "backend/routers/executive_ops.py",
+    "function": "assign_citizen_feedback_task",
+    "line": 773,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "citizen_feedbacks",
+      "notifications",
+      "tasks",
+      "users_rbac"
+    ],
+    "input_schema": [
+      "int",
+      "CitizenFeedbackAssignRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/dieu-hanh/lich-hop",
+    "router": "backend/routers/executive_ops.py",
+    "function": "list_ward_meetings",
+    "line": 880,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "ward_meetings"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/dieu-hanh/lich-hop",
+    "router": "backend/routers/executive_ops.py",
+    "function": "create_ward_meeting",
+    "line": 893,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "ward_meetings"
+    ],
+    "input_schema": [
+      "WardMeetingCreateRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/notebooks",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "list_notebooks",
+    "line": 120,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "ai_notebooks",
+      "notebook_sources"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/notebooks",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "create_notebook",
+    "line": 151,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "ai_notebooks"
+    ],
+    "input_schema": [
+      "NotebookCreateRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/notebooks/{nb_id}",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "get_notebook_detail",
+    "line": 182,
+    "guards": [
+      "_load_accessible_notebook",
+      "get_actor"
+    ],
+    "tables": [
+      "notebook_messages",
+      "notebook_sources"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/ai/notebooks/{nb_id}",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "patch_notebook",
+    "line": 216,
+    "guards": [
+      "_load_accessible_notebook",
+      "get_actor"
+    ],
+    "tables": [
+      "ai_notebooks"
+    ],
+    "input_schema": [
+      "int",
+      "NotebookPatchRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/ai/notebooks/{nb_id}",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "delete_notebook",
+    "line": 248,
+    "guards": [
+      "_load_accessible_notebook",
+      "get_actor"
+    ],
+    "tables": [
+      "ai_notebooks"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/notebooks/{nb_id}/sources",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "add_notebook_source",
+    "line": 264,
+    "guards": [
+      "_load_accessible_notebook",
+      "assert_agency_and_security_access",
+      "get_actor"
+    ],
+    "tables": [
+      "ai_notebooks",
+      "notebook_sources",
+      "official_documents"
+    ],
+    "input_schema": [
+      "int",
+      "UploadFile | None",
+      "int | None"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/ai/notebooks/{nb_id}/sources/{src_id}",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "remove_notebook_source",
+    "line": 355,
+    "guards": [
+      "_load_accessible_notebook",
+      "get_actor"
+    ],
+    "tables": [
+      "notebook_sources"
+    ],
+    "input_schema": [
+      "int",
+      "int"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/notebooks/{nb_id}/ask",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "ask_notebook",
+    "line": 402,
+    "guards": [
+      "_load_accessible_notebook",
+      "get_actor"
+    ],
+    "tables": [
+      "notebook_messages",
+      "notebook_sources"
+    ],
+    "input_schema": [
+      "int",
+      "NotebookAskRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/kb/folders",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "list_kb_folders",
+    "line": 528,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "kb_folders"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/kb/folders",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "create_kb_folder",
+    "line": 545,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "kb_folders"
+    ],
+    "input_schema": [
+      "KbFolderCreateRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/kb/documents",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "list_kb_documents",
+    "line": 568,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "str",
+      "int | None",
+      "str | None"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/kb/documents/upload",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "upload_kb_document",
+    "line": 590,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "extracted_tables",
+      "official_documents"
+    ],
+    "input_schema": [
+      "UploadFile",
+      "str",
+      "str",
+      "str",
+      "int | None"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/kb/tables",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "list_extracted_tables",
+    "line": 679,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "extracted_tables"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/kb/review-queue",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "get_kb_review_queue",
+    "line": 748,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "departments",
+      "doc_update_requests",
+      "official_documents"
+    ],
+    "input_schema": [
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/kb/documents/{doc_id}/validity",
+    "router": "backend/routers/notebooks_and_kb.py",
+    "function": "patch_document_validity",
+    "line": 805,
+    "guards": [
+      "assert_agency_and_security_access",
+      "require_doc_approver_actor"
+    ],
+    "tables": [
+      "official_documents"
+    ],
+    "input_schema": [
+      "int",
+      "DocValidityPatchRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/m06/tasks",
+    "router": "backend/routers/ops_and_admin.py",
+    "function": "list_tasks",
+    "line": 79,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "tasks"
+    ],
+    "input_schema": [
+      "str | None",
+      "str | None"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/m06/tasks",
+    "router": "backend/routers/ops_and_admin.py",
+    "function": "create_task",
+    "line": 132,
+    "guards": [
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [
+      "tasks"
+    ],
+    "input_schema": [
+      "TaskCreateRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/m06/tasks/{task_id}",
+    "router": "backend/routers/ops_and_admin.py",
+    "function": "patch_task",
+    "line": 179,
+    "guards": [
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [
+      "tasks"
+    ],
+    "input_schema": [
+      "int",
+      "TaskPatchRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/m07/users",
+    "router": "backend/routers/ops_and_admin.py",
+    "function": "list_rbac_users",
+    "line": 239,
+    "guards": [
+      "require_owner_actor"
+    ],
+    "tables": [
+      "users_rbac"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/m07/users",
+    "router": "backend/routers/ops_and_admin.py",
+    "function": "create_rbac_user",
+    "line": 251,
+    "guards": [
+      "require_owner_actor"
+    ],
+    "tables": [
+      "users_rbac"
+    ],
+    "input_schema": [
+      "UserCreateRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/m07/users/{user_id}",
+    "router": "backend/routers/ops_and_admin.py",
+    "function": "patch_rbac_user",
+    "line": 315,
+    "guards": [
+      "require_owner_actor"
+    ],
+    "tables": [
+      "users_rbac"
+    ],
+    "input_schema": [
+      "int",
+      "UserPatchRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/m07/users/{user_id}",
+    "router": "backend/routers/ops_and_admin.py",
+    "function": "delete_rbac_user",
+    "line": 454,
+    "guards": [
+      "require_owner_actor"
+    ],
+    "tables": [
+      "users_rbac"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "PUT",
+    "path": "/api/m07/departments/{dept_id}/instruction",
+    "router": "backend/routers/ops_and_admin.py",
+    "function": "update_department_instruction",
+    "line": 493,
+    "guards": [
+      "require_owner_actor"
+    ],
+    "tables": [
+      "departments"
+    ],
+    "input_schema": [
+      "str",
+      "InstructionUpdateRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/m07/api-connectors",
+    "router": "backend/routers/ops_and_admin.py",
+    "function": "list_api_connectors",
+    "line": 527,
+    "guards": [
+      "require_owner_actor"
+    ],
+    "tables": [
+      "api_connectors"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/m07/api-connectors/{connector_id}",
+    "router": "backend/routers/ops_and_admin.py",
+    "function": "update_api_connector",
+    "line": 548,
+    "guards": [
+      "require_owner_actor"
+    ],
+    "tables": [
+      "api_connectors"
+    ],
+    "input_schema": [
+      "int",
+      "ConnectorUpdateRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/m07/api-connectors/{connector_id}/test",
+    "router": "backend/routers/ops_and_admin.py",
+    "function": "test_api_connector",
+    "line": 613,
+    "guards": [
+      "require_owner_actor"
+    ],
+    "tables": [
+      "api_connectors"
+    ],
+    "input_schema": [
+      "int",
+      "ConnectorProbeRequest"
+    ],
+    "commits": 0,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/m07/audit-logs",
+    "router": "backend/routers/ops_and_admin.py",
+    "function": "list_audit_logs",
+    "line": 705,
+    "guards": [
+      "require_owner_actor"
+    ],
+    "tables": [
+      "audit_logs"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/m07/tenants",
+    "router": "backend/routers/ops_and_admin.py",
+    "function": "list_cloned_tenants",
+    "line": 720,
+    "guards": [
+      "require_owner_actor"
+    ],
+    "tables": [
+      "cloned_tenants"
+    ],
+    "input_schema": [
+      "ActorContext"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/m07/clone-tenant",
+    "router": "backend/routers/ops_and_admin.py",
+    "function": "clone_commune_tenant",
+    "line": 735,
+    "guards": [
+      "require_owner_actor"
+    ],
+    "tables": [
+      "cloned_tenants"
+    ],
+    "input_schema": [
+      "CloneTenantRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/org/ward",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "get_ward_overview",
+    "line": 54,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "cloned_tenants",
+      "users_rbac",
+      "ward_profile"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/org/ward",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "update_ward_profile",
+    "line": 117,
+    "guards": [
+      "require_ward_admin_actor"
+    ],
+    "tables": [
+      "tenant_meta",
+      "ward_profile"
+    ],
+    "input_schema": [
+      "WardProfileUpdate"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/org/agencies",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "list_agencies",
+    "line": 159,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "agencies",
+      "departments",
+      "users_rbac"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/org/agencies",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "create_agency",
+    "line": 182,
+    "guards": [
+      "require_ward_admin_actor"
+    ],
+    "tables": [
+      "agencies"
+    ],
+    "input_schema": [
+      "AgencyCreate"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/org/agencies/{agency_id}",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "update_agency",
+    "line": 206,
+    "guards": [
+      "require_ward_admin_actor"
+    ],
+    "tables": [
+      "agencies"
+    ],
+    "input_schema": [
+      "int",
+      "AgencyUpdate"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/org/agencies/{agency_id}",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "delete_agency",
+    "line": 231,
+    "guards": [
+      "require_ward_admin_actor"
+    ],
+    "tables": [
+      "agencies"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/org/departments",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "list_org_departments",
+    "line": 250,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "agencies",
+      "departments",
+      "users_rbac"
+    ],
+    "input_schema": [
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/org/departments",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "create_org_department",
+    "line": 296,
+    "guards": [
+      "require_ward_admin_actor"
+    ],
+    "tables": [
+      "departments"
+    ],
+    "input_schema": [
+      "DepartmentOrgCreate"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/org/departments/{dept_id}",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "patch_org_department",
+    "line": 331,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "departments"
+    ],
+    "input_schema": [
+      "str",
+      "DepartmentOrgPatch"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/org/fields",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "list_admin_fields",
+    "line": 393,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "admin_fields",
+      "departments"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/org/fields",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "create_admin_field",
+    "line": 406,
+    "guards": [
+      "require_ward_admin_actor"
+    ],
+    "tables": [
+      "admin_fields"
+    ],
+    "input_schema": [
+      "AdminFieldCreate"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/org/fields/{code}",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "update_admin_field",
+    "line": 428,
+    "guards": [
+      "require_ward_admin_actor"
+    ],
+    "tables": [
+      "admin_fields"
+    ],
+    "input_schema": [
+      "str",
+      "AdminFieldUpdate"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/org/fields/{code}",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "delete_admin_field",
+    "line": 461,
+    "guards": [
+      "require_ward_admin_actor"
+    ],
+    "tables": [
+      "admin_fields"
+    ],
+    "input_schema": [
+      "str"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/org/officers",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "list_org_officers",
+    "line": 475,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "agencies",
+      "departments",
+      "users_rbac"
+    ],
+    "input_schema": [
+      "str",
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/org/officers",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "create_org_officer",
+    "line": 511,
+    "guards": [
+      "require_ward_admin_actor"
+    ],
+    "tables": [
+      "users_rbac"
+    ],
+    "input_schema": [
+      "OfficerOrgCreate"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/org/officers/{user_id}",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "patch_org_officer",
+    "line": 559,
+    "guards": [
+      "require_ward_admin_actor"
+    ],
+    "tables": [
+      "users_rbac"
+    ],
+    "input_schema": [
+      "int",
+      "OfficerOrgPatch"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/org/integrations",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "get_integrations_overview",
+    "line": 641,
+    "guards": [
+      "require_ward_admin_actor"
+    ],
+    "tables": [
+      "audit_logs",
+      "tenant_meta"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/org/integrations/bot",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "patch_bot_integration",
+    "line": 669,
+    "guards": [
+      "require_ward_admin_actor"
+    ],
+    "tables": [
+      "tenant_meta"
+    ],
+    "input_schema": [
+      "BotIntegrationPatch"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/me/profile",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "get_my_profile",
+    "line": 689,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "agencies",
+      "departments",
+      "users_rbac"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/me/profile",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "update_my_profile",
+    "line": 711,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "users_rbac"
+    ],
+    "input_schema": [
+      "ProfileUpdateRequest"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/me/security",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "update_my_security",
+    "line": 743,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "users_rbac"
+    ],
+    "input_schema": [
+      "SecuritySettingsPatch"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/me/password",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "change_my_password",
+    "line": 779,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "users_rbac"
+    ],
+    "input_schema": [
+      "PasswordChangeRequest"
+    ],
+    "commits": 1,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/me/notifications",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "list_my_notifications",
+    "line": 826,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "notifications"
+    ],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/me/notifications/{notif_id}/read",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "mark_notification_read",
+    "line": 848,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "notifications"
+    ],
+    "input_schema": [
+      "int"
+    ],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/me/notifications/read-all",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "mark_all_notifications_read",
+    "line": 867,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "notifications"
+    ],
+    "input_schema": [],
+    "commits": 1,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/me/notifications/stream",
+    "router": "backend/routers/org_and_profile.py",
+    "function": "stream_my_notifications",
+    "line": 879,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "notifications"
+    ],
+    "input_schema": [
+      "bool",
+      "int",
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/bootstrap",
+    "router": "backend/routers/workspace.py",
+    "function": "get_workspace_bootstrap",
+    "line": 38,
+    "guards": [],
+    "tables": [
+      "cloned_tenants",
+      "departments",
+      "users_rbac"
+    ],
+    "input_schema": [
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/departments",
+    "router": "backend/routers/workspace.py",
+    "function": "list_departments",
+    "line": 106,
+    "guards": [
+      "get_actor"
+    ],
+    "tables": [
+      "departments"
+    ],
+    "input_schema": [
+      "bool"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/sessions/{session_id}",
+    "router": "backend/routers/workspace.py",
+    "function": "get_session_state",
+    "line": 142,
+    "guards": [
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "str",
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/sessions/{session_id}",
+    "router": "backend/routers/workspace.py",
+    "function": "wipe_session_state",
+    "line": 161,
+    "guards": [
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "str",
+      "str",
+      "str"
+    ],
+    "commits": 0,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/m01/chat",
+    "router": "backend/routers/workspace.py",
+    "function": "m01_chat",
+    "line": 191,
+    "guards": [
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "ChatRequest"
+    ],
+    "commits": 0,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/m02/analyze",
+    "router": "backend/routers/workspace.py",
+    "function": "m02_analyze",
+    "line": 217,
+    "guards": [
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "ExtendedAnalyzeRequest"
+    ],
+    "commits": 0,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/m03/draft",
+    "router": "backend/routers/workspace.py",
+    "function": "m03_draft",
+    "line": 240,
+    "guards": [
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "DraftRequest"
+    ],
+    "commits": 0,
+    "audit_call": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/m03/audit",
+    "router": "backend/routers/workspace.py",
+    "function": "m03_audit",
+    "line": 267,
+    "guards": [
+      "enforce_dept_scope",
+      "get_actor"
+    ],
+    "tables": [],
+    "input_schema": [
+      "AuditRequest"
+    ],
+    "commits": 0,
+    "audit_call": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/health",
+    "router": "backend/main.py",
+    "function": "health_check",
+    "line": 92,
+    "guards": [],
+    "tables": [],
+    "input_schema": [],
+    "commits": 0,
+    "audit_call": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/hello",
+    "router": "backend/main.py",
+    "function": "say_hello",
+    "line": 100,
+    "guards": [],
+    "tables": [],
+    "input_schema": [
+      "str | None"
+    ],
+    "commits": 0,
+    "audit_call": false
+  }
+]

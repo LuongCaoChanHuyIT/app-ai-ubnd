@@ -1,0 +1,7 @@
+test_upgrade_legacy_task_schema_preserves_business_record (backend.tests.test_backend_audit_data_integrity.DataIntegrityAuditTests.test_upgrade_legacy_task_schema_preserves_business_record) ... ok
+test_sqlite_backup_can_be_restored_and_read_through_authenticated_api (backend.tests.test_backend_audit_data_integrity.DataIntegrityAuditTests.test_sqlite_backup_can_be_restored_and_read_through_authenticated_api) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.734s
+
+OK

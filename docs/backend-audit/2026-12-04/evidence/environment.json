@@ -1,0 +1,14 @@
+{
+  "source_commit": "31f73ed93966bbc7de71d7c3923f633b4912b6c5",
+  "python": "3.14.10 (main, Nov 10 2011, 15:00:00) [GCC 16.2.0]",
+  "platform": "Linux-7.3.6-300.fc45.x86_64-x86_64-with-glibc2.44",
+  "timezone_for_business_review": "Asia/Ho_Chi_Minh",
+  "auth": "real login; UBND_REQUIRE_AUTH_TOKEN=1 in new fixtures",
+  "llm": "no real keys used; deterministic engines or mocked upstream in tests",
+  "rsync": "host rsync 3.5.2; local wrapper with missing shared libraries only",
+  "node": "user-local Node v22.23.4",
+  "frontend_typecheck": {
+    "command": "npm run typecheck",
+    "exit_code": 0
+  }
+}
